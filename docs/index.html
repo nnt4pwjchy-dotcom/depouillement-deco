@@ -1,0 +1,263 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Dépouillement déco · test</title>
+<style>
+:root{--bg:#f6f5f2;--card:#fff;--ink:#1d1d1b;--mute:#6b6a66;--line:#e2e0da;--acc:#1f5fbf;--ok:#1d7a46;--ko:#b3261e;--okbg:#e6f4ec;--kobg:#fbe9e7}
+@media (prefers-color-scheme:dark){:root{--bg:#161615;--card:#22221f;--ink:#f0efe9;--mute:#a4a29b;--line:#3a3935;--acc:#7fb0ff;--ok:#6fd39a;--ko:#ff8a80;--okbg:#17301f;--kobg:#3a1c1a}}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--ink);font:15px/1.45 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;-webkit-text-size-adjust:100%}
+main{max-width:960px;margin:0 auto;padding:16px max(16px,env(safe-area-inset-right)) 48px max(16px,env(safe-area-inset-left))}
+h1{font-size:20px;margin:8px 0 2px}
+.sub{color:var(--mute);font-size:13px;margin:0 0 16px}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px;margin:0 0 14px}
+.row{display:flex;flex-wrap:wrap;gap:10px;align-items:center}
+button{min-height:44px;padding:0 16px;border-radius:10px;border:1px solid var(--line);background:var(--card);color:var(--ink);font:inherit;cursor:pointer}
+button.pri{background:var(--acc);border-color:var(--acc);color:#fff}
+.badge{display:inline-block;padding:3px 10px;border-radius:99px;font-size:13px;font-weight:600}
+.okb{background:var(--okbg);color:var(--ok)}.kob{background:var(--kobg);color:var(--ko)}
+.msg-ko{background:var(--kobg);color:var(--ko);border-color:transparent}
+.msg-ok{background:var(--okbg);color:var(--ok);border-color:transparent}
+.mute{color:var(--mute);font-size:13px}
+#gbtn{min-height:44px}
+table{border-collapse:collapse;width:100%;font-size:13px}
+th,td{border-bottom:1px solid var(--line);padding:8px 6px;text-align:left;vertical-align:top}
+th{position:sticky;top:0;background:var(--card);font-size:12px;color:var(--mute);white-space:nowrap}
+.tw{overflow-x:auto;-webkit-overflow-scrolling:touch}
+.seq{list-style:none;margin:0;padding:0}
+.seq li{border-bottom:1px solid var(--line);padding:10px 0}
+.seq b{font-size:15px}
+.kv{font-size:13px;margin:2px 0}.kv span{color:var(--mute)}
+.desk{display:none}
+@media (min-width:720px){.desk{display:block}.mob{display:none}}
+pre{white-space:pre-wrap;word-break:break-word;font-size:12px;margin:8px 0 0;color:var(--mute)}
+[hidden]{display:none!important}
+</style>
+</head>
+<body>
+<main>
+  <h1>Dépouillement déco</h1>
+  <p class="sub">Preuve technique · jalon 0 · données inventées</p>
+
+  <section class="card" id="cfg" hidden>
+    <b>Réglages manquants.</b>
+    <p class="mute">Il faut renseigner CLIENT_ID et SCRIPT_URL dans config.js (voir le guide).</p>
+  </section>
+
+  <section class="card" id="login" hidden>
+    <p style="margin-top:0">Connecte-toi avec ton compte Google. L'app ne demande que ton adresse e-mail.</p>
+    <div id="gbtn"></div>
+    <p class="mute" style="margin:14px 0 6px">Si le bouton ne réagit pas (iPhone notamment) :</p>
+    <button id="redir">Connexion par redirection Google</button>
+    <p class="mute" id="gerr" hidden>Le bouton Google ne s'est pas chargé. Vérifie la connexion internet, puis recharge la page.</p>
+  </section>
+
+  <section class="card" id="status" hidden></section>
+
+  <section class="card" id="who" hidden>
+    <div class="row" style="justify-content:space-between">
+      <div><div id="email"></div><div id="role"></div></div>
+      <div class="row">
+        <button id="reload">Recharger</button>
+        <button id="logout">Se déconnecter</button>
+      </div>
+    </div>
+  </section>
+
+  <section class="card" id="data" hidden>
+    <div class="row" style="justify-content:space-between;margin-bottom:8px">
+      <b id="count"></b><span class="mute" id="timing"></span>
+    </div>
+    <ul class="seq mob" id="list"></ul>
+    <div class="tw desk"><table id="table"></table></div>
+  </section>
+
+  <section class="card">
+    <div class="row" style="justify-content:space-between">
+      <b>Diagnostic</b>
+      <button id="copy">Copier le diagnostic</button>
+    </div>
+    <pre id="diag"></pre>
+  </section>
+</main>
+
+<script src="config.js"></script>
+<script>
+(function () {
+  'use strict';
+  var C = window.DEP_CONFIG || {};
+  var $ = function (id) { return document.getElementById(id); };
+  var jeton = null;
+  var diag = { app: 'jalon0-1', navigateur: navigator.userAgent, ecran: screen.width + 'x' + screen.height, evenements: [] };
+
+  function log(t) {
+    diag.evenements.push(new Date().toLocaleTimeString('fr-FR') + ' ' + t);
+    $('diag').textContent = JSON.stringify(diag, null, 2);
+  }
+  function esc(s) {
+    return String(s == null ? '' : s).replace(/[&<>"']/g, function (c) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c];
+    });
+  }
+  function show(id, on) { $(id).hidden = !on; }
+  function status(html, cls) {
+    var s = $('status'); s.className = 'card ' + (cls || ''); s.innerHTML = html; s.hidden = !html;
+  }
+  // Lecture de l'adresse dans le jeton, pour l'affichage seulement : le script la vérifie.
+  function emailDuJeton(t) {
+    try {
+      var p = t.split('.')[1].replace(/-/g, '+').replace(/_/g, '/');
+      var j = JSON.parse(decodeURIComponent(escape(atob(p + '==='.slice((p.length + 3) % 4)))));
+      return j.email || '';
+    } catch (e) { return ''; }
+  }
+
+  // Méthode 2 : page Google en plein écran, retour avec le jeton dans l'adresse (#id_token=…).
+  function urlRetour() { return location.origin + location.pathname; }
+  function connexionRedirection() {
+    var a = new Uint8Array(16); crypto.getRandomValues(a);
+    var nonce = Array.prototype.map.call(a, function (x) { return ('0' + x.toString(16)).slice(-2); }).join('');
+    try { sessionStorage.setItem('dep-nonce', nonce); } catch (e) {}
+    var p = { client_id: C.CLIENT_ID, redirect_uri: urlRetour(), response_type: 'id_token',
+              scope: 'openid email', nonce: nonce, prompt: 'select_account' };
+    location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + Object.keys(p).map(function (k) {
+      return k + '=' + encodeURIComponent(p[k]); }).join('&');
+  }
+  function retourRedirection() {
+    if (location.hash.indexOf('id_token=') < 0 && location.hash.indexOf('error=') < 0) return false;
+    var h = {};
+    location.hash.slice(1).split('&').forEach(function (kv) { var i = kv.indexOf('='); h[kv.slice(0, i)] = decodeURIComponent(kv.slice(i + 1)); });
+    history.replaceState(null, '', urlRetour());
+    var attendu = null;
+    try { attendu = sessionStorage.getItem('dep-nonce'); sessionStorage.removeItem('dep-nonce'); } catch (e) {}
+    if (h.error) { log('redirection : erreur Google ' + h.error); status('<b>Connexion annulée ou refusée par Google</b> (' + esc(h.error) + ').', 'msg-ko'); return false; }
+    var nonce = '';
+    try { nonce = JSON.parse(decodeURIComponent(escape(atob(h.id_token.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'))))).nonce; } catch (e) {}
+    if (!attendu || nonce !== attendu) { log('redirection : contrôle de sécurité (nonce) échoué'); status('<b>Connexion refusée</b> : contrôle de sécurité échoué, recommence.', 'msg-ko'); return false; }
+    diag.methode = 'redirection';
+    log('retour de la redirection Google');
+    connecte(h.id_token);
+    return true;
+  }
+
+  function demarrer() {
+    log('page chargée');
+    if (!C.CLIENT_ID || !C.SCRIPT_URL) { show('cfg', true); log('réglages manquants'); return; }
+    if (retourRedirection()) return;
+    show('login', true);
+    var essais = 0;
+    (function attendre() {
+      if (window.google && google.accounts && google.accounts.id) return initGoogle();
+      if (++essais > 50) { show('gerr', true); log('bibliothèque Google non chargée'); return; }
+      setTimeout(attendre, 200);
+    })();
+  }
+
+  function initGoogle() {
+    google.accounts.id.initialize({
+      client_id: C.CLIENT_ID,
+      callback: function (r) { diag.methode = 'bouton Google'; connecte(r.credential); },
+      auto_select: true,
+      ux_mode: 'popup',
+      itp_support: true
+    });
+    google.accounts.id.renderButton($('gbtn'), { theme: 'outline', size: 'large', text: 'signin_with', locale: 'fr', shape: 'pill' });
+    google.accounts.id.prompt();
+    log('bouton Google prêt');
+  }
+
+  function connecte(credential) {
+    jeton = credential;
+    var em = emailDuJeton(credential);
+    log('connecté côté Google : ' + em);
+    show('login', false);
+    $('email').textContent = em;
+    $('role').innerHTML = '<span class="mute">Vérification du rôle…</span>';
+    show('who', true);
+    charger();
+  }
+
+  function charger() {
+    status('Lecture du Sheet de test…');
+    show('data', false);
+    var t0 = performance.now();
+    fetch(C.SCRIPT_URL, {
+      method: 'POST',
+      headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+      body: JSON.stringify({ action: 'lignes', idToken: jeton }),
+      redirect: 'follow'
+    }).then(function (r) {
+      if (!r.ok) throw new Error('HTTP ' + r.status);
+      return r.json();
+    }).then(function (rep) {
+      var ms = Math.round(performance.now() - t0);
+      diag.dernierAppel = { dureeTotaleMs: ms, dureeScriptMs: rep.dureeScriptMs, version: rep.version, code: rep.code || 'OK' };
+      log('réponse du script en ' + ms + ' ms : ' + (rep.ok ? 'OK' : rep.code));
+      if (!rep.ok) return refus(rep);
+      status('');
+      $('email').textContent = rep.email;
+      $('role').innerHTML = '<span class="badge okb">' + esc(rep.role) + '</span>';
+      afficher(rep, ms);
+    }).catch(function (e) {
+      log('échec de l\'appel : ' + e.message);
+      status('<b>Le script Google ne répond pas.</b><br><span class="mute">' + esc(e.message) +
+             '. Vérifie SCRIPT_URL et que le déploiement est accessible à « Tout le monde ».</span>', 'msg-ko');
+    });
+  }
+
+  function refus(rep) {
+    $('role').innerHTML = '<span class="badge kob">accès refusé</span>';
+    var t = rep.code === 'NON_AUTORISE'
+      ? '<b>Accès refusé.</b><br>' + esc(rep.email) + ' n\'est pas dans la liste des personnes autorisées. Demande à un administrateur de t\'ajouter.'
+      : '<b>Refusé (' + esc(rep.code) + ').</b><br>' + esc(rep.message);
+    status(t, 'msg-ko');
+    if (rep.code === 'JETON_EXPIRE' || rep.code === 'JETON_INVALIDE' || rep.code === 'NON_AUTORISE') {
+      jeton = null; show('login', true);
+      if (!$('gbtn').firstChild && window.google && google.accounts && google.accounts.id) initGoogle();
+    }
+  }
+
+  function afficher(rep, ms) {
+    var cols = rep.colonnes || [], lignes = rep.lignes || [];
+    $('count').textContent = lignes.length + ' ligne' + (lignes.length > 1 ? 's' : '') + ' lue' + (lignes.length > 1 ? 's' : '');
+    $('timing').textContent = 'réponse en ' + (ms / 1000).toFixed(1).replace('.', ',') + ' s';
+    var h = '<thead><tr>' + cols.map(function (c) { return '<th>' + esc(c) + '</th>'; }).join('') + '</tr></thead><tbody>';
+    lignes.forEach(function (l) {
+      h += '<tr>' + cols.map(function (c, i) { return '<td>' + esc(l.cellules[i]) + '</td>'; }).join('') + '</tr>';
+    });
+    $('table').innerHTML = h + '</tbody>';
+    $('list').innerHTML = lignes.map(function (l) {
+      var titre = '<b>' + esc(l.cellules[0]) + '</b>';
+      var kv = cols.slice(1).map(function (c, i) {
+        var v = l.cellules[i + 1];
+        return v ? '<div class="kv"><span>' + esc(c) + ' :</span> ' + esc(v) + '</div>' : '';
+      }).join('');
+      return '<li>' + titre + kv + '</li>';
+    }).join('');
+    show('data', true);
+  }
+
+  $('redir').onclick = connexionRedirection;
+  $('reload').onclick = function () { if (jeton) charger(); };
+  $('logout').onclick = function () {
+    jeton = null;
+    if (window.google && google.accounts && google.accounts.id) google.accounts.id.disableAutoSelect();
+    show('who', false); show('data', false); status('');
+    show('login', true);
+    if (!$('gbtn').firstChild && window.google && google.accounts && google.accounts.id) initGoogle();
+    log('déconnecté');
+  };
+  $('copy').onclick = function () {
+    var t = $('diag').textContent;
+    (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject())
+      .then(function () { $('copy').textContent = 'Copié'; }, function () { $('copy').textContent = 'Sélectionne le texte'; });
+  };
+  demarrer();
+})();
+</script>
+<script src="https://accounts.google.com/gsi/client" async></script>
+</body>
+</html>
