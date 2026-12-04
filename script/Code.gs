@@ -16,7 +16,7 @@
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'jalon0-1';
+var VERSION = 'jalon0-2';
 var ONGLET_DONNEES = 'DEPOUILLEMENT';
 var ONGLET_UTILISATEURS = 'UTILISATEURS';
 var ROLES = ['administrateur', 'contributeur', 'lecteur'];
@@ -83,7 +83,11 @@ function verifierJeton_(jeton) {
     info = JSON.parse(r.getContentText());
   }
   var maintenant = Math.floor(Date.now() / 1000);
-  if (info.aud !== CLIENT_ID) return { ok: false, code: 'JETON_INVALIDE', message: 'Jeton émis pour une autre application.' };
+  var attendu = String(CLIENT_ID).trim();
+  if (info.aud !== attendu) {
+    return { ok: false, code: 'JETON_INVALIDE', message: 'Jeton émis pour une autre application. Script : …' +
+             attendu.slice(-30) + ' ; app : …' + String(info.aud).slice(-30) };
+  }
   if (info.iss !== 'accounts.google.com' && info.iss !== 'https://accounts.google.com') {
     return { ok: false, code: 'JETON_INVALIDE', message: 'Émetteur du jeton inconnu.' };
   }
