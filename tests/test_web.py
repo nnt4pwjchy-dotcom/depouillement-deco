@@ -1,4 +1,4 @@
-# Tests de l'app web (jalons 1 et 2) : le Google Sheet est la source ; rôles et écran Personnes.
+# Tests de l'app web (jalons 1 à 3) : le Google Sheet est la source ; rôles et écran Personnes ; propositions et validation.
 #   python3 tests/test_web.py        (PW_CHROMIUM=/chemin/chrome si besoin)
 # Construit l'app web dans un dossier temporaire, la sert à une adresse simulée (https://app.test/), simule Google
 # (bouton de connexion) et le script Apps Script (réponses calculées comme script/Code.gs à partir du Sheet de test
@@ -39,6 +39,7 @@ class Script:
         self.pdfs = [{'id': f'PDF{e}xxxxxxxxxxxxxxxxxxxx', 'nom': f'TEST episode {e}.pdf', 'maj': 1733300000000 + e, 'path': FIX / f'ep{e}.pdf'} for e in (1, 2, 3)]
         self.cache = {}; self.calls = []; self.delay = 0; self.down = False
         self.noms = {}; self.journal = []; self.proprio = 'admin@test.fr'
+        self.soum = []; self.jrnl = []; self.photos = []
     def projet(self, connu):
         d = {'sheet': {'nom': 'TEST Jalon 1', 'fuseau': 'Europe/Paris'},
              'dep': {'onglet': 'DEPOUILLEMENT', 'valeurs': self.tabs['DEPOUILLEMENT'], 'fonds': self.fonds},
@@ -46,8 +47,9 @@ class Script:
              'scenarios': {'dossier': True, 'nom': 'SCENARIOS', 'fichiers': [{'id': p['id'], 'nom': p['nom'], 'maj': p['maj'], 'taille': 2000,
                 'lus': [k for k in self.cache if k.startswith(p['id'] + '-' + str(p['maj']) + '-')]} for p in self.pdfs]}}
         emp = hashlib.md5(json.dumps(d, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-        if connu == emp: return {'inchange': True, 'empreinte': emp, 'lu': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
-        d['empreinte'] = emp; d['lu'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()); return d
+        hors = {'attente': self.attente(), 'photos': [{k: v for k, v in ph.items() if k != 'json'} for ph in reversed(self.photos)]}
+        if connu == emp: return {'inchange': True, 'empreinte': emp, 'lu': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), **hors}
+        d['empreinte'] = emp; d['lu'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()); return {**d, **hors}
     def handle(self, body):
         c = json.loads(body); a = c.get('action'); self.calls.append(a)
         try:
@@ -63,6 +65,7 @@ class Script:
         if requis not in DROITS[role]: return {'ok': False, 'code': 'REFUSE', 'message': 'Ton rôle (' + role + ') ne permet pas cette action.'}
         if a in ('ajouterPersonne', 'modifierPersonne', 'retirerPersonne'): return self.personne(base, a, c)
         if a == 'personnes': return {**base, **self.liste()}
+        if a in J3: return getattr(self, 'j3_' + a)(base, c)
         if a == 'projet': return {**base, **self.projet(c.get('connu'))}
         pdf = next((x for x in self.pdfs if x['id'] == c.get('id')), None)
         if a == 'scenarioPdf': return {**base, 'base64': base64.b64encode(pdf['path'].read_bytes()).decode(), 'maj': pdf['maj']}
@@ -72,6 +75,132 @@ class Script:
             for k in [k for k in self.cache if k.startswith(c['id'] + '-')]: del self.cache[k]
             self.cache[c['cle']] = c['json']; return {**base, 'enregistre': True}
         return {'ok': False, 'code': 'ACTION_INCONNUE'}
+
+    # ---------- jalon 3 (mêmes règles que script/Code.gs, en plus simple) ----------
+    def dep(self): return self.tabs['DEPOUILLEMENT']
+    def col(self, nom):
+        h = [' '.join(str(x).split()) for x in self.dep()[0]]; nom = ' '.join(str(nom).split())
+        return h.index(nom) if nom in h else -1
+    def ligne(self, seq):
+        f = [i for i, r in enumerate(self.dep()) if i > 0 and r[0].strip() == str(seq).strip()]
+        return f[0] if len(f) == 1 else -1
+    def attente(self): return [{'id': p['id'], 'type': p['type'], 'seq': p['seq'], 'colonne': p['colonne'], 'email': p['email']} for p in self.soum if p['statut'] == 'en attente']
+    def jr(self, **o):
+        o.update({'n': len(self.jrnl) + 2, 'date': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}); self.jrnl.append(o); return o['n']
+    def etat(self, p):
+        p = dict(p)
+        if p['statut'] != 'en attente': return p
+        if p['type'] == 'cellule':
+            i, c = self.ligne(p['seq']), self.col(p['colonne'])
+            if i < 0 or c < 0: p['conflit'] = 'introuvable'; return p
+            p['actuel'] = self.dep()[i][c].strip()
+            if p['actuel'] != p['avant']: p['conflit'] = 'La cellule a changé depuis la proposition.'
+        return p
+    def lp(self): return {'propositions': [self.etat(p) for p in reversed(self.soum)], 'limite': 30}
+    def ecrire(self, i, c, t): self.dep()[i][c] = t
+    def j3_proposer(self, base, c):
+        admin = base['role'] == 'administrateur'; t = c.get('type', 'cellule')
+        ko = lambda code, m, **x: {'ok': False, 'code': code, 'message': m, **x}
+        pid = 'P%d' % (len(self.soum) + 1)
+        p = {'id': pid, 'date': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'email': base['email'], 'type': t, 'motif': c.get('motif', ''), 'statut': 'en attente',
+             'decidePar': '', 'decideLe': '', 'ecrit': '', 'commentaires': '', 'donnees': {'seqColonne': c.get('seqColonne')}}
+        direct = admin and not c.get('file')
+        if t == 'cellule':
+            question = 'QUESTION' in c['colonne'].upper()
+            i, k = self.ligne(c['seq']), self.col(c['colonne'])
+            if i < 0 or k < 0: return ko('CONFLIT', 'introuvable')
+            actuel = self.dep()[i][k].strip()
+            if actuel != c.get('avant', '').strip(): return ko('CONFLIT', 'Cette cellule a changé dans le Sheet depuis ta dernière lecture.', actuel=actuel)
+            texte = c['texte'].replace('\r', '').rstrip()
+            if texte.strip() == actuel: return ko('INCHANGE', 'Le texte proposé est identique au texte actuel.')
+            if question or direct:
+                self.ecrire(i, k, texte)
+                n = self.jr(email=base['email'], action='réponse à une question' if question and not admin else 'modification directe', onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne=c['colonne'], avant=actuel, apres=texte, soumission='', propose='', seq=c['seq'])
+                return {**base, 'fait': 'ecrit', 'journal': n, 'attente': self.attente()}
+            p.update(seq=c['seq'], ligne=i + 1, colonne=c['colonne'], avant=actuel, texte=texte)
+        elif t == 'ajout':
+            v = c['valeurs']; seq = v.get(c['seqColonne'], '').strip()
+            if self.ligne(seq) >= 0: return ko('EXISTE', 'La séquence ' + seq + ' existe déjà dans le Sheet.')
+            ap = self.ligne(c['apres'])
+            if direct:
+                row = [''] * len(self.dep()[0])
+                for k, x in v.items(): row[self.col(k)] = x
+                self.dep().insert(ap + 1, row)
+                self.jr(email=base['email'], action='séquence ajoutée', onglet='DEPOUILLEMENT', ligne=str(ap + 2), colonne='(ligne entière)', avant='', apres='\n'.join(k + ' : ' + x for k, x in v.items()), soumission='', propose='', seq=seq)
+                return {**base, 'fait': 'ecrit', 'attente': self.attente()}
+            p.update(type='ajout de séquence', seq=seq, ligne=ap + 2, colonne='(ligne entière)', avant='Après la séquence ' + c['apres'], texte='\n'.join(k + ' : ' + x for k, x in v.items()))
+            p['donnees'].update(valeurs=v, apres=c['apres'])
+        else:
+            i = self.ligne(c['seq'])
+            if direct:
+                del self.dep()[i]
+                self.jr(email=base['email'], action='séquence supprimée', onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne='(ligne entière)', avant='', apres='', soumission='', propose='', seq=c['seq'])
+                return {**base, 'fait': 'ecrit', 'attente': self.attente()}
+            p.update(type='suppression de séquence', seq=c['seq'], ligne=i + 1, colonne='(ligne entière)', avant=' / '.join(self.dep()[i]), texte='(ligne supprimée)')
+        self.soum.append(p)
+        return {**base, 'fait': 'propose', 'id': pid, 'attente': self.attente()}
+    def j3_propositions(self, base, c): return {**base, **self.lp()}
+    def trouve(self, i): return next((p for p in self.soum if p['id'] == i), None)
+    def j3_decider(self, base, c):
+        p = self.trouve(c['id'])
+        if p['statut'] != 'en attente': return {'ok': False, 'code': 'DEJA_DECIDE', 'message': 'Cette proposition est déjà ' + p['statut'] + '.'}
+        stamp = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())
+        if c['decision'] == 'refuser':
+            p.update(statut='refusée', decidePar=base['email'], decideLe=stamp)
+            if c.get('raison'): p['commentaires'] += ('\n' if p['commentaires'] else '') + base['email'] + ' : Refus : ' + c['raison']
+            return {**base, 'fait': 'refusee', **self.lp()}
+        statut = 'validée'
+        if p['type'] == 'cellule':
+            i, k = self.ligne(p['seq']), self.col(p['colonne'])
+            actuel = self.dep()[i][k].strip()
+            if actuel != p['avant'] and not c.get('force'):
+                return {'ok': False, 'code': 'CONFLIT', 'message': 'La cellule a changé dans le Sheet depuis la proposition. Rien n’a été écrit.', 'actuel': actuel, 'avant': p['avant']}
+            ecrit = c['texte'] if c.get('texte') is not None else p['texte']
+            if ecrit.strip() != p['texte']: statut = 'validée avec correction'
+            self.ecrire(i, k, ecrit)
+            self.jr(email=base['email'], action='proposition validée' + (' avec correction' if statut != 'validée' else ''), onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne=p['colonne'], avant=actuel, apres=ecrit, soumission=p['id'], propose=p['texte'], seq=p['seq'])
+        elif p['type'] == 'ajout de séquence':
+            ap = self.ligne(p['donnees']['apres']); row = [''] * len(self.dep()[0])
+            for k, x in p['donnees']['valeurs'].items(): row[self.col(k)] = x
+            self.dep().insert(ap + 1, row); ecrit = p['texte']
+            self.jr(email=base['email'], action='séquence ajoutée', onglet='DEPOUILLEMENT', ligne=str(ap + 2), colonne='(ligne entière)', avant='', apres=ecrit, soumission=p['id'], propose='', seq=p['seq'])
+        else:
+            del self.dep()[self.ligne(p['seq'])]; ecrit = '(ligne supprimée)'
+            self.jr(email=base['email'], action='séquence supprimée', onglet='DEPOUILLEMENT', ligne=str(p['ligne']), colonne='(ligne entière)', avant=p['avant'], apres='', soumission=p['id'], propose='', seq=p['seq'])
+        p.update(statut=statut, decidePar=base['email'], decideLe=stamp, ecrit=ecrit)
+        return {**base, 'fait': 'validee', 'statut': statut, **self.lp()}
+    def j3_commenterProposition(self, base, c):
+        p = self.trouve(c['id']); p['commentaires'] += ('\n' if p['commentaires'] else '') + base['email'] + ' : ' + c['texte']
+        return {**base, 'fait': 'commentee', **self.lp()}
+    def j3_retirerProposition(self, base, c):
+        p = self.trouve(c['id'])
+        if p['email'] != base['email']: return {'ok': False, 'code': 'REFUSE', 'message': 'Seule la personne qui a fait la proposition peut la retirer.'}
+        p.update(statut='retirée'); return {**base, 'fait': 'retiree', 'attente': self.attente(), **self.lp()}
+    def lj(self):
+        annul = {e['soumission'][1:] for e in self.jrnl if e['action'] == 'annulation'}
+        out = []
+        for e in reversed(self.jrnl):
+            e = dict(e); e['annulable'] = e['action'] in ('réponse à une question', 'modification directe', 'proposition validée', 'proposition validée avec correction') and str(e['n']) not in annul
+            e['annulePar'] = 'admin@test.fr' if str(e['n']) in annul else ''; out.append(e)
+        return {'journal': out}
+    def j3_journal(self, base, c): return {**base, **self.lj()}
+    def j3_annuler(self, base, c):
+        e = next(x for x in self.jrnl if x['n'] == c['n'])
+        i, k = self.ligne(e['seq']), self.col(e['colonne'])
+        actuel = self.dep()[i][k].strip()
+        if actuel != e['apres'] and not c.get('force'): return {'ok': False, 'code': 'CONFLIT', 'message': 'La cellule a encore changé depuis. Rien n’a été annulé.', 'actuel': actuel}
+        self.ecrire(i, k, e['avant'])
+        self.jr(email=base['email'], action='annulation', onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne=e['colonne'], avant=actuel, apres=e['avant'], soumission='J%d' % e['n'], propose='', seq=e['seq'])
+        return {**base, 'fait': 'annule', **self.lj()}
+    def photo_now(self, date):
+        n = len(self.photos) + 1
+        self.photos.append({'id': 'PH%dxxxxxxxxxxxxxxxxxxxx' % n, 'nom': 'depouillement-%s-abc%d.json' % (date, n), 'date': date[:10] + 'T' + date[11:13] + ':' + date[13:15], 'empreinte': 'abc%d' % n,
+            'json': json.dumps({'date': date, 'dep': {'onglet': 'DEPOUILLEMENT', 'valeurs': copy.deepcopy(self.dep()), 'fonds': dict(self.fonds)}})})
+    def j3_photo(self, base, c):
+        ph = next((x for x in self.photos if x['id'] == c['id']), None)
+        return {**base, 'id': ph['id'], 'json': ph['json']} if ph else {'ok': False, 'code': 'INTROUVABLE', 'message': 'Photo introuvable.'}
+    def j3_prendrePhoto(self, base, c):
+        self.photo_now(time.strftime('%Y-%m-%d-%H%M')); return {**base, 'photo': {'prise': True}, 'photos': [{k: v for k, v in ph.items() if k != 'json'} for ph in reversed(self.photos)]}
 
     def liste(self):
         return {'proprietaire': self.proprio, 'personnes': [{'ligne': i + 2, 'email': e, 'role': r, 'roleEcrit': r, 'nom': self.noms.get(e, ''), 'note': ''} for i, (e, r) in enumerate(self.users.items())]}
@@ -98,13 +227,18 @@ class Script:
 DL = ['consulter', 'ficheDecor', 'remarque']
 DC = DL + ['journal', 'proposerCellule', 'proposerContexte', 'proposerDateTournage', 'proposerSequence', 'repondreQuestion', 'noteFiche', 'commenter']
 DROITS = {'lecteur': DL, 'contributeur': DC, 'administrateur': DC + ['valider', 'colonnes', 'deposerScenario', 'deposerFds', 'personnes', 'projets', 'enregistrerLecture']}
+J3 = {'proposer': 'proposerCellule', 'retirerProposition': 'proposerCellule', 'propositions': 'journal', 'commenterProposition': 'commenter',
+      'journal': 'journal', 'decider': 'valider', 'annuler': 'valider', 'photo': 'consulter', 'prendrePhoto': 'valider'}
 ACTIONS = {'moi': 'consulter', 'lignes': 'consulter', 'projet': 'consulter', 'scenarioPdf': 'consulter', 'scenarioLu': 'consulter', 'enregistrerLecture': 'enregistrerLecture',
-           'personnes': 'personnes', 'ajouterPersonne': 'personnes', 'modifierPersonne': 'personnes', 'retirerPersonne': 'personnes'}
-# boutons qui modifient quelque chose (données, personnes, fiches) : aucun ne doit être visible pour un lecteur
-MODIF = ('[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,#webPersLink,[data-act=editDecor],[data-act=saveDecor],'
+           'personnes': 'personnes', 'ajouterPersonne': 'personnes', 'modifierPersonne': 'personnes', 'retirerPersonne': 'personnes', **J3}
+# boutons réservés aux administrateurs : aucun ne doit être visible pour un contributeur
+MODIF_ADMIN = ('[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,#webPersLink,[data-act=webPValider],[data-act=webPForcer],'
+               '[data-act=webPRefuser],[data-act=webJAnnuler],[data-act=webJForcer],[data-act=webPhoto],#webAtt:not([hidden]),[data-act=saveProj],[data-act=import],#btnImport,#propQueue')
+# boutons qui modifient quelque chose (données, personnes, fiches, propositions) : aucun ne doit être visible pour un lecteur
+MODIF = ('[data-act^=webProp],[data-act=webPCommenter],[data-act=webPRetirer],textarea,#webPropLink,#webJLink,' + MODIF_ADMIN + ',[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,#webPersLink,[data-act=editDecor],[data-act=saveDecor],'
          '[data-act=saveProj],[data-act=addField],[data-act=delField],[data-act=restore],[data-act=import],[data-act=useAddr],#rmBtn,#btnImport')
-async def boutons_modif(pg):
-    return await pg.evaluate('''s => [...document.querySelectorAll(s)].filter(e => e.offsetParent !== null || e.getClientRects().length).map(e => e.id || e.dataset.act || e.tagName)''', MODIF)
+async def boutons_modif(pg, sel=None):
+    return await pg.evaluate('''s => [...document.querySelectorAll(s)].filter(e => e.offsetParent !== null || e.getClientRects().length).map(e => e.id || e.dataset.act || e.tagName)''', sel or MODIF)
 
 async def serve(ctx, app_dir, script):
     async def app(route):
@@ -140,7 +274,7 @@ NORM = [(r'Calculés sur (la version (publiée|enregistrée)|le Sheet)', 'Calcul
 async def view_text(pg, base, h):
     await pg.goto(base + '#' + h); await pg.wait_for_timeout(250)
     t = await pg.evaluate("""() => { const m = document.querySelector('#main').cloneNode(true);
-      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent').forEach(x => x.remove()); return m.innerText; }""")
+      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone').forEach(x => x.remove()); return m.innerText; }""")
     for a, b in NORM: t = re.sub(a, b, t)
     return t.strip()
 
@@ -321,15 +455,16 @@ async def main():
             pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
             await pg.goto(base); await login(pg, email); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1200)
             S.calls.clear()
-            vues = ['recherche', 'sequences', 'decors', 'chiffres', 'ecrans', 'questions', 'fds', 'projet', 'plus', 'personnes', hashes['202'], 'decor-garage']
+            vues = ['recherche', 'sequences', 'decors', 'chiffres', 'ecrans', 'questions', 'fds', 'projet', 'plus', 'personnes', 'propositions', 'journal', hashes['202'], 'decor-garage']
+            sel = MODIF if role == 'lecteur' else MODIF_ADMIN
             trouves = {}
             for w, h in [(1280, 900), (390, 844)]:
                 await pg.set_viewport_size({'width': w, 'height': h})
                 for v in vues:
                     await pg.goto(base + '#' + v); await pg.wait_for_timeout(150)
-                    bm = await boutons_modif(pg)
+                    bm = await boutons_modif(pg, sel)
                     if bm: trouves[f'{w}:{v}'] = bm
-            check(f'critère jalon 2 · {role} : aucun bouton de modification dans les {len(vues)} vues (ordinateur et téléphone)', not trouves, trouves)
+            check(f'critère jalon 2 · {role} : aucun bouton {"de modification" if role == "lecteur" else "réservé aux administrateurs"} dans les {len(vues)} vues (ordinateur et téléphone)', not trouves, trouves)
             await pg.goto(base + '#personnes'); await pg.wait_for_timeout(200)
             check(f'{role} : #personnes affiche « Réservé aux administrateurs », sans appel au script', 'réservé aux administrateurs' in (await pg.inner_text('#main')).lower() and 'personnes' not in S.calls)
             await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
@@ -404,6 +539,144 @@ async def main():
         check('rétrogradé : #personnes réservé, aucun bouton de modification', 'réservé aux administrateurs' in (await pg2.inner_text('#main')).lower() and not await boutons_modif(pg2))
         await ctx2.close(); await ctx.close()
         del S.users['admin2@test.fr']
+
+        # ---------- jalon 3 : propositions et validation ----------
+        S.tabs = copy.deepcopy(SHEET0['tabs']); S.fonds = dict(SHEET0['fonds'])
+        S.users['contrib@test.fr'] = 'contributeur'
+        S.photo_now('2026-12-01-0300')                     # photo d'avant les modifications
+        dep = S.tabs['DEPOUILLEMENT']; H = dep[0]
+        cel = lambda seq, col: dep[S.ligne(seq)][H.index(col)]
+        # le contributeur propose depuis son téléphone
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base); await login(pg, 'contrib@test.fr'); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1200)
+        await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(300)
+        n_btn = await pg.locator('.deppanel .propbtn').count()
+        check('contributeur (téléphone) : bouton ✎ à côté des champs de la séquence', n_btn >= 3, n_btn)
+        await pg.click('.deppanel .propbtn[aria-label$="ACCESSOIRES"]'); await pg.wait_for_timeout(200)
+        check('✎ ACCESSOIRES : texte actuel affiché et repris dans la saisie', await pg.input_value('#propText') == 'Clé à molette, chiffon.' and 'Clé à molette, chiffon.' in await pg.inner_text('.propform'))
+        check('contributeur : un seul bouton « Envoyer la proposition » (pas d’écriture directe)', await pg.locator('#propSend').text_content() == 'Envoyer la proposition' and await pg.locator('#propQueue').count() == 0)
+        await pg.fill('#propText', 'Clé à molette, chiffon, bidon d’huile.'); await pg.fill('#propMotif', 'Vu à la lecture')
+        await pg.click('#propSend')
+        ok = await wait_text(pg, '#propOk', r'Proposition envoyée')
+        check('proposition envoyée depuis le téléphone, en attente', ok and len(S.soum) == 1 and S.soum[0]['statut'] == 'en attente' and S.soum[0]['texte'] == 'Clé à molette, chiffon, bidon d’huile.' and S.soum[0]['avant'] == 'Clé à molette, chiffon.' and S.soum[0]['motif'] == 'Vu à la lecture', S.soum)
+        check('rien n’est écrit dans le Sheet avant validation', cel('1', 'ACCESSOIRES') == 'Clé à molette, chiffon.')
+        await pg.wait_for_timeout(300)
+        check('la page séquence signale la proposition en attente', 'proposition en attente' in (await pg.inner_text('.deppanel')).lower())
+        check('page séquence (téléphone) : pas de défilement horizontal', await pg.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1'))
+        # réponse directe dans une colonne QUESTIONS
+        await pg.goto(base + '#' + hashes['2']); await pg.wait_for_timeout(300)
+        await pg.click('.deppanel .propbtn[aria-label$="QUESTIONS MES"]'); await pg.wait_for_timeout(150)
+        check('colonne QUESTIONS : « Écrire la réponse », sans validation', await pg.locator('#propSend').text_content() == 'Écrire la réponse' and 'sans validation' in await pg.inner_text('.propform'))
+        await pg.fill('#propText', 'Quel modèle de téléphone ?\nRéponse : un vieux modèle à clapet.'); await pg.click('#propSend')
+        ok = await wait_text(pg, '#propOk', r'Écrit dans le Sheet')
+        check('réponse écrite tout de suite dans le Sheet, notée dans le journal', ok and cel('2', 'QUESTIONS MES') == 'Quel modèle de téléphone ?\nRéponse : un vieux modèle à clapet.' and S.jrnl[-1]['action'] == 'réponse à une question')
+        ok = await wait_text(pg, '.deppanel', r'vieux modèle à clapet')
+        check('la réponse s’affiche après relecture du Sheet', ok)
+        # la cellule a changé dans le Sheet pendant que la page était ouverte
+        await pg.goto(base + '#' + hashes['202']); await pg.wait_for_timeout(300)
+        await pg.click('.deppanel .propbtn[aria-label$="ACCESSOIRES"]'); await pg.wait_for_timeout(150)
+        dep[S.ligne('202')][H.index('ACCESSOIRES')] = 'Thermos bleu.'
+        await pg.fill('#propText', 'Thermos rouge.'); await pg.click('#propSend')
+        ok = await wait_text(pg, '#propErr', r'a changé')
+        check('conflit dès la proposition : message, texte actuel affiché, saisie gardée', ok and 'Thermos bleu.' in await pg.inner_text('.propform') and await pg.input_value('#propText') == 'Thermos rouge.' and len(S.soum) == 1)
+        await pg.click('[data-act=webPropClose]')
+        # propositions vues par le contributeur
+        await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
+        check('Plus : entrées Propositions et Journal pour le contributeur', await pg.locator('a.plusrow[href="#propositions"]').count() == 1 and await pg.locator('a.plusrow[href="#journal"]').count() == 1)
+        await pg.goto(base + '#propositions'); ok = await wait_text(pg, '#main', r'(?i)En attente · 1')
+        check('contributeur : sa proposition en attente, sans bouton Valider', ok and await pg.locator('[data-act=webPValider]').count() == 0 and await pg.locator('[data-act=webPRetirer]').count() == 1)
+        await pg.fill('[data-pcom]', 'Le bidon est dans la séq. 201 aussi.'); await pg.click('[data-act=webPCommenter]')
+        ok = await wait_text(pg, '.pcard', r'séq\. 201 aussi')
+        check('contributeur : commentaire sur une proposition', ok and 'séq. 201 aussi' in S.soum[0]['commentaires'])
+        check('contributeur (téléphone) : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+
+        # l'administrateur valide sur ordinateur
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1200)
+        check('admin : bandeau « 1 proposition à valider »', await pg.locator('#webAtt').is_visible() and '1 proposition à valider' in await pg.inner_text('#webAtt'))
+        await pg.click('#webAtt'); ok = await wait_text(pg, '#main', r'(?i)À valider · 1')
+        t = await pg.inner_text('#pAtt')
+        check('admin : file d’attente avec avant / proposé, motif et commentaire', ok and all(x in t for x in ['Clé à molette, chiffon.', 'bidon d’huile', 'Vu à la lecture', 'séq. 201 aussi']))
+        await pg.click('[data-act=webPValider]')
+        ok = await wait_text(pg, '#main', r'Validée : écrite dans le Sheet')
+        check('critère jalon 3 : proposition faite sur téléphone, validée sur ordinateur, écrite dans la bonne cellule', ok and cel('1', 'ACCESSOIRES') == 'Clé à molette, chiffon, bidon d’huile.' and S.soum[0]['statut'] == 'validée')
+        check('critère jalon 3 : … et notée dans JOURNAL', (lambda j: j['action'] == 'proposition validée' and j['avant'] == 'Clé à molette, chiffon.' and j['apres'] == 'Clé à molette, chiffon, bidon d’huile.' and j['soumission'] == S.soum[0]['id'])(S.jrnl[-1]))
+        await pg.wait_for_timeout(300)
+        check('bandeau « à valider » disparu', await pg.locator('#webAtt').is_hidden())
+        await pg.goto(base + '#' + hashes['1']); ok = await wait_text(pg, '.deppanel', r'bidon d’huile')
+        check('le texte validé s’affiche sur la page séquence', ok)
+        # conflit : la cellule change entre la proposition et la validation
+        r = S.handle(json.dumps({'action': 'proposer', 'idToken': jwt('contrib@test.fr'), 'type': 'cellule', 'seqColonne': 'SEQUENCE', 'seq': '201', 'colonne': 'ACCESSOIRES', 'avant': 'Pied de biche.', 'texte': 'Pied de biche, lampe torche.'}))
+        dep[S.ligne('201')][H.index('ACCESSOIRES')] = 'Pied de biche (modifié dans le Sheet).'
+        await pg.goto(base + '#propositions'); await pg.wait_for_timeout(200); await pg.click('[data-act=webPList]')
+        ok = await wait_text(pg, '#pAtt', r'Conflit')
+        check('critère jalon 3 : une cellule modifiée entre-temps déclenche un conflit (affiché avec le texte actuel)', ok and 'Pied de biche (modifié dans le Sheet).' in await pg.inner_text('#pAtt'))
+        await pg.click('[data-act=webPValider]'); ok = await wait_text(pg, '#pAtt', r'⚠ La cellule a changé')
+        check('conflit : « Valider » n’écrit rien', ok and cel('201', 'ACCESSOIRES') == 'Pied de biche (modifié dans le Sheet).' and S.soum[-1]['statut'] == 'en attente')
+        await pg.fill('[data-pedit]', 'Pied de biche (modifié dans le Sheet), lampe torche.')
+        await pg.click('[data-act=webPForcer]'); await pg.wait_for_timeout(100)
+        check('conflit : « Valider quand même » demande confirmation', 'Confirmer' in await pg.text_content('[data-act=webPForcer]') and S.soum[-1]['statut'] == 'en attente')
+        await pg.click('[data-act=webPForcer]')
+        ok = await wait_text(pg, '#main', r'Validée avec ta correction')
+        check('conflit : l’admin corrige et écrit en connaissance de cause ; le journal garde les deux textes', ok and cel('201', 'ACCESSOIRES') == 'Pied de biche (modifié dans le Sheet), lampe torche.' and S.jrnl[-1]['propose'] == 'Pied de biche, lampe torche.' and S.soum[-1]['statut'] == 'validée avec correction')
+        # refuser
+        S.handle(json.dumps({'action': 'proposer', 'idToken': jwt('contrib@test.fr'), 'type': 'cellule', 'seqColonne': 'SEQUENCE', 'seq': '203', 'colonne': 'ACCESSOIRES', 'avant': 'Dossier.', 'texte': 'Dossier rouge.'}))
+        await pg.click('[data-act=webPList]'); await wait_text(pg, '#main', r'(?i)À valider · 1')
+        await pg.fill('[data-praison]', 'Raccord : dossier bleu.'); await pg.click('[data-act=webPRefuser]')
+        ok = await wait_text(pg, '#main', r'Refusée\.')
+        check('refuser : rien écrit, raison gardée', ok and cel('203', 'ACCESSOIRES') == 'Dossier.' and 'dossier bleu' in S.soum[-1]['commentaires'])
+        # modification directe de l'administrateur et file d'attente
+        await pg.goto(base + '#' + hashes['204']); await pg.wait_for_timeout(300)
+        await pg.click('#propOpen'); await pg.wait_for_timeout(150)
+        await pg.select_option('#propCol', label='ACCESSOIRES'); await pg.wait_for_timeout(150)
+        check('admin : « Écrire dans le Sheet » et « Mettre en file d’attente »', await pg.locator('#propSend').text_content() == 'Écrire dans le Sheet' and await pg.locator('#propQueue').count() == 1)
+        await pg.fill('#propText', 'Menottes.'); await pg.click('#propSend')
+        ok = await wait_text(pg, '#propOk', r'Écrit dans le Sheet')
+        check('admin : modification directe écrite et journalisée', ok and cel('204', 'ACCESSOIRES') == 'Menottes.' and S.jrnl[-1]['action'] == 'modification directe')
+        await pg.click('#propOpen'); await pg.wait_for_timeout(150); await pg.select_option('#propCol', label='NOTES'); await pg.wait_for_timeout(100)
+        await pg.fill('#propText', 'Proposition de l’admin.'); await pg.click('#propQueue')
+        ok = await wait_text(pg, '#propOk', r'Proposition envoyée')
+        check('admin : peut mettre sa modification en file d’attente (test seul du critère)', ok and S.soum[-1]['email'] == 'admin@test.fr' and S.soum[-1]['statut'] == 'en attente' and cel('204', 'NOTES') == '')
+        # ajouter une séquence
+        await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(300)
+        await pg.click('[data-act=webPropAjout]'); await pg.wait_for_timeout(150)
+        await pg.fill('textarea[data-pv="c0"]', '1 A'); await pg.fill('textarea[data-pv="c4"]', 'GARAGE'); await pg.fill('textarea[data-pv="c6"]', 'LEA téléphone.')
+        await pg.click('#propSend')
+        ok = await wait_text(pg, '#projSub', r'14 séquences')
+        check('admin : séquence ajoutée juste après la séq. 1', ok and S.ligne('1 A') == S.ligne('1') + 1 and S.jrnl[-1]['action'] == 'séquence ajoutée')
+        # journal et annulation
+        await pg.goto(base + '#journal'); ok = await wait_text(pg, '#jList', r'réponse à une question')
+        check('journal : toutes les écritures, la plus récente en haut', ok and (await pg.locator('.jrow').count()) == len(S.jrnl) and 'séquence ajoutée' in await pg.inner_text('.jrow >> nth=0'))
+        sel = '.jrow[data-n="%d"]' % next(e['n'] for e in S.jrnl if e['action'] == 'réponse à une question')
+        await pg.click(sel + ' [data-act=webJAnnuler]'); await pg.wait_for_timeout(100)
+        check('annuler : demande confirmation', 'Confirmer' in await pg.text_content(sel + ' [data-act=webJAnnuler]') and 'clapet' in cel('2', 'QUESTIONS MES'))
+        await pg.click(sel + ' [data-act=webJAnnuler]')
+        ok = await wait_text(pg, '#jMsg', r'Annulé')
+        check('annuler : la réponse directe est retirée du Sheet, annulation notée', ok and cel('2', 'QUESTIONS MES') == 'Quel modèle de téléphone ?' and S.jrnl[-1]['action'] == 'annulation')
+        # photos et comparaison de versions
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(300)
+        check('Projet : photo du dépouillement listée avec « Comparer »', 'Photo du dépouillement' in await pg.inner_text('#main') and await pg.locator('[data-act=compare]').count() == 1)
+        await pg.click('[data-act=compare]'); ok = await wait_text(pg, '#cmp', r'modifiée')
+        t = await pg.inner_text('#cmp')
+        check('comparaison avec la photo : séquence ajoutée et cellules modifiées', ok and '1 ajoutée' in t and re.search(r'[1-9]\d* modifiées?', t), t[:300])
+        await pg.click('[data-act=webPhoto]'); ok = await wait_text(pg, '#webPhotoMsg', r'gardée')
+        check('admin : « Prendre une photo maintenant »', ok and len(S.photos) == 2)
+        check('admin (ordinateur) : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+        # lecteur : rien à proposer
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page()
+        await pg.goto(base); await login(pg, 'lect@test.fr'); await wait_text(pg, '#projSub', r'14 séquences'); await pg.wait_for_timeout(800)
+        await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(300)
+        check('lecteur : ni ✎ ni panneau de proposition sur la page séquence', await pg.locator('.propbtn,.propzone').count() == 0)
+        await pg.goto(base + '#propositions'); await pg.wait_for_timeout(200)
+        check('lecteur : #propositions réservé', 'réservé' in (await pg.inner_text('#main')).lower())
+        await ctx.close()
+        del S.users['contrib@test.fr']
+        S.tabs = copy.deepcopy(SHEET0['tabs']); S.fonds = dict(SHEET0['fonds'])
 
         # connexion expirée : données gardées, invitation à se reconnecter
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); await serve(ctx, app_dir, S)

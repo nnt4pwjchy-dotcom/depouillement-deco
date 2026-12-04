@@ -1,4 +1,4 @@
-# App web (jalon 1) : src/app/ assemblé + src/web/ (connexion Google, lecture du Sheet par le script)
+# App web (jalons 1 à 3) : src/app/ assemblé + src/web/ (connexion Google, lecture du Sheet par le script)
 #   -> docs/index.html (servi par GitHub Pages), docs/vendor/ (pdf.js, chargé à la demande).
 # docs/config.js (CLIENT_ID, SCRIPT_URL) n'est pas écrit par le build : il garde les réglages de Corentin.
 # Usage : python3 build/build_web.py [dossier de sortie, docs/ par défaut]
@@ -23,7 +23,7 @@ rep("  const r = await fetch('/_blob/' + assetId);\n  if (!r.ok) throw new Error
 # textes
 rep('<title>Dépouillement déco</title>', '<title>Dépouillement déco</title>\n<meta name="robots" content="noindex">\n<meta name="theme-color" content="#ffffff">')
 rep("Calculés sur la version publiée", "Calculés sur le Sheet")
-rep("<h2>Versions publiées</h2>", "<h2>Version lue</h2>")
+rep("<h2>Versions publiées</h2>", "<h2>Version lue et photos du dépouillement</h2>")
 rep("'Impossible de charger la version publiée ('", "'Impossible de lire le dépouillement du Sheet ('")
 rep("Séquence absente du scénario publié.", "Séquence absente du scénario (PDF du dossier SCENARIOS).")
 rep("Aucun scénario publié pour l’instant.", "Aucun scénario dans le dossier SCENARIOS pour l’instant.")
@@ -38,11 +38,14 @@ rep("  if (S.current && S.current.createdAt) bits.push('màj ' + new Date(S.curr
 rep("$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée publiée' : '');",
     "$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée' : '');")
 # jalon 2 : écran Personnes (#personnes, administrateurs ; rangé sous Projet / Plus)
-rep("'fds', 'projet', 'plus'].includes(h) ? h : 'recherche');", "'fds', 'projet', 'plus', 'personnes'].includes(h) ? h : 'recherche');")
-rep("S.view === 'decor' ? 'decors' : S.view;", "S.view === 'decor' ? 'decors' : S.view === 'personnes' ? 'projet' : S.view;")
-rep("function go(v) {", "// app web : accès de src/web/web.js à la vue affichée et au rendu\nwindow.__web.app = { view: () => S.view, render: () => render() };\nfunction go(v) {")
-rep("  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }", "  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }\n  if (S.view === 'personnes') { m.innerHTML = window.__web.personnesHTML(); return; }")
-rep("    ${row('projet', 'Projet', 'Informations, versions publiées, version de l’outil')}", "    ${row('projet', 'Projet', 'Connexion, source, scénarios, version de l’outil')}\n    ${window.__web.peut('personnes') ? row('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle') : ''}")
+rep("'fds', 'projet', 'plus'].includes(h) ? h : 'recherche');", "'fds', 'projet', 'plus', 'personnes', 'propositions', 'journal'].includes(h) ? h : 'recherche');")
+rep("S.view === 'decor' ? 'decors' : S.view;", "S.view === 'decor' ? 'decors' : ['personnes', 'propositions', 'journal'].includes(S.view) ? 'projet' : S.view;")
+rep("function go(v) {", "// app web : accès de src/web/web.js à la vue affichée, au rendu et aux séquences\nwindow.__web.app = { view: () => S.view, render: () => render(), seqs: () => S.all || [] };\nfunction go(v) {")
+rep("  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }", "  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }\n  if (S.view === 'personnes') { m.innerHTML = window.__web.personnesHTML(); return; }\n  if (S.view === 'propositions') { m.innerHTML = window.__web.propositionsHTML(); return; }\n  if (S.view === 'journal') { m.innerHTML = window.__web.journalHTML(); return; }")
+rep("    ${row('projet', 'Projet', 'Informations, versions publiées, version de l’outil')}", "    ${row('projet', 'Projet', 'Connexion, source, scénarios, version de l’outil')}\n    ${window.__web.peut('journal') ? row('propositions', 'Propositions', window.__web.peut('valider') ? 'À valider, décidées' : 'En attente, décidées') + row('journal', 'Journal', 'Toutes les écritures dans le Sheet') : ''}\n    ${window.__web.peut('personnes') ? row('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle') : ''}")
+# jalon 3 : propositions depuis la page séquence (bouton ✎ par champ, panneau sous le dépouillement)
+rep("  const dd = c => `<dt>${esc(c.name)}</dt>", "  const dd = c => `<dt>${esc(c.name)}${window.__web.cellBtn(s, c)}</dt>")
+rep('<section class="panel deppanel"><h2>Dépouillement</h2>${body}${foot}</section>', '<section class="panel deppanel"><h2>Dépouillement</h2>${body}${foot}${window.__web.seqHTML(s)}</section>')
 # onglet Projet : connexion, source, scénarios, appareil
 rep("<div id=\"cmp\"></div></section></div>`;", "<div id=\"cmp\"></div></section>${window.__web.projetHTML()}</div>`;")
 

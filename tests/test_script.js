@@ -1,4 +1,4 @@
-// Tests du script Google (script/Code.gs, jalons 1 et 2) avec des services Google simulés.
+// Tests du script Google (script/Code.gs, jalons 1 à 3) avec des services Google simulés.
 // Lancer : node tests/test_script.js
 'use strict';
 const fs = require('fs');
@@ -22,20 +22,29 @@ const SHEETS = {
 };
 const BG = {};
 for (const [k, v] of Object.entries(FIX.fonds)) BG[k] = v;
-const affiche = x => x instanceof Date ? 'DATE' : String(x);
+// comme Google Sheets : la valeur est gardée telle quelle ; à l'affichage, une date est formatée et
+// l'apostrophe de tête (« texte forcé ») ne s'affiche pas
+const p2 = n => String(n).padStart(2, '0');
+const affiche = x => x instanceof Date ? p2(x.getDate()) + '/' + p2(x.getMonth() + 1) + '/' + x.getFullYear() + ' ' + p2(x.getHours()) + ':' + p2(x.getMinutes()) + ':' + p2(x.getSeconds())
+  : typeof x === 'string' && x[0] === "'" ? x.slice(1) : String(x == null ? '' : x);
+const BGDEP = {};    // couleurs posées par le script sur DEPOUILLEMENT ("ligne:colonne" -> null = effacée)
 function sheet(n) {
   const v = () => SHEETS[n];
-  const setCell = (r, c, x) => { const t = v(); while (t.length < r) t.push([]); const row = t[r - 1]; while (row.length < c) row.push(''); row[c - 1] = affiche(x); };
+  const setCell = (r, c, x) => { const t = v(); while (t.length < r) t.push([]); const row = t[r - 1]; while (row.length < c) row.push(''); row[c - 1] = x; };
+  const w = () => v().reduce((m, r) => Math.max(m, r.length), 0);
+  const plein = () => v().map(r => r.concat(Array(Math.max(0, w() - r.length)).fill('')));
   return {
-    getDataRange: () => ({ getDisplayValues: () => v().map(r => r.map(String)) }),
+    getDataRange: () => ({ getDisplayValues: () => plein().map(r => r.map(affiche)), getValues: () => plein() }),
     getRange: (r0, c0, nr, nc) => ({
       getBackgrounds: () => Array.from({ length: nr }, (_, r) => Array.from({ length: nc }, (_, c) => BG[r + ':' + c] || '#ffffff')),
       setValue: x => setCell(r0, c0, x),
       setValues: vals => vals.forEach((row, i) => row.forEach((x, j) => setCell(r0 + i, c0 + j, x))),
+      setBackground: col => { for (let c = 0; c < (nc || 1); c++) BGDEP[n + ':' + r0 + ':' + (c0 + c)] = col; },
     }),
     getLastRow: () => v().length,
-    appendRow: row => { v().push(row.map(affiche)); },
+    appendRow: row => { v().push(row.slice()); },
     deleteRow: r => { v().splice(r - 1, 1); },
+    insertRowAfter: r => { v().splice(r, 0, Array(w()).fill('')); },
   };
 }
 // ---------- Drive simulé : dossier TEST > (Sheet, SCENARIOS > 3 PDF) ----------
@@ -107,12 +116,17 @@ const ctx = {
   Utilities: { DigestAlgorithm: { SHA_256: 'sha256', MD5: 'md5' }, Charset: { UTF_8: 'utf8' },
     computeDigest: (a, s) => Array.from(crypto.createHash(a).update(s, 'utf8').digest()),
     base64EncodeWebSafe: b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
-    base64Encode: b => Buffer.from(b).toString('base64') },
+    base64Encode: b => Buffer.from(b).toString('base64'),
+    formatDate: (d, tz, f) => f.replace('yyyy', d.getFullYear()).replace('yy', String(d.getFullYear()).slice(2)).replace('MM', p2(d.getMonth() + 1)).replace('dd', p2(d.getDate()))
+      .replace('HH', p2(d.getHours())).replace('mm', p2(d.getMinutes())).replace('ss', p2(d.getSeconds())) },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ setMimeType: () => ({ texte: t }) }) },
-  Session: { getEffectiveUser: () => ({ getEmail: () => 'admin@test.fr' }) },
+  Session: { getEffectiveUser: () => ({ getEmail: () => 'admin@test.fr' }), getScriptTimeZone: () => 'Europe/Paris' },
+  MailApp: { sendEmail: (to, sujet, corps) => { MAILS.push({ to, sujet, corps }); } },
+  ScriptApp: { getProjectTriggers: () => TRIGGERS.slice(), deleteTrigger: t => { TRIGGERS.splice(TRIGGERS.indexOf(t), 1); },
+    newTrigger: h => { const t = { h, heure: null, getHandlerFunction: () => h }; const b = { timeBased: () => b, everyDays: () => b, atHour: x => { t.heure = x; return b; }, create: () => { TRIGGERS.push(t); return t; } }; return b; } },
   Logger: { log: m => { journal.push(m); } }
 };
-const journal = [];
+const journal = [], MAILS = [], TRIGGERS = [];
 vm.createContext(ctx);
 vm.runInContext(code, ctx);
 
@@ -121,7 +135,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version jalon 2', r.ok === true && /^jalon2/.test(r.version));
+test('doGet répond avec la version jalon 3', r.ok === true && /^jalon3/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -276,6 +290,206 @@ test('retirer : la personne retirée est refusée', !r.ok && r.code === 'NON_AUT
 r = post({ action: 'retirerPersonne', idToken: 'admin', email: 'nouvelle@test.fr' });
 test('retirer : deux fois de suite, refus propre', !r.ok && r.code === 'INTROUVABLE');
 test('le dépouillement n’est jamais modifié par l’écran Personnes', JSON.stringify(SHEETS.DEPOUILLEMENT.slice(0, 14)) === JSON.stringify(pad(FIX.tabs.DEPOUILLEMENT, 20)));
+
+// ---------- jalon 3 : propositions, validation, conflits, journal, annulation ----------
+const DEP0 = JSON.stringify(SHEETS.DEPOUILLEMENT);
+const H = SHEETS.DEPOUILLEMENT[0];
+const ci = nom => H.indexOf(nom);
+const lig = seq => SHEETS.DEPOUILLEMENT.findIndex((r, i) => i > 0 && affiche(r[0]) === seq) + 1;      // numéro de ligne du Sheet
+const cel = (seq, col) => affiche(SHEETS.DEPOUILLEMENT[lig(seq) - 1][ci(col)]);
+const prop = (t, o) => post(Object.assign({ action: 'proposer', idToken: t, type: 'cellule', seqColonne: 'SEQUENCE', champ: 'cellule' }, o));
+const soum = () => { const t = SHEETS.SOUMISSIONS; const h = t[0].map(String); return t.slice(1).map(r => Object.fromEntries(h.map((k, i) => [k, affiche(r[i])]))); };
+const jrn = () => { const t = SHEETS.JOURNAL; const h = t[0].map(String); return t.slice(1).map(r => Object.fromEntries(h.map((k, i) => [k, affiche(r[i])]))); };
+
+r = prop('lect', { seq: '1', ligne: lig('1'), colonne: 'ACCESSOIRES', avant: 'Clé à molette, chiffon.', texte: 'Clé à molette.' });
+test('proposer : refusé à un lecteur, rien écrit', !r.ok && r.code === 'REFUSE' && SHEETS.SOUMISSIONS.length === 1);
+r = prop('contrib', { seq: '1', ligne: lig('1'), colonne: 'ACCESSOIRES', avant: 'Clé à molette, chiffon.', texte: 'Clé à molette, chiffon, bidon d’huile.', motif: 'Vu en lecture' });
+const P1 = r.id;
+test('proposer : contributeur, proposition en attente', r.ok && r.fait === 'propose' && /^P/.test(P1) && r.attente.length === 1 && r.attente[0].colonne === 'ACCESSOIRES');
+test('proposer : colonnes TYPE, LIGNE, COMMENTAIRES, DONNEES ajoutées à SOUMISSIONS', ['TYPE', 'LIGNE', 'COMMENTAIRES', 'DONNEES'].every(c => SHEETS.SOUMISSIONS[0].includes(c)) && SHEETS.SOUMISSIONS[0][0] === 'ID');
+test('proposer : ligne SOUMISSIONS complète', (s => s.ID === P1 && s.EMAIL === 'contrib@test.fr' && s.SEQUENCE === '1' && s.COLONNE === 'ACCESSOIRES' && s['TEXTE ACTUEL'] === 'Clé à molette, chiffon.'
+  && s['NOUVEAU TEXTE'] === 'Clé à molette, chiffon, bidon d’huile.' && s.MOTIF === 'Vu en lecture' && s.STATUT === 'en attente')(soum()[0]));
+test('proposer : le dépouillement n’est pas touché avant validation', JSON.stringify(SHEETS.DEPOUILLEMENT) === DEP0);
+r = prop('contrib', { seq: '1', ligne: lig('1'), colonne: 'ACCESSOIRES', avant: 'Ancien texte vu sur le téléphone', texte: 'X' });
+test('proposer : cellule changée depuis la lecture → conflit, texte actuel renvoyé', !r.ok && r.code === 'CONFLIT' && r.actuel === 'Clé à molette, chiffon.');
+r = prop('contrib', { seq: '1', ligne: lig('1'), colonne: 'SEQUENCE', avant: '1', texte: '1 A' });
+test('proposer : le numéro de séquence ne se change pas en cellule', !r.ok && r.code === 'INVALIDE');
+r = prop('contrib', { seq: '1', ligne: lig('1'), colonne: 'ACCESSOIRES', avant: 'Clé à molette, chiffon.', texte: ' Clé à molette, chiffon.  ' });
+test('proposer : texte identique refusé', !r.ok && r.code === 'INCHANGE');
+r = prop('contrib', { seq: '999', ligne: 3, colonne: 'ACCESSOIRES', avant: '', texte: 'X' });
+test('proposer : séquence absente du Sheet → conflit', !r.ok && r.code === 'CONFLIT' && /999/.test(r.message));
+r = prop('contrib', { seq: '1', ligne: lig('1'), colonne: 'COLONNE INVENTEE', avant: '', texte: 'X' });
+test('proposer : colonne absente → conflit', !r.ok && r.code === 'CONFLIT');
+r = post({ action: 'projet', idToken: 'lect' });
+test('projet : propositions en attente envoyées à part (empreinte inchangée)', r.ok && r.attente.length === 1 && r.empreinte === post({ action: 'projet', idToken: 'lect' }).empreinte);
+r = post({ action: 'propositions', idToken: 'lect' });
+test('propositions : refusé à un lecteur', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'propositions', idToken: 'contrib' });
+test('propositions : liste lue par un contributeur, texte actuel du Sheet, pas de conflit', r.ok && r.propositions.length === 1 && r.propositions[0].actuel === 'Clé à molette, chiffon.' && !r.propositions[0].conflit && r.limite === 30);
+
+// réponse directe à une question (sans validation)
+r = prop('contrib', { seq: '2', ligne: lig('2'), colonne: 'QUESTIONS MES', avant: 'Quel modèle de téléphone ?', texte: 'Quel modèle de téléphone ?\nRéponse : un vieux modèle à clapet.' });
+test('question : réponse écrite tout de suite par un contributeur', r.ok && r.fait === 'ecrit' && cel('2', 'QUESTIONS MES') === 'Quel modèle de téléphone ?\nRéponse : un vieux modèle à clapet.');
+const JQ = jrn()[jrn().length - 1];
+test('question : notée dans JOURNAL (avant, après, séquence, onglet)', JQ.ACTION === 'réponse à une question' && JQ.ONGLET === 'DEPOUILLEMENT' && JQ.AVANT === 'Quel modèle de téléphone ?' && JQ.SEQUENCE === '2' && JQ.COLONNE === 'QUESTIONS MES' && +JQ.LIGNE === lig('2'));
+test('question : pas de proposition créée', soum().length === 1);
+
+// validation par l'administrateur
+r = post({ action: 'decider', idToken: 'contrib', id: P1, decision: 'valider' });
+test('valider : refusé à un contributeur', !r.ok && r.code === 'REFUSE' && cel('1', 'ACCESSOIRES') === 'Clé à molette, chiffon.');
+r = post({ action: 'decider', idToken: 'admin', id: P1, decision: 'valider' });
+test('valider : texte écrit tel quel dans la bonne cellule', r.ok && r.statut === 'validée' && cel('1', 'ACCESSOIRES') === 'Clé à molette, chiffon, bidon d’huile.');
+test('valider : SOUMISSIONS mise à jour (statut, décidé par, texte écrit)', (s => s.STATUT === 'validée' && s['DECIDE PAR'] === 'admin@test.fr' && s['TEXTE ECRIT'] === 'Clé à molette, chiffon, bidon d’huile.' && s['DECIDE LE'])(soum()[0]));
+test('valider : JOURNAL (avant, après, n° de proposition)', (j => j.ACTION === 'proposition validée' && j.AVANT === 'Clé à molette, chiffon.' && j.APRES === 'Clé à molette, chiffon, bidon d’huile.' && j.SOUMISSION === P1)(jrn()[jrn().length - 1]));
+r = post({ action: 'decider', idToken: 'admin', id: P1, decision: 'valider' });
+test('valider : deux fois de suite refusé proprement', !r.ok && r.code === 'DEJA_DECIDE');
+
+// texte « tel quel » : date, nombre, formule
+r = prop('contrib', { seq: '4', ligne: lig('4'), colonne: 'DATE TOURNAGE', champ: 'tournage', avant: '', texte: '01/04/2027' });
+const P2 = r.id;
+post({ action: 'decider', idToken: 'admin', id: P2, decision: 'valider' });
+test('date : écrite comme texte (apostrophe), affichée telle que tapée', SHEETS.DEPOUILLEMENT[lig('4') - 1][ci('DATE TOURNAGE')] === "'01/04/2027" && cel('4', 'DATE TOURNAGE') === '01/04/2027');
+r = prop('contrib', { seq: '3', ligne: lig('3'), colonne: 'ACCESSOIRES', avant: '', texte: '=IMPORTXML("http://x")' });
+post({ action: 'decider', idToken: 'admin', id: r.id, decision: 'valider' });
+test('formule : jamais exécutée, écrite comme texte', SHEETS.DEPOUILLEMENT[lig('3') - 1][ci('ACCESSOIRES')] === "'=IMPORTXML(\"http://x\")" && cel('3', 'ACCESSOIRES') === '=IMPORTXML("http://x")');
+
+// correction par l'administrateur avant validation : le journal garde les deux
+r = prop('contrib', { seq: '201', ligne: lig('201'), colonne: 'ACCESSOIRES', avant: 'Pied de biche.', texte: 'Pied de biche, lampe torche' });
+r = post({ action: 'decider', idToken: 'admin', id: r.id, decision: 'valider', texte: 'Pied de biche, lampe torche (x2).' });
+test('correction : texte corrigé écrit, statut « validée avec correction »', r.ok && r.statut === 'validée avec correction' && cel('201', 'ACCESSOIRES') === 'Pied de biche, lampe torche (x2).');
+test('correction : JOURNAL garde le texte proposé et le texte écrit', (j => j.ACTION === 'proposition validée avec correction' && j['TEXTE PROPOSE'] === 'Pied de biche, lampe torche' && j.APRES === 'Pied de biche, lampe torche (x2).')(jrn()[jrn().length - 1]));
+
+// conflit : la cellule change dans le Sheet entre la proposition et la validation
+r = prop('contrib', { seq: '4 B', ligne: lig('4 B'), colonne: 'NOTES', avant: 'Raccord 4.', texte: 'Raccord 4 : même enveloppe.' });
+const P3 = r.id;
+SHEETS.DEPOUILLEMENT[lig('4 B') - 1][ci('NOTES')] = 'Raccord 4. Vu avec la scripte.';        // modifié directement dans le Sheet
+r = post({ action: 'propositions', idToken: 'admin' });
+test('conflit : signalé dans la file d’attente avec le texte actuel', (p => p.conflit && p.actuel === 'Raccord 4. Vu avec la scripte.')(r.propositions.find(p => p.id === P3)));
+r = post({ action: 'decider', idToken: 'admin', id: P3, decision: 'valider' });
+test('conflit : validation refusée, rien écrit', !r.ok && r.code === 'CONFLIT' && r.actuel === 'Raccord 4. Vu avec la scripte.' && r.avant === 'Raccord 4.' && cel('4 B', 'NOTES') === 'Raccord 4. Vu avec la scripte.');
+test('conflit : la proposition reste en attente', soum().find(s => s.ID === P3).STATUT === 'en attente');
+r = post({ action: 'decider', idToken: 'admin', id: P3, decision: 'valider', force: true, texte: 'Raccord 4. Vu avec la scripte. Même enveloppe.' });
+test('conflit : l’admin peut écrire en connaissance de cause (texte fusionné)', r.ok && cel('4 B', 'NOTES') === 'Raccord 4. Vu avec la scripte. Même enveloppe.' && jrn()[jrn().length - 1].AVANT === 'Raccord 4. Vu avec la scripte.');
+
+// des lignes ajoutées au-dessus entre-temps : la séquence est retrouvée par son numéro
+r = prop('contrib', { seq: '302', ligne: lig('302'), colonne: 'ACCESSOIRES', avant: 'Valise, enveloppe kraft.', texte: 'Valise, enveloppe kraft, passeport.' });
+const P4 = r.id;
+SHEETS.DEPOUILLEMENT.splice(1, 0, ['0', 'J0', 'INT / JOUR', 'LYON', 'PROLOGUE'].concat(Array(15).fill('')));     // ligne insérée en haut dans le Sheet
+r = post({ action: 'decider', idToken: 'admin', id: P4, decision: 'valider' });
+test('ligne déplacée : écrit dans la bonne ligne (retrouvée par le numéro de séquence)', r.ok && cel('302', 'ACCESSOIRES') === 'Valise, enveloppe kraft, passeport.' && +jrn()[jrn().length - 1].LIGNE === lig('302'));
+SHEETS.DEPOUILLEMENT.splice(1, 1);
+
+// refuser, commenter, retirer
+r = prop('contrib', { seq: '202', ligne: lig('202'), colonne: 'ACCESSOIRES', avant: 'Thermos.', texte: 'Thermos rouge.' });
+const P5 = r.id;
+r = post({ action: 'commenterProposition', idToken: 'lect', id: P5, texte: 'Je vote pour' });
+test('commenter : refusé à un lecteur', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'commenterProposition', idToken: 'contrib', id: P5, texte: 'Rouge comme dans l’ép. 1.' });
+test('commenter : contributeur, commentaire daté et signé', r.ok && /contrib@test\.fr : Rouge comme dans l’ép\. 1\./.test(soum().find(s => s.ID === P5).COMMENTAIRES));
+r = post({ action: 'decider', idToken: 'admin', id: P5, decision: 'refuser', raison: 'Raccord : il est bleu.' });
+test('refuser : statut refusée, raison dans les commentaires, cellule intacte', r.ok && (s => s.STATUT === 'refusée' && /Refus : Raccord : il est bleu\./.test(s.COMMENTAIRES))(soum().find(s => s.ID === P5)) && cel('202', 'ACCESSOIRES') === 'Thermos.');
+r = prop('contrib', { seq: '203', ligne: lig('203'), colonne: 'ACCESSOIRES', avant: 'Dossier.', texte: 'Dossier rouge.' });
+const P6 = r.id;
+r = post({ action: 'retirerProposition', idToken: 'admin', id: P6 });
+test('retirer : seulement par son auteur', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'retirerProposition', idToken: 'contrib', id: P6 });
+test('retirer : par son auteur, statut retirée', r.ok && soum().find(s => s.ID === P6).STATUT === 'retirée' && !r.attente.some(a => a.id === P6));
+
+// administrateur : écriture directe ou file d'attente
+r = prop('admin', { seq: '204', ligne: lig('204'), colonne: 'ACCESSOIRES', avant: '', texte: 'Menottes.' });
+test('admin : écrit directement, « modification directe » dans JOURNAL', r.ok && r.fait === 'ecrit' && cel('204', 'ACCESSOIRES') === 'Menottes.' && jrn()[jrn().length - 1].ACTION === 'modification directe');
+r = prop('admin', { seq: '204', ligne: lig('204'), colonne: 'NOTES', avant: '', texte: 'À valider plus tard.', file: true });
+test('admin : peut mettre sa proposition en file d’attente', r.ok && r.fait === 'propose' && cel('204', 'NOTES') === '');
+const P7 = r.id;
+
+// journal et annulation
+r = post({ action: 'journal', idToken: 'lect' });
+test('journal : refusé à un lecteur', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'journal', idToken: 'contrib' });
+const eQ = r.journal.find(e => e.action === 'réponse à une question');
+test('journal : lu par un contributeur, le plus récent d’abord, réponse annulable', r.ok && r.journal[0].n > r.journal[1].n && eQ && eQ.annulable && !r.journal.find(e => e.action === 'personne ajoutée').annulable);
+r = post({ action: 'annuler', idToken: 'contrib', n: eQ.n, seqColonne: 'SEQUENCE' });
+test('annuler : refusé à un contributeur', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'annuler', idToken: 'admin', n: eQ.n, seqColonne: 'SEQUENCE' });
+test('annuler : l’admin remet le texte d’avant, noté dans JOURNAL', r.ok && cel('2', 'QUESTIONS MES') === 'Quel modèle de téléphone ?' && (j => j.ACTION === 'annulation' && j.SOUMISSION === 'J' + eQ.n)(jrn()[jrn().length - 1]));
+test('annuler : l’écriture annulée n’est plus annulable', !r.journal.find(e => e.n === eQ.n).annulable && r.journal.find(e => e.n === eQ.n).annulePar === 'admin@test.fr');
+r = post({ action: 'annuler', idToken: 'admin', n: eQ.n, seqColonne: 'SEQUENCE' });
+test('annuler : deux fois refusé', !r.ok && r.code === 'DEJA_DECIDE');
+const eA = post({ action: 'journal', idToken: 'admin' }).journal.find(e => e.action === 'modification directe');
+SHEETS.DEPOUILLEMENT[lig('204') - 1][ci('ACCESSOIRES')] = 'Menottes, gyrophare.';
+r = post({ action: 'annuler', idToken: 'admin', n: eA.n, seqColonne: 'SEQUENCE' });
+test('annuler : cellule modifiée depuis → conflit, rien changé', !r.ok && r.code === 'CONFLIT' && cel('204', 'ACCESSOIRES') === 'Menottes, gyrophare.');
+
+// ajout et suppression de séquence par proposition
+r = post({ action: 'proposer', idToken: 'contrib', type: 'ajout', seqColonne: 'SEQUENCE', apres: '1', apresLigne: lig('1'), valeurs: { SEQUENCE: '1 A', DECOR: 'GARAGE', 'SOUS-DECOR': 'BUREAU', ACTION: 'LEA téléphone.' }, motif: 'Ajout scénario V2' });
+const P8 = r.id;
+test('ajout : proposition en attente, rien inséré', r.ok && r.fait === 'propose' && !lig('1 A') && (s => s.TYPE === 'ajout de séquence' && s.SEQUENCE === '1 A' && /DECOR : GARAGE/.test(s['NOUVEAU TEXTE']))(soum().find(s => s.ID === P8)));
+r = post({ action: 'proposer', idToken: 'contrib', type: 'ajout', seqColonne: 'SEQUENCE', apres: '1', apresLigne: lig('1'), valeurs: { SEQUENCE: '2', DECOR: 'X' } });
+test('ajout : numéro déjà dans le Sheet refusé', !r.ok && r.code === 'EXISTE');
+r = post({ action: 'proposer', idToken: 'contrib', type: 'ajout', seqColonne: 'SEQUENCE', apres: '1', valeurs: { DECOR: 'X' } });
+test('ajout : sans numéro refusé', !r.ok && r.code === 'INVALIDE');
+const nAvant = SHEETS.DEPOUILLEMENT.length;
+r = post({ action: 'decider', idToken: 'admin', id: P8, decision: 'valider' });
+test('ajout validé : ligne insérée juste après la séquence 1, texte tel quel', r.ok && SHEETS.DEPOUILLEMENT.length === nAvant + 1 && lig('1 A') === lig('1') + 1 && cel('1 A', 'SOUS-DECOR') === 'BUREAU' && cel('1 A', 'ACCESSOIRES') === '');
+test('ajout validé : couleur de fond effacée (pas devinée), noté dans JOURNAL', BGDEP['DEPOUILLEMENT:' + lig('1 A') + ':1'] === null && (j => j.ACTION === 'séquence ajoutée' && j.SEQUENCE === '1 A' && j.SOUMISSION === P8)(jrn()[jrn().length - 1]));
+r = post({ action: 'proposer', idToken: 'contrib', type: 'suppression', seqColonne: 'SEQUENCE', seq: '1 A', ligne: lig('1 A'), motif: 'Coupée au montage' });
+const P9 = r.id;
+test('suppression : proposition en attente, contenu de la ligne gardé', r.ok && lig('1 A') && /SOUS-DECOR : BUREAU/.test(soum().find(s => s.ID === P9)['TEXTE ACTUEL']));
+SHEETS.DEPOUILLEMENT[lig('1 A') - 1][ci('NOTES')] = 'Finalement gardée ?';
+r = post({ action: 'decider', idToken: 'admin', id: P9, decision: 'valider' });
+test('suppression : ligne modifiée depuis → conflit, rien supprimé', !r.ok && r.code === 'CONFLIT' && lig('1 A') > 0);
+SHEETS.DEPOUILLEMENT[lig('1 A') - 1][ci('NOTES')] = '';
+r = post({ action: 'decider', idToken: 'admin', id: P9, decision: 'valider' });
+test('suppression validée : ligne retirée, notée dans JOURNAL', r.ok && !lig('1 A') && SHEETS.DEPOUILLEMENT.length === nAvant && jrn()[jrn().length - 1].ACTION === 'séquence supprimée');
+
+// limite d'envois par personne
+SHEETS.PARAMETRES = FIX.tabs.PARAMETRES.concat([['LIMITE ENVOIS PAR JOUR', '3', '']]);
+r = prop('contrib', { seq: '301', ligne: lig('301'), colonne: 'ACCESSOIRES', avant: 'Valise.', texte: 'Valise cabine.' });
+test('limite : atteinte (3 par jour), refus clair', !r.ok && r.code === 'LIMITE' && /3 envois par jour/.test(r.message));
+r = prop('admin', { seq: '301', ligne: lig('301'), colonne: 'ACCESSOIRES', avant: 'Valise.', texte: 'Valise cabine.', file: true });
+test('limite : pas pour un administrateur', r.ok);
+post({ action: 'retirerProposition', idToken: 'admin', id: r.id });
+test('limite : relue dans PARAMETRES', post({ action: 'propositions', idToken: 'contrib' }).limite === 3);
+
+// alerte à chaque proposition (option) et récap quotidien
+SHEETS.PARAMETRES = FIX.tabs.PARAMETRES.concat([['ALERTE A CHAQUE PROPOSITION', 'oui', '']]);
+MAILS.length = 0;
+r = prop('contrib', { seq: '301', ligne: lig('301'), colonne: 'ACCESSOIRES', avant: 'Valise.', texte: 'Valise cabine.' });
+test('alerte : e-mail aux administrateurs à chaque proposition', r.ok && MAILS.length === 1 && MAILS[0].to === 'admin@test.fr' && /Nouvelle proposition · séq\. 301 · ACCESSOIRES/.test(MAILS[0].sujet) && /Valise cabine/.test(MAILS[0].corps));
+prop('admin', { seq: '301', ligne: lig('301'), colonne: 'NOTES', avant: '', texte: 'x', file: true });
+test('alerte : jamais pour ses propres envois', MAILS.length === 1);
+SHEETS.PARAMETRES = FIX.tabs.PARAMETRES;
+prop('contrib', { seq: '307', ligne: lig('307'), colonne: 'ACCESSOIRES', avant: '', texte: 'Poubelle.' });
+test('alerte : désactivée sans le paramètre', MAILS.length === 1);
+MAILS.length = 0;
+ctx.recapQuotidien();
+test('récap : un e-mail aux administrateurs avec les propositions en attente et l’activité', MAILS.length === 1 && MAILS[0].to === 'admin@test.fr' && /propositions? à valider/.test(MAILS[0].sujet) && /Séq\. 301/.test(MAILS[0].corps) && /Dernières 24 heures/.test(MAILS[0].corps));
+
+// photos du dépouillement et comparaison
+r = post({ action: 'prendrePhoto', idToken: 'contrib' });
+test('photo : refusée à un contributeur', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'prendrePhoto', idToken: 'admin' });
+const VERS = ROOT.folders.find(f => f.name === 'VERSIONS');
+test('photo : prise par un admin dans VERSIONS à côté du Sheet', r.ok && r.photo.prise && VERS && VERS.files.length === 1 && r.photos.length === 1);
+ctx.photoQuotidienne();
+test('photo quotidienne : rien de nouveau si le dépouillement n’a pas changé', VERS.files.length === 1);
+SHEETS.DEPOUILLEMENT[1][ci('NOTES')] = 'Changé pour la photo.';
+VERS.files[0].name = VERS.files[0].name.replace(/\d{4}-(\d{2})-(\d{2})/, '2026-01-01');
+ctx.photoQuotidienne();
+test('photo quotidienne : nouvelle photo quand le dépouillement change', VERS.files.length === 2);
+r = post({ action: 'projet', idToken: 'lect' });
+test('projet : liste des photos, la plus récente d’abord', r.photos.length === 2 && r.photos[0].nom > r.photos[1].nom);
+const ph = post({ action: 'photo', idToken: 'lect', id: r.photos[1].id });
+test('photo : relue par un lecteur (texte affiché + couleurs)', ph.ok && (j => j.dep.valeurs[0][0] === 'SEQUENCE' && j.dep.valeurs[1][ci('NOTES')] === '' && Object.keys(j.dep.fonds).length > 0)(JSON.parse(ph.json)));
+r = post({ action: 'photo', idToken: 'lect', id: PDFS[1].id });
+test('photo : un fichier hors du dossier VERSIONS est refusé', !r.ok && r.code === 'INTROUVABLE');
+SHEETS.DEPOUILLEMENT[1][ci('NOTES')] = '';
+
+// automatismes
+ctx.installerAutomatismes(); ctx.installerAutomatismes();
+test('automatismes : photo à 3 h et récap à 8 h, installés une seule fois', TRIGGERS.length === 2 && TRIGGERS.find(t => t.h === 'photoQuotidienne').heure === 3 && TRIGGERS.find(t => t.h === 'recapQuotidien').heure === 8);
+r = post({ action: 'decider', idToken: 'admin', id: P7, decision: 'refuser' });
+test('refuser sans raison : accepté', r.ok);
 
 // ---------- jalon 0 gardé ----------
 r = post({ action: 'lignes', idToken: 'admin' });
