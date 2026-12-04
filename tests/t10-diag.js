@@ -1,0 +1,26 @@
+const { chromium } = require('playwright'); const fs = require('fs'); const http = require('http');
+const OUT = '/tmp/claude-0/-home-claude/f22b8d94-5182-5b11-a160-fce25f6ce71a/scratchpad/';
+(async () => {
+  const b = await chromium.launch();
+  const ctx = await b.newContext({ offline: true, acceptDownloads: true });
+  const p = await ctx.newPage();
+  await p.goto('file:///home/claude/dep/dist/Depouillement-hors-ligne.html'); await p.waitForTimeout(500);
+  await p.click('#btnImport'); await p.setInputFiles('#fileDep', '/home/claude/work/orig.numbers');
+  await p.click('#impAnalyse'); await p.waitForSelector('#impPublish:not([disabled])'); await p.click('#impPublish'); await p.waitForTimeout(1200);
+  await p.evaluate(() => location.hash = 'projet'); await p.waitForTimeout(300); await p.fill('#teamCode', 'lola-lila-2026');
+  const [dl] = await Promise.all([p.waitForEvent('download'), p.click('[data-act="exportTeam"]')]);
+  await dl.saveAs(OUT + 'eq.html');
+  const html = fs.readFileSync(OUT + 'eq.html', 'utf8');
+  const broken = html.replace('</head>', '<script>function f(){ return a < b class="x"; }</script>\n</head>');
+  const srv = http.createServer((q, r) => { r.writeHead(200, { 'content-type': 'text/html; charset=utf-8' }); r.end(q.url === '/b' ? broken : html); }).listen(8767);
+  const m = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  await m.goto('http://localhost:8767/'); await m.waitForTimeout(1000);
+  console.log('écran du code, sans diagnostic :', await m.isVisible('.lock'), !(await m.$('#diagbox')));
+  await m.fill('#lockCode', 'lola-lila-2026'); await m.click('#lockGo'); await m.waitForTimeout(2500);
+  console.log('page prête, sans diagnostic :', !(await m.$('#diagbox')), await m.textContent('#projSub'));
+  const m2 = await (await b.newContext({ viewport: { width: 390, height: 844 } })).newPage();
+  await m2.goto('http://localhost:8767/b'); await m2.waitForTimeout(4000);
+  console.log('panne simulée :\n' + (await m2.textContent('#diagbox').catch(() => 'rien')));
+  await m2.screenshot({ path: OUT + 'diag.png' });
+  await b.close(); srv.close();
+})();

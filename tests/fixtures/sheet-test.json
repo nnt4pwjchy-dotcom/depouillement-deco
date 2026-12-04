@@ -1,0 +1,472 @@
+{
+ "tabs": {
+  "DEPOUILLEMENT": [
+   [
+    "SEQUENCE",
+    "CHRONO\n-JOUR",
+    "EFFET",
+    "LIEU",
+    "DECOR",
+    "SOUS-DECOR",
+    "ACTION",
+    "MEUBLAGE",
+    "ACCESSOIRES",
+    "GRAPHISME",
+    "ANIMATIONS",
+    "TELEPHONES",
+    "ARMES",
+    "VEHICULE",
+    "QUESTIONS MES",
+    "NOTES",
+    "DATE TOURNAGE",
+    "REGION"
+   ],
+   [
+    "1",
+    "J1",
+    "INT / JOUR",
+    "LYON",
+    "GARAGE",
+    "ATELIER",
+    "LEA répare une moto.",
+    "Établi, pneus.",
+    "Clé à molette, chiffon.",
+    "",
+    "",
+    "TEL LEA",
+    "",
+    "",
+    "",
+    "",
+    "01/03/2027",
+    "AUVERGNE-RHONE-ALPES"
+   ],
+   [
+    "2",
+    "J1",
+    "INT / JOUR",
+    "LYON",
+    "GARAGE",
+    "BUREAU",
+    "MARC appelle LEA.",
+    "Bureau métal.",
+    "Agenda.",
+    "Calendrier garage.",
+    "Appel MARC vers LEA",
+    "TEL LEA, TEL MARC",
+    "",
+    "",
+    "Quel modèle de téléphone ?",
+    "",
+    "01/03/2027",
+    "AUVERGNE-RHONE-ALPES"
+   ],
+   [
+    "3",
+    "J1",
+    "EXT / JOUR",
+    "LYON",
+    "RUE",
+    "",
+    "LEA sort du garage.",
+    "",
+    "",
+    "Enseigne GARAGE DU PONT.",
+    "",
+    "",
+    "",
+    "VOITURE LEA",
+    "",
+    "",
+    "02/03/2027",
+    "AUVERGNE-RHONE-ALPES"
+   ],
+   [
+    "4",
+    "J2",
+    "INT / NUIT",
+    "LYON",
+    "APPARTEMENT LEA",
+    "SALON",
+    "LEA reçoit un SMS.",
+    "Canapé, table basse.",
+    "Verre de vin.",
+    "",
+    "SMS de MARC\nNotification banque",
+    "TEL LEA",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "AUVERGNE-RHONE-ALPES"
+   ],
+   [
+    "4 B",
+    "J2",
+    "INT / NUIT",
+    "LYON",
+    "APPARTEMENT LEA",
+    "CUISINE",
+    "LEA cache une enveloppe.",
+    "",
+    "Enveloppe kraft.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "Raccord 4.",
+    "",
+    "AUVERGNE-RHONE-ALPES"
+   ],
+   [
+    "201",
+    "J3",
+    "INT / NUIT",
+    "LYON",
+    "GARAGE",
+    "BUREAU",
+    "Effraction au garage.",
+    "Bureau métal.",
+    "Pied de biche.",
+    "",
+    "",
+    "",
+    "Pistolet factice",
+    "",
+    "",
+    "",
+    "",
+    "AUVERGNE-RHONE-ALPES"
+   ],
+   [
+    "202",
+    "J3",
+    "EXT / NUIT",
+    "PARIS",
+    "PARKING",
+    "",
+    "MARC attend dans sa voiture.",
+    "",
+    "Thermos.",
+    "",
+    "Appli GPS",
+    "TEL MARC",
+    "",
+    "VOITURE MARC",
+    "",
+    "",
+    "",
+    "ILE-DE-FRANCE"
+   ],
+   [
+    "203",
+    "J4",
+    "INT / JOUR",
+    "PARIS",
+    "COMMISSARIAT",
+    "BUREAU",
+    "Interrogatoire de MARC.",
+    "Bureau, chaises.",
+    "Dossier.",
+    "Fiche signalement.",
+    "",
+    "ORDI FIXE COMMISSARIAT",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "ILE-DE-FRANCE"
+   ],
+   [
+    "204",
+    "J4",
+    "",
+    "PARIS",
+    "COMMISSARIAT",
+    "COULOIR",
+    "MARC croise LEA.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "ILE-DE-FRANCE"
+   ],
+   [
+    "301",
+    "J5",
+    "EXT / JOUR",
+    "GAND",
+    "QUAI",
+    "",
+    "Arrivée en Belgique.",
+    "",
+    "Valise.",
+    "",
+    "",
+    "TEL LEA",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "BELGIQUE"
+   ],
+   [
+    "302",
+    "J5",
+    "INT / JOUR",
+    "GAND",
+    "HOTEL",
+    "CHAMBRE",
+    "LEA vide la valise.",
+    "Lit, bureau.",
+    "Valise, enveloppe kraft.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "BELGIQUE"
+   ],
+   [
+    "307",
+    "J6",
+    "EXT / JOUR",
+    "GAND",
+    "RUE",
+    "",
+    "Poursuite à pied.",
+    "",
+    "",
+    "",
+    "Appel entrant INCONNU",
+    "TEL LEA",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "BELGIQUE"
+   ],
+   [
+    "311 BIS",
+    "J6",
+    "INT / NUIT",
+    "GAND",
+    "HOTEL",
+    "CHAMBRE",
+    "LEA dort.",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "",
+    "BELGIQUE"
+   ]
+  ],
+  "PARAMETRES": [
+   [
+    "PARAMETRE",
+    "VALEUR",
+    "EXPLICATION"
+   ],
+   [
+    "TITRE",
+    "TEST JALON 1",
+    "Titre affiché en haut de l'app."
+   ],
+   [
+    "EPISODES",
+    "CENTAINES",
+    "Règle des épisodes. CENTAINES : série, 1 à 199 = ép. 1, 200 à 299 = ép. 2, etc. FILM : un seul épisode. COLONNE : l'épisode est écrit dans une colonne ÉPISODE du dépouillement."
+   ],
+   [
+    "NOMBRE D'EPISODES",
+    "3",
+    "Facultatif. Une séquence rattachée à un épisode au-delà de ce nombre est signalée dans l'app."
+   ],
+   [
+    "FILIGRANE",
+    "PRENOM FICTIF",
+    "Texte imprimé en filigrane sur les PDF, retiré à la lecture (un par ligne dans la cellule). L'équipe ne le voit jamais."
+   ],
+   [
+    "DOSSIER SCENARIOS",
+    "",
+    "Vide = le dossier SCENARIOS à côté de ce Sheet. Sinon, lien du dossier Drive."
+   ],
+   [
+    "",
+    "",
+    ""
+   ],
+   [
+    "Réalisation",
+    "Réalisateur Fictif",
+    "Les lignes sous la ligne vide sont les informations du projet (onglet Projet de l'app). Libre."
+   ],
+   [
+    "Chef·fe décorateur·ice",
+    "Prénom Fictif",
+    ""
+   ],
+   [
+    "Version du scénario",
+    "Scénario test V1",
+    ""
+   ]
+  ],
+  "DECORS": [
+   [
+    "LIEU",
+    "DECOR",
+    "ADRESSE",
+    "CONTACT",
+    "ACCES",
+    "PARKING",
+    "HORAIRES",
+    "NOTES",
+    "MODIFIE LE",
+    "PAR"
+   ],
+   [
+    "LYON",
+    "GARAGE",
+    "1 rue Inventée, 69000 Lyon",
+    "Gérant fictif · 00 00 00 00 00",
+    "Porte latérale",
+    "Cour",
+    "8 h - 19 h",
+    "Adresse inventée pour le test.",
+    "04/12/2026",
+    "Claude"
+   ]
+  ],
+  "REMARQUES": [
+   [
+    "DATE",
+    "EMAIL",
+    "NOM",
+    "CONCERNE",
+    "MESSAGE",
+    "TRAITE"
+   ]
+  ],
+  "SOUMISSIONS": [
+   [
+    "ID",
+    "DATE",
+    "EMAIL",
+    "SEQUENCE",
+    "COLONNE",
+    "TEXTE ACTUEL",
+    "NOUVEAU TEXTE",
+    "MOTIF",
+    "STATUT",
+    "DECIDE PAR",
+    "DECIDE LE",
+    "TEXTE ECRIT"
+   ]
+  ],
+  "JOURNAL": [
+   [
+    "DATE",
+    "EMAIL",
+    "ACTION",
+    "ONGLET",
+    "LIGNE",
+    "COLONNE",
+    "AVANT",
+    "APRES",
+    "SOUMISSION"
+   ]
+  ],
+  "LISEZ-MOI": [
+   [
+    "Sheet de test du jalon 1. Toutes les données sont inventées."
+   ],
+   [
+    "Ce Sheet est la source du dépouillement : l'app lit ce qui est écrit ici, sans rien deviner ni découper."
+   ],
+   [
+    ""
+   ],
+   [
+    "DEPOUILLEMENT : une ligne par séquence, ligne 1 = noms des colonnes (libres, dans n'importe quel ordre). Les couleurs de fond sont reprises dans l'app."
+   ],
+   [
+    "PARAMETRES : titre, règle des épisodes, filigrane des PDF, dossier des scénarios, puis informations du projet."
+   ],
+   [
+    "UTILISATEURS : une adresse e-mail par ligne (A), son rôle (B : administrateur, contributeur ou lecteur), son nom (C, facultatif)."
+   ],
+   [
+    "DECORS : fiches décors (adresse, accès…), une ligne par LIEU + DECOR écrits comme dans le dépouillement. Lu par l'app ; modifiable depuis l'app au jalon 4."
+   ],
+   [
+    "REMARQUES, SOUMISSIONS, JOURNAL : remplis par l'app aux jalons 3 et 4. Ne pas modifier les en-têtes."
+   ],
+   [
+    ""
+   ],
+   [
+    "Scénarios : un PDF par épisode dans le dossier SCENARIOS à côté de ce Sheet. L'app les lit une fois, le résultat est gardé dans le dossier CACHE (créé par le script, ne pas y toucher)."
+   ],
+   [
+    "Ne pas partager ce Sheet : l'équipe passe uniquement par l'app. Le script est attaché à ce Sheet (Extensions > Apps Script)."
+   ]
+  ]
+ },
+ "fonds": {
+  "0:0": "#d9d9d9",
+  "0:1": "#d9d9d9",
+  "0:2": "#d9d9d9",
+  "0:3": "#d9d9d9",
+  "0:4": "#d9d9d9",
+  "0:5": "#d9d9d9",
+  "0:6": "#d9d9d9",
+  "0:7": "#d9d9d9",
+  "0:8": "#d9d9d9",
+  "0:9": "#d9d9d9",
+  "0:10": "#d9d9d9",
+  "0:11": "#d9d9d9",
+  "0:12": "#d9d9d9",
+  "0:13": "#d9d9d9",
+  "0:14": "#d9d9d9",
+  "0:15": "#d9d9d9",
+  "0:16": "#d9d9d9",
+  "0:17": "#d9d9d9",
+  "1:4": "#f4cccc",
+  "2:4": "#f4cccc",
+  "3:4": "#d9ead3",
+  "4:4": "#cfe2f3",
+  "5:4": "#cfe2f3",
+  "6:4": "#f4cccc",
+  "7:4": "#fff2cc",
+  "7:8": "#ffff00",
+  "8:4": "#d9d2e9",
+  "9:4": "#d9d2e9",
+  "10:4": "#fce5cd",
+  "11:4": "#d0e0e3",
+  "12:4": "#d9ead3",
+  "13:4": "#d0e0e3"
+ }
+}

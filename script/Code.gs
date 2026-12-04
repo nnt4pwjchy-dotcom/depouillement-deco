@@ -1,6 +1,6 @@
 /**
- * Dépouillement déco · Jalon 0 (preuve technique)
- * Porte d'accès aux données : ce script est attaché au Sheet de test
+ * Dépouillement déco · Jalon 1 (le Sheet devient la source)
+ * Porte d'accès aux données : ce script est attaché au Sheet du projet
  * (Extensions > Apps Script) et s'exécute sous le compte propriétaire.
  *
  * À chaque appel :
@@ -8,25 +8,31 @@
  *      contrôlée par Google, destinataire = notre identifiant client,
  *      adresse e-mail vérifiée, jeton non expiré) ;
  *   2. cherche l'adresse dans l'onglet UTILISATEURS ;
- *   3. renvoie les lignes de l'onglet DEPOUILLEMENT telles qu'écrites,
- *      ou refuse.
+ *   3. renvoie ce qui est écrit dans le Sheet (texte affiché et couleurs
+ *      de fond), la liste des scénarios PDF du dossier SCENARIOS, ou refuse.
  *
- * Seule chose à remplir : CLIENT_ID ci-dessous (voir le guide, étape 2).
+ * Le script ne modifie jamais le dépouillement. Il n'écrit que dans le
+ * dossier CACHE (résultat de lecture des PDF, sur demande d'un administrateur).
+ *
+ * Seule chose à remplir : CLIENT_ID ci-dessous (déjà fait au jalon 0 : recopier la même valeur).
  */
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'jalon0-2';
-var ONGLET_DONNEES = 'DEPOUILLEMENT';
-var ONGLET_UTILISATEURS = 'UTILISATEURS';
+var VERSION = 'jalon1-1';
+var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS' };
 var ROLES = ['administrateur', 'contributeur', 'lecteur'];
+var DOSSIER_SCENARIOS = 'SCENARIOS';
+var DOSSIER_CACHE = 'CACHE';
+var MAX_LECTURE = 5 * 1024 * 1024;     // taille maximale d'un résultat de lecture de PDF (JSON)
+var MAX_PDF = 30 * 1024 * 1024;        // taille maximale d'un PDF envoyé à l'app
 
 /** Ouvrir l'URL du script dans un navigateur : répond si le déploiement marche. */
 function doGet() {
   return json_({ ok: true, service: 'depouillement-deco', version: VERSION, heure: new Date().toISOString() });
 }
 
-/** L'app envoie {action, idToken} en texte brut (évite la pré-vérification CORS). */
+/** L'app envoie {action, idToken, ...} en texte brut (évite la pré-vérification CORS). */
 function doPost(e) {
   var t0 = Date.now();
   var rep;
@@ -50,11 +56,21 @@ function traiter_(corps) {
     return { ok: false, code: 'NON_AUTORISE', email: id.email,
              message: "Cette adresse n'est pas dans la liste des personnes autorisées." };
   }
+  var base = { ok: true, email: id.email, role: role };
 
-  if (corps.action === 'moi') return { ok: true, email: id.email, role: role };
-  if (corps.action === 'lignes') {
-    var d = lireDonnees_();
-    return { ok: true, email: id.email, role: role, colonnes: d.colonnes, lignes: d.lignes };
+  switch (corps.action) {
+    case 'moi': return base;
+    case 'lignes': {                           // jalon 0, gardé pour compatibilité
+      var g = lireOnglet_(ONGLETS.dep, false);
+      return extend_(base, { colonnes: g.valeurs[0] || [], lignes: g.valeurs.slice(1).map(function (v, i) { return { ligne: i + 2, cellules: v }; })
+        .filter(function (l) { return l.cellules.join('') !== ''; }) });
+    }
+    case 'projet': return extend_(base, projet_(corps.connu));
+    case 'scenarioPdf': return extend_(base, scenarioPdf_(corps.id));
+    case 'scenarioLu': return extend_(base, scenarioLu_(corps.id, corps.cle));
+    case 'enregistrerLecture':
+      if (role !== 'administrateur') return { ok: false, code: 'REFUSE', message: 'Réservé aux administrateurs.' };
+      return extend_(base, enregistrerLecture_(corps.id, corps.cle, corps.json));
   }
   return { ok: false, code: 'ACTION_INCONNUE', message: 'Action inconnue : ' + corps.action };
 }
@@ -104,7 +120,7 @@ function verifierJeton_(jeton) {
 
 /** Rôle écrit dans UTILISATEURS (colonne A = e-mail, B = rôle), ou null. */
 function roleDe_(email) {
-  var f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_UTILISATEURS);
+  var f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLETS.users);
   if (!f) return null;
   var v = f.getDataRange().getDisplayValues();
   for (var i = 1; i < v.length; i++) {
@@ -116,38 +132,179 @@ function roleDe_(email) {
   return null;
 }
 
-/** Lignes de DEPOUILLEMENT telles qu'affichées dans le Sheet (texte, sans interprétation). */
-function lireDonnees_() {
-  var f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLET_DONNEES);
-  if (!f) return { colonnes: [], lignes: [] };
-  var v = f.getDataRange().getDisplayValues();
-  var colonnes = v.length ? v[0] : [];
-  var lignes = [];
-  for (var i = 1; i < v.length; i++) {
-    if (v[i].join('') === '') continue;
-    lignes.push({ ligne: i + 1, cellules: v[i] });
+/**
+ * Un onglet tel qu'affiché : valeurs = texte affiché (dates, nombres comme dans le Sheet),
+ * fonds = couleurs de fond autres que le blanc, {"ligne:colonne": "#rrggbb"} (0 = première ligne).
+ */
+function lireOnglet_(nom, avecFonds) {
+  var f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nom);
+  if (!f) return { onglet: nom, absent: true, valeurs: [], fonds: {} };
+  var plage = f.getDataRange();
+  var valeurs = plage.getDisplayValues();
+  // retire les lignes vides en fin d'onglet (mise en forme sans texte)
+  while (valeurs.length && valeurs[valeurs.length - 1].join('') === '') valeurs.pop();
+  var fonds = {};
+  if (avecFonds && valeurs.length) {
+    var bg = f.getRange(1, 1, valeurs.length, valeurs[0].length).getBackgrounds();
+    for (var r = 0; r < bg.length; r++) for (var c = 0; c < bg[r].length; c++) {
+      var h = String(bg[r][c] || '').toLowerCase();
+      if (h && h !== '#ffffff' && h !== 'white') fonds[r + ':' + c] = h;
+    }
   }
-  return { colonnes: colonnes, lignes: lignes };
+  return { onglet: nom, valeurs: valeurs, fonds: fonds };
 }
 
+/** Tout ce qu'il faut à l'app, avec une empreinte : si l'app a déjà cette version, rien n'est renvoyé. */
+function projet_(connu) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var donnees = {
+    sheet: { nom: ss.getName(), fuseau: ss.getSpreadsheetTimeZone() },
+    dep: lireOnglet_(ONGLETS.dep, true),
+    parametres: lireOnglet_(ONGLETS.params, false).valeurs,
+    decors: lireOnglet_(ONGLETS.decors, false).valeurs,
+    scenarios: listerScenarios_(ss)
+  };
+  var empreinte = Utilities.base64EncodeWebSafe(Utilities.computeDigest(
+    Utilities.DigestAlgorithm.MD5, JSON.stringify(donnees), Utilities.Charset.UTF_8)).replace(/=+$/, '');
+  if (connu && connu === empreinte) return { inchange: true, empreinte: empreinte, lu: new Date().toISOString() };
+  donnees.empreinte = empreinte;
+  donnees.lu = new Date().toISOString();
+  return donnees;
+}
+
+/** Valeur d'un paramètre (colonne A = nom, B = valeur), en ignorant majuscules et accents. */
+function parametre_(nom) {
+  var v = lireOnglet_(ONGLETS.params, false).valeurs;
+  var cle = plier_(nom);
+  for (var i = 1; i < v.length; i++) if (plier_(v[i][0]) === cle) return String(v[i][1] || '').trim();
+  return '';
+}
+function plier_(s) {
+  return String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’']/g, "'").replace(/\s+/g, ' ').trim().toUpperCase();
+}
+
+/** Dossier des scénarios : PARAMETRES › DOSSIER SCENARIOS (lien ou identifiant), sinon SCENARIOS à côté du Sheet. */
+function dossierScenarios_(ss) {
+  var p = parametre_('DOSSIER SCENARIOS');
+  if (p) {
+    var m = /[-\w]{20,}/.exec(p.replace(/^.*folders\//, ''));
+    if (m) { try { return DriveApp.getFolderById(m[0]); } catch (e) { return null; } }
+  }
+  var parents = DriveApp.getFileById(ss.getId()).getParents();
+  while (parents.hasNext()) {
+    var it = parents.next().getFoldersByName(DOSSIER_SCENARIOS);
+    if (it.hasNext()) return it.next();
+  }
+  return null;
+}
+/** Dossier CACHE, à côté du dossier des scénarios ; créé si besoin (creer = true). */
+function dossierCache_(scen, creer) {
+  var parents = scen.getParents();
+  var parent = parents.hasNext() ? parents.next() : null;
+  if (!parent) return null;
+  var it = parent.getFoldersByName(DOSSIER_CACHE);
+  if (it.hasNext()) return it.next();
+  return creer ? parent.createFolder(DOSSIER_CACHE) : null;
+}
+
+/** PDF du dossier SCENARIOS (nom, date de modification) et lectures déjà gardées dans CACHE. */
+function listerScenarios_(ss) {
+  var d = dossierScenarios_(ss);
+  if (!d) return { dossier: false, fichiers: [] };
+  var lus = {};
+  var cache = dossierCache_(d, false);
+  if (cache) {
+    var c = cache.getFiles();
+    while (c.hasNext()) { var n = c.next().getName(); var m = /^scenario-(.+)\.json$/.exec(n); if (m) lus[m[1]] = true; }
+  }
+  var out = [];
+  var it = d.getFiles();
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.getMimeType() !== MimeType.PDF) continue;
+    var maj = f.getLastUpdated().getTime();
+    var pre = f.getId() + '-' + maj + '-';
+    out.push({ id: f.getId(), nom: f.getName(), maj: maj, taille: f.getSize(),
+               lus: Object.keys(lus).filter(function (k) { return k.indexOf(pre) === 0; }) });
+  }
+  out.sort(function (a, b) { return a.nom < b.nom ? -1 : a.nom > b.nom ? 1 : 0; });
+  return { dossier: true, nom: d.getName(), fichiers: out };
+}
+
+/** Un PDF du dossier SCENARIOS (et seulement de ce dossier), en base64. */
+function fichierScenario_(id) {
+  var d = dossierScenarios_(SpreadsheetApp.getActiveSpreadsheet());
+  if (!d || !id) return null;
+  var f;
+  try { f = DriveApp.getFileById(String(id)); } catch (e) { return null; }
+  var p = f.getParents(), dedans = false;
+  while (p.hasNext()) if (p.next().getId() === d.getId()) dedans = true;
+  return dedans && f.getMimeType() === MimeType.PDF && !f.isTrashed() ? { fichier: f, dossier: d } : null;
+}
+function scenarioPdf_(id) {
+  var s = fichierScenario_(id);
+  if (!s) return { ok: false, code: 'INTROUVABLE', message: "Ce PDF n'est pas dans le dossier des scénarios." };
+  if (s.fichier.getSize() > MAX_PDF) return { ok: false, code: 'TROP_GROS', message: 'PDF trop volumineux.' };
+  return { id: id, maj: s.fichier.getLastUpdated().getTime(), base64: Utilities.base64Encode(s.fichier.getBlob().getBytes()) };
+}
+
+/** Clé de lecture : <id du PDF>-<date de modification>-<empreinte des réglages de lecture>. */
+function cleValide_(s, cle) {
+  return typeof cle === 'string' && /^[-\w]+$/.test(cle) && cle.length < 200 &&
+         cle.indexOf(s.fichier.getId() + '-' + s.fichier.getLastUpdated().getTime() + '-') === 0;
+}
+function scenarioLu_(id, cle) {
+  var s = fichierScenario_(id);
+  if (!s || !cleValide_(s, cle)) return { ok: false, code: 'INTROUVABLE', message: 'Lecture inconnue.' };
+  var cache = dossierCache_(s.dossier, false);
+  var it = cache ? cache.getFilesByName('scenario-' + cle + '.json') : null;
+  if (!it || !it.hasNext()) return { ok: false, code: 'ABSENT', message: 'Pas encore lu.' };
+  return { id: id, cle: cle, json: it.next().getBlob().getDataAsString('UTF-8') };
+}
+/** Garde le résultat de lecture d'un PDF pour toute l'équipe (administrateur seulement) ; efface les anciennes lectures du même PDF. */
+function enregistrerLecture_(id, cle, json) {
+  var s = fichierScenario_(id);
+  if (!s || !cleValide_(s, cle)) return { ok: false, code: 'INTROUVABLE', message: 'Ce PDF a changé ou a quitté le dossier.' };
+  if (typeof json !== 'string' || json.length > MAX_LECTURE) return { ok: false, code: 'TROP_GROS', message: 'Lecture trop volumineuse.' };
+  try { JSON.parse(json); } catch (e) { return { ok: false, code: 'ERREUR', message: 'Lecture illisible.' }; }
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  try {
+    var cache = dossierCache_(s.dossier, true);
+    var it = cache.getFiles();
+    while (it.hasNext()) {
+      var f = it.next();
+      if (f.getName().indexOf('scenario-' + id + '-') === 0) f.setTrashed(true);
+    }
+    cache.createFile('scenario-' + cle + '.json', json, 'application/json');
+  } finally { verrou.releaseLock(); }
+  return { enregistre: true, cle: cle };
+}
+
+function extend_(a, b) { for (var k in b) a[k] = b[k]; return a; }
 function json_(o) {
   return ContentService.createTextOutput(JSON.stringify(o)).setMimeType(ContentService.MimeType.JSON);
 }
 
 /**
- * À lancer une fois depuis l'éditeur (bouton Exécuter) pour donner les
- * autorisations au script. Affiche ce que le script lit, sans jeton.
+ * À lancer depuis l'éditeur (bouton Exécuter) après chaque mise à jour du script :
+ * donne les autorisations (Sheet, Drive, vérification des jetons) et affiche ce que le script lit.
  */
 function testerDepuisEditeur() {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
-  if (!ss) { Logger.log("ERREUR : ce script n'est attaché à aucun Sheet. Ouvre le Sheet de test, puis Extensions > Apps Script."); return; }
-  Logger.log('Sheet attaché : ' + ss.getName());
+  if (!ss) { Logger.log("ERREUR : ce script n'est attaché à aucun Sheet. Ouvre le Sheet, puis Extensions > Apps Script."); return; }
+  Logger.log('Script ' + VERSION + ' · Sheet attaché : ' + ss.getName());
   Logger.log('Onglets : ' + ss.getSheets().map(function (f) { return '[' + f.getName() + ']'; }).join(' '));
-  if (!ss.getSheetByName(ONGLET_DONNEES)) Logger.log('ERREUR : aucun onglet nommé exactement ' + ONGLET_DONNEES);
-  var d = lireDonnees_();
-  Logger.log('Colonnes : ' + d.colonnes.join(' | '));
-  Logger.log('Lignes lues : ' + d.lignes.length);
-  Logger.log('Rôle de ' + Session.getEffectiveUser().getEmail() + ' : ' + roleDe_(Session.getEffectiveUser().getEmail().toLowerCase()));
+  for (var k in ONGLETS) if (!ss.getSheetByName(ONGLETS[k])) Logger.log('ATTENTION : aucun onglet nommé exactement ' + ONGLETS[k]);
+  var p = projet_('');
+  Logger.log('DEPOUILLEMENT : ' + Math.max(0, p.dep.valeurs.length - 1) + ' lignes sous l\'en-tête, ' + Object.keys(p.dep.fonds).length + ' cellules colorées');
+  Logger.log('Colonnes : ' + (p.dep.valeurs[0] || []).join(' | '));
+  Logger.log('PARAMETRES : ' + p.parametres.slice(1).filter(function (l) { return l[0]; }).map(function (l) { return l[0] + ' = ' + l[1]; }).join(' ; '));
+  Logger.log('Scénarios : ' + (p.scenarios.dossier ? p.scenarios.fichiers.length + ' PDF dans ' + p.scenarios.nom + ' : ' +
+    p.scenarios.fichiers.map(function (f) { return f.nom + (f.lus.length ? ' (déjà lu)' : ''); }).join(', ') : 'dossier SCENARIOS introuvable à côté du Sheet'));
+  var me = Session.getEffectiveUser().getEmail().toLowerCase();
+  Logger.log('Rôle de ' + me + ' : ' + roleDe_(me));
   UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=x', { muteHttpExceptions: true });
   Logger.log('Accès à Google pour vérifier les jetons : OK');
+  Logger.log('Empreinte de la version actuelle : ' + p.empreinte);
 }

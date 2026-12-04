@@ -1,0 +1,29 @@
+{
+ "sequences": 13,
+ "episodes": 3,
+ "lieux": 3,
+ "decors": 8,
+ "ecrans": 3,
+ "avec_animation": 4,
+ "scenes_pdf": [
+  "1",
+  "2",
+  "3",
+  "4",
+  "4 B",
+  "201",
+  "202",
+  "203",
+  "204",
+  "301",
+  "302",
+  "307",
+  "311 BIS"
+ ],
+ "filigrane": "PRENOM FICTIF",
+ "ecarts": {
+  "202": "INT/EXT : dépouillement EXT, scénario INT",
+  "302": "JOUR/NUIT : dépouillement JOUR, scénario NUIT"
+ },
+ "effet_vide": "204"
+}

@@ -1,0 +1,49 @@
+/* ---------- téléphone ---------- */
+@media (max-width: 760px) {
+  body { font-size: 15px; }
+  nav.tabs { position: fixed; left: 0; right: 0; bottom: 0; z-index: 25; background: var(--surface); border-top: 1px solid var(--line); justify-content: space-around; padding: 4px max(8px, env(safe-area-inset-right, 0px)) calc(4px + env(safe-area-inset-bottom, 0px)) max(8px, env(safe-area-inset-left, 0px)); gap: 0; }
+  nav.tabs a { display: flex; flex-direction: column; align-items: center; gap: 2px; font-size: 10.5px; padding: 5px 4px; border: 0; flex: 1; min-width: 0; }
+  nav.tabs a[aria-current="page"] { color: var(--ink); }
+  nav.tabs svg { display: block; width: 21px; height: 21px; }
+  main { padding-bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
+  .top .row1 { padding-block: 8px 4px; }
+  .detail { grid-template-columns: 1fr; }
+  .hit { grid-template-columns: 1fr; gap: 1px; }
+  dl.fields { grid-template-columns: 1fr; gap: 2px; }
+  dl.fields dd { margin-bottom: 8px; }
+  .tablewrap.big { display: none; }
+  .cards { display: grid; }
+  .form .f, .ro .f { grid-template-columns: 1fr; gap: 4px; }
+  .two { grid-template-columns: 1fr; }
+  .pie { grid-template-columns: 1fr; }
+  .pie svg { max-width: 220px; margin: 0 auto; }
+  .qcard .q { grid-template-columns: 1fr; gap: 4px; }
+  .places .pl { grid-template-columns: 1fr; gap: 2px; }
+  nav.tabs a { padding: 5px 2px; }
+  nav.tabs a { font-size: 10px; }
+  nav.tabs .lg { display: none; }
+  nav.tabs .sm { display: inline; }
+  .script .cue { margin-left: 20%; }
+  .script .dlg { margin-left: 8%; margin-right: 0; }
+  .view-title h1 { font-size: 22px; }
+}
+@media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+/* =====================================================================
+   Habillage B.R.I. (couche par-dessus la mise en page d'origine)
+   Typo : Barlow / Barlow Condensed / JetBrains Mono, intégrées au fichier.
+   ===================================================================== */
+html, body { margin: 0; }
+body { font-family: var(--f-ui); font-variation-settings: normal;
+  background-color: var(--bg);
+  background-image: linear-gradient(var(--grid) 1px, transparent 1px), linear-gradient(90deg, var(--grid) 1px, transparent 1px);
+  background-size: 32px 32px; background-attachment: fixed; }
+body::before { background: var(--head); }
+.label, .hit .k, dl.fields dt, .panel h2, table.dep th, .places .pl .k, .qcard .q .k, .srctag, .chip, .lunch,
+.daycard .dpdf, .decoline .sub, .tile .t, .seg button, nav.tabs a, .btn {
+  font-variation-settings: normal; }
+.label, .panel h2, dl.fields dt, .hit .k, table.dep th, .places .pl .k { font-family: var(--f-mono); font-weight: 600; letter-spacing: .1em; font-size: 10.5px; }
+.panel h2 { display: flex; align-items: center; gap: 8px; color: var(--muted); }
+.panel h2::before { content: ""; width: 6px; height: 6px; background: var(--ink); flex: none; box-shadow: 0 0 8px var(--ink); }
+.num, .seqnum, .seqlink, .seqchip, .tile .n, .decor .count { font-variant-numeric: tabular-nums; }
+
