@@ -1,4 +1,4 @@
-# Tests de l'app web (jalon 1) : le Google Sheet est la source.
+# Tests de l'app web (jalons 1 et 2) : le Google Sheet est la source ; rôles et écran Personnes.
 #   python3 tests/test_web.py        (PW_CHROMIUM=/chemin/chrome si besoin)
 # Construit l'app web dans un dossier temporaire, la sert à une adresse simulée (https://app.test/), simule Google
 # (bouton de connexion) et le script Apps Script (réponses calculées comme script/Code.gs à partir du Sheet de test
@@ -38,6 +38,7 @@ class Script:
         self.users = {'admin@test.fr': 'administrateur', 'lect@test.fr': 'lecteur'}
         self.pdfs = [{'id': f'PDF{e}xxxxxxxxxxxxxxxxxxxx', 'nom': f'TEST episode {e}.pdf', 'maj': 1733300000000 + e, 'path': FIX / f'ep{e}.pdf'} for e in (1, 2, 3)]
         self.cache = {}; self.calls = []; self.delay = 0; self.down = False
+        self.noms = {}; self.journal = []; self.proprio = 'admin@test.fr'
     def projet(self, connu):
         d = {'sheet': {'nom': 'TEST Jalon 1', 'fuseau': 'Europe/Paris'},
              'dep': {'onglet': 'DEPOUILLEMENT', 'valeurs': self.tabs['DEPOUILLEMENT'], 'fonds': self.fonds},
@@ -56,17 +57,54 @@ class Script:
         if p.get('exp', 0) < time.time(): return {'ok': False, 'code': 'JETON_EXPIRE', 'message': 'Connexion expirée'}
         email = p['email']; role = self.users.get(email)
         if not role: return {'ok': False, 'code': 'NON_AUTORISE', 'email': email, 'message': 'non autorisé'}
-        base = {'ok': True, 'email': email, 'role': role, 'version': 'jalon1-test', 'dureeScriptMs': 5}
+        base = {'ok': True, 'email': email, 'role': role, 'droits': DROITS[role], 'version': 'jalon2-test', 'dureeScriptMs': 5}
+        requis = ACTIONS.get(a)
+        if not requis: return {'ok': False, 'code': 'ACTION_INCONNUE', 'message': 'inconnue'}
+        if requis not in DROITS[role]: return {'ok': False, 'code': 'REFUSE', 'message': 'Ton rôle (' + role + ') ne permet pas cette action.'}
+        if a in ('ajouterPersonne', 'modifierPersonne', 'retirerPersonne'): return self.personne(base, a, c)
+        if a == 'personnes': return {**base, **self.liste()}
         if a == 'projet': return {**base, **self.projet(c.get('connu'))}
         pdf = next((x for x in self.pdfs if x['id'] == c.get('id')), None)
         if a == 'scenarioPdf': return {**base, 'base64': base64.b64encode(pdf['path'].read_bytes()).decode(), 'maj': pdf['maj']}
         if a == 'scenarioLu':
             j = self.cache.get(c['cle']); return {**base, 'json': j} if j else {'ok': False, 'code': 'ABSENT'}
         if a == 'enregistrerLecture':
-            if role != 'administrateur': return {'ok': False, 'code': 'REFUSE'}
             for k in [k for k in self.cache if k.startswith(c['id'] + '-')]: del self.cache[k]
             self.cache[c['cle']] = c['json']; return {**base, 'enregistre': True}
         return {'ok': False, 'code': 'ACTION_INCONNUE'}
+
+    def liste(self):
+        return {'proprietaire': self.proprio, 'personnes': [{'ligne': i + 2, 'email': e, 'role': r, 'roleEcrit': r, 'nom': self.noms.get(e, ''), 'note': ''} for i, (e, r) in enumerate(self.users.items())]}
+    def personne(self, base, a, c):
+        e = str(c.get('email', '')).strip().lower(); r = str(c.get('role', '')).strip().lower()
+        ko = lambda code, m: {'ok': False, 'code': code, 'message': m}
+        if not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', e): return ko('INVALIDE', 'Adresse e-mail invalide.')
+        admins = [x for x, y in self.users.items() if y == 'administrateur']
+        if a == 'ajouterPersonne':
+            if e in self.users: return ko('DOUBLON', e + ' est déjà dans la liste.')
+            self.users[e] = r; self.noms[e] = c.get('nom', '')
+        elif e not in self.users: return ko('INTROUVABLE', 'absent')
+        elif a == 'modifierPersonne':
+            if r != 'administrateur' and e == self.proprio: return ko('PROTEGE', 'Le propriétaire du Sheet reste administrateur.')
+            if r != 'administrateur' and admins == [e]: return ko('DERNIER_ADMIN', 'Il faut au moins un administrateur.')
+            self.users[e] = r
+        else:
+            if e == self.proprio: return ko('PROTEGE', 'Le propriétaire du Sheet ne peut pas être retiré.')
+            del self.users[e]
+        self.journal.append((base['email'], a, e, r))
+        me = self.users.get(base['email'])
+        return {**base, 'role': me, 'droits': DROITS.get(me, []), 'fait': a, **self.liste()}
+
+DL = ['consulter', 'ficheDecor', 'remarque']
+DC = DL + ['journal', 'proposerCellule', 'proposerContexte', 'proposerDateTournage', 'proposerSequence', 'repondreQuestion', 'noteFiche', 'commenter']
+DROITS = {'lecteur': DL, 'contributeur': DC, 'administrateur': DC + ['valider', 'colonnes', 'deposerScenario', 'deposerFds', 'personnes', 'projets', 'enregistrerLecture']}
+ACTIONS = {'moi': 'consulter', 'lignes': 'consulter', 'projet': 'consulter', 'scenarioPdf': 'consulter', 'scenarioLu': 'consulter', 'enregistrerLecture': 'enregistrerLecture',
+           'personnes': 'personnes', 'ajouterPersonne': 'personnes', 'modifierPersonne': 'personnes', 'retirerPersonne': 'personnes'}
+# boutons qui modifient quelque chose (données, personnes, fiches) : aucun ne doit être visible pour un lecteur
+MODIF = ('[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,#webPersLink,[data-act=editDecor],[data-act=saveDecor],'
+         '[data-act=saveProj],[data-act=addField],[data-act=delField],[data-act=restore],[data-act=import],[data-act=useAddr],#rmBtn,#btnImport')
+async def boutons_modif(pg):
+    return await pg.evaluate('''s => [...document.querySelectorAll(s)].filter(e => e.offsetParent !== null || e.getClientRects().length).map(e => e.id || e.dataset.act || e.tagName)''', MODIF)
 
 async def serve(ctx, app_dir, script):
     async def app(route):
@@ -274,6 +312,98 @@ async def main():
         S.users['lect@test.fr'] = 'lecteur'
         check('lecteur : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
+
+        # ---------- jalon 2 : rôles ----------
+        # lecteur et contributeur : aucun bouton de modification, dans aucune vue, sur ordinateur et téléphone
+        for email, role in [('lect@test.fr', 'lecteur'), ('contrib@test.fr', 'contributeur')]:
+            S.users[email] = role
+            ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
+            pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+            await pg.goto(base); await login(pg, email); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1200)
+            S.calls.clear()
+            vues = ['recherche', 'sequences', 'decors', 'chiffres', 'ecrans', 'questions', 'fds', 'projet', 'plus', 'personnes', hashes['202'], 'decor-garage']
+            trouves = {}
+            for w, h in [(1280, 900), (390, 844)]:
+                await pg.set_viewport_size({'width': w, 'height': h})
+                for v in vues:
+                    await pg.goto(base + '#' + v); await pg.wait_for_timeout(150)
+                    bm = await boutons_modif(pg)
+                    if bm: trouves[f'{w}:{v}'] = bm
+            check(f'critère jalon 2 · {role} : aucun bouton de modification dans les {len(vues)} vues (ordinateur et téléphone)', not trouves, trouves)
+            await pg.goto(base + '#personnes'); await pg.wait_for_timeout(200)
+            check(f'{role} : #personnes affiche « Réservé aux administrateurs », sans appel au script', 'réservé aux administrateurs' in (await pg.inner_text('#main')).lower() and 'personnes' not in S.calls)
+            await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
+            check(f'{role} : pas d’entrée Personnes dans Plus', await pg.locator('a.plusrow[href="#personnes"]').count() == 0)
+            await pg.goto(base + '#projet'); await pg.wait_for_timeout(150)
+            check(f'{role} : rôle et ce qu’il permet affichés dans Projet', role.capitalize() + ' :' in await pg.inner_text('#webRoleTxt'))
+            r = await pg.evaluate("window.__web.peut('personnes')")
+            check(f'{role} : droits reçus du script, sans « personnes »', r is False and await pg.evaluate("window.__web.peut('consulter')"))
+            check(f'{role} : aucune erreur JavaScript', not errs, errs[:3])
+            await ctx.close()
+        S.users['lect@test.fr'] = 'lecteur'; del S.users['contrib@test.fr']
+
+        # administrateur : écran Personnes, nommer un 2e administrateur sans ouvrir le Sheet
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1200)
+        await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
+        check('admin (téléphone) : entrée Personnes dans Plus', await pg.locator('a.plusrow[href="#personnes"]').count() == 1)
+        await pg.click('a.plusrow[href="#personnes"]')
+        ok = await wait_text(pg, '#main', r'(?i)Liste · 2 personnes')
+        check('admin : liste lue dans UTILISATEURS (2 personnes, propriétaire signalé)', ok and 'propriétaire du sheet' in (await pg.inner_text('#pList')).lower(), await pg.inner_text('#main'))
+        check('admin : le propriétaire ne peut être ni rétrogradé ni retiré (contrôles absents)', await pg.locator('.li.pers[data-email="admin@test.fr"] select').is_disabled() and await pg.locator('.li.pers[data-email="admin@test.fr"] [data-act=webPDel]').count() == 0)
+        ow = await pg.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
+        check('Personnes sur téléphone : pas de défilement horizontal', ow)
+        await pg.click('#pAdd'); await pg.wait_for_timeout(100)
+        check('ajouter sans adresse : message, rien envoyé', 'adresse e-mail valide' in await pg.inner_text('#pErr') and not S.journal)
+        await pg.fill('#pEmail', 'Admin2@Test.fr'); await pg.fill('#pNom', 'Second admin')
+        await pg.click('#pAdd'); await pg.wait_for_timeout(100)
+        check('ajouter sans rôle : « Choisis un rôle », rien envoyé', 'Choisis un rôle' in await pg.inner_text('#pErr') and not S.journal)
+        # une relecture du Sheet pendant la saisie ne fait pas perdre ce qui est tapé
+        await pg.evaluate("window.__web.pers.form.email") ; await pg.click('[data-act=webPReload]'); await pg.wait_for_timeout(500)
+        check('saisie gardée quand la liste est relue', await pg.input_value('#pEmail') == 'Admin2@Test.fr' and await pg.input_value('#pNom') == 'Second admin')
+        await pg.select_option('#pRole', 'administrateur')
+        await pg.click('#pAdd')
+        ok = await wait_text(pg, '#main', r'(?i)Liste · 3 personnes')
+        check('critère jalon 2 : un 2e administrateur nommé depuis l’app', ok and S.users.get('admin2@test.fr') == 'administrateur' and S.noms.get('admin2@test.fr') == 'Second admin', S.users)
+        check('message de confirmation et formulaire vidé', 'admin2@test.fr ajouté(e) : administrateur' in await pg.inner_text('#pOk') and await pg.input_value('#pEmail') == '')
+        await pg.fill('#pEmail', 'admin2@test.fr'); await pg.select_option('#pRole', 'lecteur'); await pg.click('#pAdd'); await pg.wait_for_timeout(400)
+        check('doublon : refus du script affiché', 'déjà dans la liste' in await pg.inner_text('#pErr'))
+        await pg.fill('#pEmail', ''); await pg.dispatch_event('#pEmail', 'input')
+        # changer un rôle : lecteur -> contributeur
+        sel = '.li.pers[data-email="lect@test.fr"]'
+        await pg.select_option(sel + ' select', 'contributeur'); await pg.wait_for_timeout(100)
+        await pg.click(sel + ' [data-act=webPSave]')
+        ok = await wait_text(pg, '#pOk', r'lect@test.fr est maintenant contributeur')
+        check('changer un rôle depuis l’app (lecteur → contributeur)', ok and S.users['lect@test.fr'] == 'contributeur')
+        # retirer : demande une confirmation
+        sel = '.li.pers[data-email="lect@test.fr"]'
+        await pg.click(sel + ' [data-act=webPDel]'); await pg.wait_for_timeout(100)
+        check('retirer : un premier appui demande confirmation, rien n’est retiré', 'lect@test.fr' in S.users and 'confirmer' in (await pg.inner_text(sel + ' [data-act=webPDel]')).lower())
+        await pg.click(sel + ' [data-act=webPDel]')
+        ok = await wait_text(pg, '#main', r'(?i)Liste · 2 personnes')
+        check('retirer : confirmé, la personne n’est plus dans la liste', ok and 'lect@test.fr' not in S.users)
+        S.users['lect@test.fr'] = 'lecteur'
+        check('chaque changement passe par le script (JOURNAL côté script)', [j[1] for j in S.journal] == ['ajouterPersonne', 'modifierPersonne', 'retirerPersonne'], S.journal)
+        check('admin : aucune erreur JavaScript', not errs, errs[:3])
+        # le 2e administrateur se connecte sur un autre appareil et voit l'écran Personnes
+        ctx2 = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx2, app_dir, S)
+        pg2 = await ctx2.new_page()
+        await pg2.goto(base + '#projet'); await login(pg2, 'admin2@test.fr'); await wait_text(pg2, '#projSub', r'13 séquences')
+        await pg2.wait_for_timeout(400)
+        check('le 2e administrateur voit « Personnes et rôles » dans Projet', await pg2.locator('#webPersLink').is_visible() and 'administrateur' in (await pg2.inner_text('#main')).lower())
+        # il rétrograde le premier ? Non : propriétaire protégé
+        await pg2.goto(base + '#personnes'); await wait_text(pg2, '#main', r'(?i)Liste · 3 personnes')
+        r = await pg2.evaluate("fetch('%s', {method: 'POST', body: JSON.stringify({action: 'modifierPersonne', idToken: window.__web.jeton, email: 'admin@test.fr', role: 'lecteur'})}).then(r => r.json())" % SCRIPT_URL)
+        check('même en contournant l’app, le propriétaire reste administrateur', not r['ok'] and r['code'] == 'PROTEGE' and S.users['admin@test.fr'] == 'administrateur')
+        # le 1er admin rétrograde le 2e : celui-ci perd l'écran à la relecture
+        S.users['admin2@test.fr'] = 'lecteur'
+        await pg2.goto(base + '#projet'); await pg2.click('[data-act=webReload]'); await pg2.wait_for_timeout(800)
+        check('rétrogradé en lecteur : le lien Personnes disparaît après relecture', await pg2.locator('#webPersLink').count() == 0 and 'Lecteur :' in await pg2.inner_text('#webRoleTxt'))
+        await pg2.goto(base + '#personnes'); await pg2.wait_for_timeout(200)
+        check('rétrogradé : #personnes réservé, aucun bouton de modification', 'réservé aux administrateurs' in (await pg2.inner_text('#main')).lower() and not await boutons_modif(pg2))
+        await ctx2.close(); await ctx.close()
+        del S.users['admin2@test.fr']
 
         # connexion expirée : données gardées, invitation à se reconnecter
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); await serve(ctx, app_dir, S)

@@ -1,4 +1,4 @@
-// Tests du script Google (script/Code.gs, jalon 1) avec des services Google simulés.
+// Tests du script Google (script/Code.gs, jalons 1 et 2) avec des services Google simulés.
 // Lancer : node tests/test_script.js
 'use strict';
 const fs = require('fs');
@@ -17,15 +17,25 @@ const SHEETS = {
   DEPOUILLEMENT: pad(FIX.tabs.DEPOUILLEMENT, 20).concat([Array(20).fill('')]),   // + une ligne vide mise en forme en fin d'onglet
   PARAMETRES: FIX.tabs.PARAMETRES,
   DECORS: FIX.tabs.DECORS,
-  UTILISATEURS: [['EMAIL', 'ROLE'], [' Admin@Test.fr ', 'Administrateur'], ['lect@test.fr', 'lecteur'], ['contrib@test.fr', 'contributeur'], ['bizarre@test.fr', 'chef']]
+  UTILISATEURS: [['EMAIL', 'ROLE', 'NOM', 'NOTE'], [' Admin@Test.fr ', 'Administrateur', 'Admin'], ['lect@test.fr', 'lecteur'], ['contrib@test.fr', 'contributeur'], ['bizarre@test.fr', 'chef']],
+  JOURNAL: [['DATE', 'EMAIL', 'ACTION', 'ONGLET', 'LIGNE', 'COLONNE', 'AVANT', 'APRES']]
 };
 const BG = {};
 for (const [k, v] of Object.entries(FIX.fonds)) BG[k] = v;
+const affiche = x => x instanceof Date ? 'DATE' : String(x);
 function sheet(n) {
-  const v = SHEETS[n];
+  const v = () => SHEETS[n];
+  const setCell = (r, c, x) => { const t = v(); while (t.length < r) t.push([]); const row = t[r - 1]; while (row.length < c) row.push(''); row[c - 1] = affiche(x); };
   return {
-    getDataRange: () => ({ getDisplayValues: () => v.map(r => r.slice()) }),
-    getRange: (r0, c0, nr, nc) => ({ getBackgrounds: () => Array.from({ length: nr }, (_, r) => Array.from({ length: nc }, (_, c) => BG[r + ':' + c] || '#ffffff')) }),
+    getDataRange: () => ({ getDisplayValues: () => v().map(r => r.map(String)) }),
+    getRange: (r0, c0, nr, nc) => ({
+      getBackgrounds: () => Array.from({ length: nr }, (_, r) => Array.from({ length: nc }, (_, c) => BG[r + ':' + c] || '#ffffff')),
+      setValue: x => setCell(r0, c0, x),
+      setValues: vals => vals.forEach((row, i) => row.forEach((x, j) => setCell(r0 + i, c0 + j, x))),
+    }),
+    getLastRow: () => v().length,
+    appendRow: row => { v().push(row.map(affiche)); },
+    deleteRow: r => { v().splice(r - 1, 1); },
   };
 }
 // ---------- Drive simulé : dossier TEST > (Sheet, SCENARIOS > 3 PDF) ----------
@@ -71,7 +81,7 @@ const allFolders = () => { const out = []; const walk = f => { out.push(f); f.fo
 const now = Math.floor(Date.now() / 1000);
 const tok = (email, o) => Object.assign({ aud: CLIENT, iss: 'https://accounts.google.com', email, email_verified: 'true', exp: String(now + 3600) }, o || {});
 const TOKENS = {
-  admin: tok('admin@test.fr'), lect: tok('LECT@test.fr'), contrib: tok('contrib@test.fr'), inconnu: tok('inconnu@test.fr'), bizarre: tok('bizarre@test.fr'),
+  admin: tok('admin@test.fr'), nouvelle: tok('nouvelle@test.fr'), lect: tok('LECT@test.fr'), contrib: tok('contrib@test.fr'), inconnu: tok('inconnu@test.fr'), bizarre: tok('bizarre@test.fr'),
   autreAppli: tok('admin@test.fr', { aud: 'autre.apps.googleusercontent.com' }), nonVerifie: tok('admin@test.fr', { email_verified: 'false' }),
   expire: tok('admin@test.fr', { exp: String(now - 10) }), faussaire: tok('admin@test.fr', { iss: 'evil.example' }),
 };
@@ -80,7 +90,8 @@ const cacheStore = {};
 const ctx = {
   JSON, Math, Date, String, Number, Object, Array, encodeURIComponent,
   SpreadsheetApp: { getActiveSpreadsheet: () => ({ getName: () => 'TEST Jalon 1', getId: () => SHEET_FILE.id, getSpreadsheetTimeZone: () => 'Europe/Paris',
-    getSheets: () => Object.keys(SHEETS).map(n => ({ getName: () => n })), getSheetByName: n => SHEETS[n] ? sheet(n) : null }) },
+    getSheets: () => Object.keys(SHEETS).map(n => ({ getName: () => n })), getSheetByName: n => SHEETS[n] ? sheet(n) : null,
+    insertSheet: n => { SHEETS[n] = []; return sheet(n); } }), flush: () => {} },
   DriveApp: {
     getFileById: id => { const d = all().find(x => x.id === id); if (!d) throw new Error('introuvable'); return dApi(d); },
     getFolderById: id => { const f = allFolders().find(x => x.id === id); if (!f) throw new Error('introuvable'); return fApi(f); },
@@ -110,7 +121,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version jalon 1', r.ok === true && /^jalon1/.test(r.version));
+test('doGet répond avec la version jalon 2', r.ok === true && /^jalon2/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -195,6 +206,76 @@ SCEN.name = 'SCENARIOS (ancien)';
 r = post({ action: 'projet', idToken: 'lect' });
 test('sans dossier SCENARIOS : liste vide, pas d’erreur', r.ok && r.scenarios.dossier === false && r.dep);
 SCEN.name = 'SCENARIOS';
+
+// ---------- jalon 2 : droits par rôle ----------
+r = post({ action: 'moi', idToken: 'lect' });
+test('droits envoyés à l’app : lecteur = consulter, fiche décor, remarque', r.ok && JSON.stringify(r.droits) === JSON.stringify(['consulter', 'ficheDecor', 'remarque']));
+r = post({ action: 'moi', idToken: 'contrib' });
+test('droits contributeur : ceux du lecteur + propositions, sans personnes', r.droits.includes('consulter') && r.droits.includes('proposerCellule') && r.droits.includes('repondreQuestion') && !r.droits.includes('personnes') && !r.droits.includes('valider'));
+r = post({ action: 'moi', idToken: 'admin' });
+test('droits administrateur : tout, dont personnes et valider', ['consulter', 'proposerCellule', 'personnes', 'valider', 'colonnes', 'deposerFds'].every(d => r.droits.includes(d)));
+for (const t of ['lect', 'contrib']) {
+  r = post({ action: 'personnes', idToken: t });
+  test('personnes : liste refusée à ' + t, !r.ok && r.code === 'REFUSE' && !r.personnes);
+  r = post({ action: 'ajouterPersonne', idToken: t, email: 'pirate@test.fr', role: 'administrateur' });
+  test('personnes : ' + t + ' ne peut pas s’ajouter un administrateur', !r.ok && r.code === 'REFUSE' && !SHEETS.UTILISATEURS.some(l => l[0] === 'pirate@test.fr'));
+  r = post({ action: 'modifierPersonne', idToken: t, email: 'lect@test.fr', role: 'administrateur' });
+  test('personnes : ' + t + ' ne peut pas changer un rôle', !r.ok && r.code === 'REFUSE' && SHEETS.UTILISATEURS[2][1] === 'lecteur');
+}
+r = post({ action: 'personnes', idToken: 'admin' });
+test('personnes : liste lue par l’admin, telle qu’écrite (rôle illisible signalé)', r.ok && r.personnes.length === 4 && r.proprietaire === 'admin@test.fr'
+  && r.personnes[0].email === 'admin@test.fr' && r.personnes[0].role === 'administrateur' && r.personnes[0].nom === 'Admin'
+  && r.personnes[3].role === '' && r.personnes[3].roleEcrit === 'chef');
+const J0 = SHEETS.JOURNAL.length;
+r = post({ action: 'ajouterPersonne', idToken: 'admin', email: ' Nouvelle@Test.fr ', role: 'Administrateur', nom: 'Nouvelle' });
+test('ajouter : un 2e administrateur nommé depuis l’app', r.ok && r.fait === 'ajouter' && r.personnes.some(p => p.email === 'nouvelle@test.fr' && p.role === 'administrateur' && p.nom === 'Nouvelle'));
+test('ajouter : écrit dans UTILISATEURS (adresse en minuscules, note « ajouté par »)', SHEETS.UTILISATEURS.some(l => l[0] === 'nouvelle@test.fr' && l[1] === 'administrateur' && /admin@test\.fr/.test(l[3])));
+test('ajouter : noté dans JOURNAL', SHEETS.JOURNAL.length === J0 + 1 && SHEETS.JOURNAL[J0][1] === 'admin@test.fr' && SHEETS.JOURNAL[J0][2] === 'personne ajoutée' && SHEETS.JOURNAL[J0][3] === 'UTILISATEURS');
+r = post({ action: 'projet', idToken: 'nouvelle' });
+test('le nouvel administrateur est reconnu tout de suite', r.ok && r.role === 'administrateur');
+r = post({ action: 'ajouterPersonne', idToken: 'admin', email: 'nouvelle@test.fr', role: 'lecteur' });
+test('ajouter : doublon refusé', !r.ok && r.code === 'DOUBLON');
+for (const [e, ro, nom] of [['pas-une-adresse', 'lecteur', 'adresse invalide'], ['a@b', 'lecteur', 'adresse sans domaine'], ['x@test.fr', 'chef', 'rôle inconnu'], ['x@test.fr', '', 'rôle vide']]) {
+  r = post({ action: 'ajouterPersonne', idToken: 'admin', email: e, role: ro });
+  test('ajouter : ' + nom + ' refusé', !r.ok && r.code === 'INVALIDE');
+}
+r = post({ action: 'ajouterPersonne', idToken: 'admin', email: 'formule@test.fr', role: 'lecteur', nom: '=IMPORTXML("x")' });
+test('ajouter : un nom commençant par = n’est jamais une formule', SHEETS.UTILISATEURS.some(l => l[0] === 'formule@test.fr' && l[2] === "'=IMPORTXML(\"x\")"));
+post({ action: 'retirerPersonne', idToken: 'admin', email: 'formule@test.fr' });
+r = post({ action: 'modifierPersonne', idToken: 'admin', email: 'lect@test.fr', role: 'contributeur', nom: 'Lecteur Fictif' });
+test('modifier : rôle et nom changés, deux lignes de JOURNAL', r.ok && SHEETS.UTILISATEURS[2][1] === 'contributeur' && SHEETS.UTILISATEURS[2][2] === 'Lecteur Fictif'
+  && SHEETS.JOURNAL.slice(-2).map(l => l[2]).join() === 'rôle modifié,nom modifié' && SHEETS.JOURNAL.slice(-2)[0][6] === 'lecteur');
+r = post({ action: 'moi', idToken: 'lect' });
+test('modifier : le nouveau rôle s’applique à l’appel suivant', r.role === 'contributeur' && r.droits.includes('proposerCellule'));
+post({ action: 'modifierPersonne', idToken: 'admin', email: 'lect@test.fr', role: 'lecteur' });
+r = post({ action: 'modifierPersonne', idToken: 'admin', email: 'bizarre@test.fr', role: 'lecteur' });
+test('modifier : un rôle illisible (« chef ») corrigé depuis l’app', r.ok && SHEETS.UTILISATEURS[4][1] === 'lecteur' && post({ action: 'moi', idToken: 'bizarre' }).role === 'lecteur');
+r = post({ action: 'modifierPersonne', idToken: 'admin', email: 'absent@test.fr', role: 'lecteur' });
+test('modifier : adresse absente refusée', !r.ok && r.code === 'INTROUVABLE');
+r = post({ action: 'modifierPersonne', idToken: 'nouvelle', email: 'admin@test.fr', role: 'lecteur' });
+test('propriétaire : ne peut pas être rétrogradé', !r.ok && r.code === 'PROTEGE' && SHEETS.UTILISATEURS[1][1] === 'Administrateur');
+r = post({ action: 'retirerPersonne', idToken: 'nouvelle', email: 'admin@test.fr' });
+test('propriétaire : ne peut pas être retiré', !r.ok && r.code === 'PROTEGE');
+// un admin qui se retire lui-même ses droits
+r = post({ action: 'modifierPersonne', idToken: 'nouvelle', email: 'nouvelle@test.fr', role: 'lecteur' });
+test('un admin peut se rétrograder s’il en reste un autre ; réponse avec son nouveau rôle', r.ok && r.role === 'lecteur' && !r.droits.includes('personnes'));
+r = post({ action: 'personnes', idToken: 'nouvelle' });
+test('… et perd aussitôt l’écran Personnes', !r.ok && r.code === 'REFUSE');
+// dernier administrateur (propriétaire différent)
+ctx.Session.getEffectiveUser = () => ({ getEmail: () => 'proprio@ailleurs.fr' });
+r = post({ action: 'modifierPersonne', idToken: 'admin', email: 'admin@test.fr', role: 'lecteur' });
+test('dernier administrateur : ne peut pas être rétrogradé', !r.ok && r.code === 'DERNIER_ADMIN');
+r = post({ action: 'retirerPersonne', idToken: 'admin', email: 'admin@test.fr' });
+test('dernier administrateur : ne peut pas être retiré', !r.ok && r.code === 'DERNIER_ADMIN');
+ctx.Session.getEffectiveUser = () => ({ getEmail: () => 'admin@test.fr' });
+const n0 = SHEETS.UTILISATEURS.length;
+r = post({ action: 'retirerPersonne', idToken: 'admin', email: 'NOUVELLE@test.fr' });
+test('retirer : ligne supprimée, notée dans JOURNAL', r.ok && SHEETS.UTILISATEURS.length === n0 - 1 && !SHEETS.UTILISATEURS.some(l => l[0] === 'nouvelle@test.fr') && SHEETS.JOURNAL[SHEETS.JOURNAL.length - 1][2] === 'personne retirée');
+r = post({ action: 'projet', idToken: 'nouvelle' });
+test('retirer : la personne retirée est refusée', !r.ok && r.code === 'NON_AUTORISE');
+r = post({ action: 'retirerPersonne', idToken: 'admin', email: 'nouvelle@test.fr' });
+test('retirer : deux fois de suite, refus propre', !r.ok && r.code === 'INTROUVABLE');
+test('le dépouillement n’est jamais modifié par l’écran Personnes', JSON.stringify(SHEETS.DEPOUILLEMENT.slice(0, 14)) === JSON.stringify(pad(FIX.tabs.DEPOUILLEMENT, 20)));
 
 // ---------- jalon 0 gardé ----------
 r = post({ action: 'lignes', idToken: 'admin' });

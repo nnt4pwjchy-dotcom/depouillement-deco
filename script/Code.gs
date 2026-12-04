@@ -1,5 +1,5 @@
 /**
- * Dépouillement déco · Jalon 1 (le Sheet devient la source)
+ * Dépouillement déco · Jalon 2 (connexion et rôles)
  * Porte d'accès aux données : ce script est attaché au Sheet du projet
  * (Extensions > Apps Script) et s'exécute sous le compte propriétaire.
  *
@@ -7,21 +7,44 @@
  *   1. vérifie le jeton de connexion Google envoyé par l'app (signature
  *      contrôlée par Google, destinataire = notre identifiant client,
  *      adresse e-mail vérifiée, jeton non expiré) ;
- *   2. cherche l'adresse dans l'onglet UTILISATEURS ;
- *   3. renvoie ce qui est écrit dans le Sheet (texte affiché et couleurs
+ *   2. cherche l'adresse dans l'onglet UTILISATEURS (rôle relu à chaque appel) ;
+ *   3. vérifie que le rôle a le droit demandé (tableau DROITS ci-dessous) ;
+ *   4. renvoie ce qui est écrit dans le Sheet (texte affiché et couleurs
  *      de fond), la liste des scénarios PDF du dossier SCENARIOS, ou refuse.
  *
- * Le script ne modifie jamais le dépouillement. Il n'écrit que dans le
- * dossier CACHE (résultat de lecture des PDF, sur demande d'un administrateur).
+ * Le script ne modifie jamais le dépouillement. Il écrit seulement :
+ *   - dans le dossier CACHE (résultat de lecture des PDF, par un administrateur) ;
+ *   - dans l'onglet UTILISATEURS (écran « Personnes », administrateurs seulement),
+ *     chaque changement étant noté dans l'onglet JOURNAL.
  *
  * Seule chose à remplir : CLIENT_ID ci-dessous (déjà fait au jalon 0 : recopier la même valeur).
  */
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'jalon1-1';
-var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS' };
+var VERSION = 'jalon2-1';
+var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL' };
 var ROLES = ['administrateur', 'contributeur', 'lecteur'];
+
+/**
+ * Droits par rôle (grille validée le 4 décembre 2026). Chaque rôle a les droits du rôle du dessous.
+ * Seuls « consulter », « enregistrerLecture » et « personnes » servent déjà (jalon 2) ;
+ * les autres sont envoyés à l'app pour préparer les jalons 3 et 4 (propositions, fiches, remarques).
+ */
+var DROITS_LECTEUR = ['consulter', 'ficheDecor', 'remarque'];
+var DROITS_CONTRIBUTEUR = DROITS_LECTEUR.concat(['journal', 'proposerCellule', 'proposerContexte', 'proposerDateTournage',
+  'proposerSequence', 'repondreQuestion', 'noteFiche', 'commenter']);
+var DROITS = {
+  lecteur: DROITS_LECTEUR,
+  contributeur: DROITS_CONTRIBUTEUR,
+  administrateur: DROITS_CONTRIBUTEUR.concat(['valider', 'colonnes', 'deposerScenario', 'deposerFds', 'personnes', 'projets', 'enregistrerLecture'])
+};
+/** Droit demandé par chaque action. Une action absente de ce tableau est refusée. */
+var ACTIONS = {
+  moi: 'consulter', lignes: 'consulter', projet: 'consulter', scenarioPdf: 'consulter', scenarioLu: 'consulter',
+  enregistrerLecture: 'enregistrerLecture',
+  personnes: 'personnes', ajouterPersonne: 'personnes', modifierPersonne: 'personnes', retirerPersonne: 'personnes'
+};
 var DOSSIER_SCENARIOS = 'SCENARIOS';
 var DOSSIER_CACHE = 'CACHE';
 var MAX_LECTURE = 5 * 1024 * 1024;     // taille maximale d'un résultat de lecture de PDF (JSON)
@@ -56,7 +79,13 @@ function traiter_(corps) {
     return { ok: false, code: 'NON_AUTORISE', email: id.email,
              message: "Cette adresse n'est pas dans la liste des personnes autorisées." };
   }
-  var base = { ok: true, email: id.email, role: role };
+  var base = { ok: true, email: id.email, role: role, droits: DROITS[role] };
+
+  var requis = ACTIONS[corps.action];
+  if (!requis) return { ok: false, code: 'ACTION_INCONNUE', message: 'Action inconnue : ' + corps.action };
+  if (DROITS[role].indexOf(requis) < 0) {
+    return { ok: false, code: 'REFUSE', role: role, message: 'Ton rôle (' + role + ') ne permet pas cette action.' };
+  }
 
   switch (corps.action) {
     case 'moi': return base;
@@ -68,9 +97,11 @@ function traiter_(corps) {
     case 'projet': return extend_(base, projet_(corps.connu));
     case 'scenarioPdf': return extend_(base, scenarioPdf_(corps.id));
     case 'scenarioLu': return extend_(base, scenarioLu_(corps.id, corps.cle));
-    case 'enregistrerLecture':
-      if (role !== 'administrateur') return { ok: false, code: 'REFUSE', message: 'Réservé aux administrateurs.' };
-      return extend_(base, enregistrerLecture_(corps.id, corps.cle, corps.json));
+    case 'enregistrerLecture': return extend_(base, enregistrerLecture_(corps.id, corps.cle, corps.json));
+    case 'personnes': return extend_(base, listePersonnes_());
+    case 'ajouterPersonne': return modifierPersonnes_(base, 'ajouter', corps);
+    case 'modifierPersonne': return modifierPersonnes_(base, 'modifier', corps);
+    case 'retirerPersonne': return modifierPersonnes_(base, 'retirer', corps);
   }
   return { ok: false, code: 'ACTION_INCONNUE', message: 'Action inconnue : ' + corps.action };
 }
@@ -130,6 +161,111 @@ function roleDe_(email) {
     }
   }
   return null;
+}
+
+/* ---------- Personnes (onglet UTILISATEURS : A = e-mail, B = rôle, C = nom, D = note) ---------- */
+
+/** Adresse du compte propriétaire (celui qui exécute le script) : il ne peut être ni retiré ni rétrogradé. */
+function proprietaire_() {
+  try { return String(Session.getEffectiveUser().getEmail() || '').trim().toLowerCase(); } catch (e) { return ''; }
+}
+function ongletPersonnes_() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var f = ss.getSheetByName(ONGLETS.users);
+  if (!f) {
+    f = ss.insertSheet(ONGLETS.users);
+    f.getRange(1, 1, 1, 4).setValues([['EMAIL', 'ROLE', 'NOM', 'NOTE']]);
+  }
+  return f;
+}
+/** Toutes les lignes de UTILISATEURS, telles qu'écrites (rôle inconnu signalé, pas corrigé). */
+function lirePersonnes_() {
+  var v = ongletPersonnes_().getDataRange().getDisplayValues();
+  var out = [];
+  for (var i = 1; i < v.length; i++) {
+    var email = String(v[i][0] || '').trim();
+    if (!email) continue;
+    var roleEcrit = String(v[i][1] || '').trim();
+    var role = roleEcrit.toLowerCase();
+    out.push({ ligne: i + 1, email: email.toLowerCase(), role: ROLES.indexOf(role) >= 0 ? role : '', roleEcrit: roleEcrit,
+               nom: String(v[i][2] || '').trim(), note: String(v[i][3] || '').trim() });
+  }
+  return out;
+}
+function listePersonnes_() {
+  return { personnes: lirePersonnes_(), proprietaire: proprietaire_() };
+}
+/** Texte écrit tel quel dans le Sheet : jamais interprété comme une formule. */
+function texte_(v) { v = String(v == null ? '' : v); return /^[=+\-@]/.test(v) ? "'" + v : v; }
+var EMAIL_RE = /^[^\s@,;<>()]+@[^\s@,;<>()]+\.[^\s@,;<>()]+$/;
+
+/**
+ * Ajouter, changer le rôle (et le nom) ou retirer une personne. Règles :
+ *   - adresse valide, rôle parmi les trois ;
+ *   - pas de doublon ;
+ *   - le propriétaire du script reste administrateur ;
+ *   - il reste toujours au moins un administrateur.
+ * Chaque changement est noté dans JOURNAL. Renvoie la liste à jour.
+ */
+function modifierPersonnes_(base, quoi, corps) {
+  var email = String(corps.email || '').trim().toLowerCase();
+  var role = String(corps.role || '').trim().toLowerCase();
+  var nom = String(corps.nom == null ? '' : corps.nom).trim().slice(0, 80);
+  var refus = function (code, message) { return { ok: false, code: code, message: message }; };
+  if (!EMAIL_RE.test(email) || email.length > 200) return refus('INVALIDE', 'Adresse e-mail invalide : ' + (email || '(vide)') + '.');
+  if (quoi !== 'retirer' && ROLES.indexOf(role) < 0) return refus('INVALIDE', 'Rôle inconnu. Choisir administrateur, contributeur ou lecteur.');
+
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  try {
+    var f = ongletPersonnes_();
+    var liste = lirePersonnes_();
+    var p = null;
+    for (var i = 0; i < liste.length; i++) if (liste[i].email === email) { p = liste[i]; break; }
+    var proprio = proprietaire_();
+    var admins = liste.filter(function (x) { return x.role === 'administrateur'; });
+    var dernierAdmin = p && p.role === 'administrateur' && admins.length <= 1;
+
+    if (quoi === 'ajouter') {
+      if (p) return refus('DOUBLON', email + ' est déjà dans la liste (' + (p.roleEcrit || 'sans rôle') + ').');
+      var n = f.getLastRow() + 1;
+      f.getRange(n, 1, 1, 4).setValues([[texte_(email), role, texte_(nom), texte_('Ajouté depuis l\'app par ' + base.email)]]);
+      journal_(base.email, 'personne ajoutée', n, 'ROLE', '', role + (nom ? ' (' + nom + ')' : '') + ' · ' + email);
+    } else if (!p) {
+      return refus('INTROUVABLE', email + " n'est pas dans la liste (déjà retiré ?).");
+    } else if (quoi === 'modifier') {
+      if (role !== 'administrateur' && email === proprio) return refus('PROTEGE', 'Le propriétaire du Sheet reste administrateur.');
+      if (role !== 'administrateur' && dernierAdmin) return refus('DERNIER_ADMIN', 'Il faut au moins un administrateur : nomme quelqu\'un d\'autre avant.');
+      if (role !== p.role || p.roleEcrit !== role) {
+        f.getRange(p.ligne, 2).setValue(role);
+        journal_(base.email, 'rôle modifié', p.ligne, 'ROLE', p.roleEcrit, role + ' · ' + email);
+      }
+      if (corps.nom != null && nom !== p.nom) {
+        f.getRange(p.ligne, 3).setValue(texte_(nom));
+        journal_(base.email, 'nom modifié', p.ligne, 'NOM', p.nom, nom + ' · ' + email);
+      }
+    } else if (quoi === 'retirer') {
+      if (email === proprio) return refus('PROTEGE', 'Le propriétaire du Sheet ne peut pas être retiré.');
+      if (dernierAdmin) return refus('DERNIER_ADMIN', 'Il faut au moins un administrateur : nomme quelqu\'un d\'autre avant.');
+      f.deleteRow(p.ligne);
+      journal_(base.email, 'personne retirée', p.ligne, 'ROLE', p.roleEcrit + (p.nom ? ' (' + p.nom + ')' : '') + ' · ' + email, '');
+    }
+    SpreadsheetApp.flush();
+  } finally { verrou.releaseLock(); }
+  // le rôle de la personne connectée a pu changer (elle s'est retirée ses droits) : relu
+  var moi = roleDe_(base.email);
+  var rep = extend_({ ok: true, email: base.email, role: moi, droits: moi ? DROITS[moi] : [], fait: quoi }, listePersonnes_());
+  return rep;
+}
+/** Une ligne dans JOURNAL : DATE, EMAIL, ACTION, ONGLET, LIGNE, COLONNE, AVANT, APRES. */
+function journal_(qui, action, ligne, colonne, avant, apres) {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var f = ss.getSheetByName(ONGLETS.journal);
+  if (!f) {
+    f = ss.insertSheet(ONGLETS.journal);
+    f.getRange(1, 1, 1, 8).setValues([['DATE', 'EMAIL', 'ACTION', 'ONGLET', 'LIGNE', 'COLONNE', 'AVANT', 'APRES']]);
+  }
+  f.appendRow([new Date(), texte_(qui), action, ONGLETS.users, ligne, colonne, texte_(avant), texte_(apres)]);
 }
 
 /**
@@ -303,7 +439,11 @@ function testerDepuisEditeur() {
   Logger.log('Scénarios : ' + (p.scenarios.dossier ? p.scenarios.fichiers.length + ' PDF dans ' + p.scenarios.nom + ' : ' +
     p.scenarios.fichiers.map(function (f) { return f.nom + (f.lus.length ? ' (déjà lu)' : ''); }).join(', ') : 'dossier SCENARIOS introuvable à côté du Sheet'));
   var me = Session.getEffectiveUser().getEmail().toLowerCase();
-  Logger.log('Rôle de ' + me + ' : ' + roleDe_(me));
+  Logger.log('Rôle de ' + me + ' (propriétaire) : ' + roleDe_(me) + (roleDe_(me) === 'administrateur' ? '' : '  ATTENTION : le propriétaire doit être administrateur dans UTILISATEURS'));
+  var pers = lirePersonnes_();
+  Logger.log('UTILISATEURS : ' + pers.length + ' personnes, dont ' + pers.filter(function (x) { return x.role === 'administrateur'; }).length + ' administrateur(s)' +
+    (pers.some(function (x) { return !x.role; }) ? ' ; rôle illisible pour : ' + pers.filter(function (x) { return !x.role; }).map(function (x) { return x.email + ' (« ' + x.roleEcrit + ' »)'; }).join(', ') : ''));
+  if (!ss.getSheetByName(ONGLETS.journal)) Logger.log('ATTENTION : aucun onglet JOURNAL (il sera créé au premier changement de personne)');
   UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=x', { muteHttpExceptions: true });
   Logger.log('Accès à Google pour vérifier les jetons : OK');
   Logger.log('Empreinte de la version actuelle : ' + p.empreinte);

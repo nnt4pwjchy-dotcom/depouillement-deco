@@ -37,6 +37,12 @@ rep("  if (S.current && S.current.createdAt) bits.push('màj ' + new Date(S.curr
     "  if (S.current && S.current.createdAt) bits.push('Sheet lu le ' + new Date(S.current.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' à ' + new Date(S.current.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));")
 rep("$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée publiée' : '');",
     "$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée' : '');")
+# jalon 2 : écran Personnes (#personnes, administrateurs ; rangé sous Projet / Plus)
+rep("'fds', 'projet', 'plus'].includes(h) ? h : 'recherche');", "'fds', 'projet', 'plus', 'personnes'].includes(h) ? h : 'recherche');")
+rep("S.view === 'decor' ? 'decors' : S.view;", "S.view === 'decor' ? 'decors' : S.view === 'personnes' ? 'projet' : S.view;")
+rep("function go(v) {", "// app web : accès de src/web/web.js à la vue affichée et au rendu\nwindow.__web.app = { view: () => S.view, render: () => render() };\nfunction go(v) {")
+rep("  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }", "  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }\n  if (S.view === 'personnes') { m.innerHTML = window.__web.personnesHTML(); return; }")
+rep("    ${row('projet', 'Projet', 'Informations, versions publiées, version de l’outil')}", "    ${row('projet', 'Projet', 'Connexion, source, scénarios, version de l’outil')}\n    ${window.__web.peut('personnes') ? row('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle') : ''}")
 # onglet Projet : connexion, source, scénarios, appareil
 rep("<div id=\"cmp\"></div></section></div>`;", "<div id=\"cmp\"></div></section>${window.__web.projetHTML()}</div>`;")
 
