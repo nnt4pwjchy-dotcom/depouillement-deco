@@ -1,4 +1,4 @@
-/* App web (jalon 1) : écran de connexion, bandeau d'état, panneaux de l'onglet Projet */
+/* App web (jalons 1 et 2) : écran de connexion, bandeau d'état, panneaux de l'onglet Projet */
 .lock { position: fixed; inset: 0; z-index: 60; background: var(--bg); display: flex; align-items: center; justify-content: center;
   padding: max(24px, env(safe-area-inset-top, 0px)) max(16px, env(safe-area-inset-right, 0px)) max(24px, env(safe-area-inset-bottom, 0px)) max(16px, env(safe-area-inset-left, 0px)); }
 .lock[hidden] { display: none; }
@@ -15,3 +15,12 @@
 .webpanel .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; margin-top: 10px; }
 .webpanel .row .btn { min-height: 40px; }
 .webpanel details summary { cursor: pointer; }
+.pform { display: grid; gap: 10px; grid-template-columns: 1fr; }
+@media (min-width: 761px) { .pform { grid-template-columns: 2fr 1.5fr 1fr; } }
+.pform label { display: grid; gap: 4px; }
+.pform input, .pform select, .pact select { min-height: 44px; font: inherit; font-size: 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); width: 100%; box-sizing: border-box; }
+.li.pers { display: flex; gap: 10px; flex-wrap: wrap; align-items: center; justify-content: space-between; }
+.li.pers .pwho { min-width: 0; overflow-wrap: anywhere; }
+.li.pers .pact { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+.li.pers .pact select { width: auto; min-width: 160px; }
+.li.pers .btn { min-height: 44px; }

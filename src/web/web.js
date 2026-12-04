@@ -1,8 +1,10 @@
-/* App web (jalon 1) : remplace la base de claude.ai par le Google Sheet du projet, lu par le script Google.
+/* App web (jalons 1 et 2) : remplace la base de claude.ai par le Google Sheet du projet, lu par le script Google.
    - Connexion Google (bouton, ou redirection pour l'iPhone), jeton vérifié par le script à chaque appel.
    - Affiche tout de suite la dernière copie gardée sur l'appareil, puis relit le Sheet en arrière-plan.
    - Scénarios : PDF du dossier SCENARIOS, lus une fois (pdf.js) ; le résultat est gardé sur l'appareil et,
      quand un administrateur fait la lecture, dans le dossier CACHE du Drive pour toute l'équipe.
+   - Jalon 2 : droits par rôle envoyés par le script (le script les vérifie aussi à chaque appel) ;
+     écran « Personnes » (#personnes) pour les administrateurs : ajouter, changer de rôle, retirer.
    Rien n'est deviné : les cellules arrivent telles qu'affichées dans le Sheet. */
 (function () {
   'use strict';
@@ -15,10 +17,19 @@
   const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ls = { get(k) { try { return localStorage.getItem('dep-web:' + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem('dep-web:' + k, v); } catch (e) {} }, del(k) { try { localStorage.removeItem('dep-web:' + k); } catch (e) {} } };
-  const W = { jeton: null, email: '', role: '', payload: null, scen: {}, scenErr: {}, scenBusy: '', lastFetch: 0, fetching: false, msg: '', msgKind: '', refused: null,
+  const W = { jeton: null, email: '', role: '', droits: [], payload: null, scen: {}, scenErr: {}, scenBusy: '', lastFetch: 0, fetching: false, msg: '', msgKind: '', refused: null,
     diag: { app: 'v' + APPV, navigateur: navigator.userAgent, evenements: [] } };
   const log = t => { W.diag.evenements.push(new Date().toLocaleTimeString('fr-FR') + ' ' + t); if (W.diag.evenements.length > 60) W.diag.evenements.shift(); };
   window.__web = W;
+  // droits du rôle (liste envoyée par le script) : l'app n'affiche que les boutons permis
+  W.peut = d => (W.droits || []).indexOf(d) >= 0;
+  const ROLE_LAB = { administrateur: 'Administrateur', contributeur: 'Contributeur', lecteur: 'Lecteur' };
+  function setWho(rep) {
+    const avant = W.role + '|' + (W.droits || []).join();
+    W.role = rep.role || ''; W.email = rep.email || W.email; W.droits = rep.droits || [];
+    ls.set('who', JSON.stringify({ email: W.email, role: W.role, droits: W.droits }));
+    return avant !== W.role + '|' + W.droits.join();
+  }
 
   // ---------- stockage sur l'appareil (IndexedDB, sinon mémoire) ----------
   let idb = null; const mem = {};
@@ -147,8 +158,7 @@
     W.fetching = true; setMsg(W.payload ? 'Mise à jour depuis le Sheet…' : 'Lecture du Sheet…', 'busy');
     try {
       const rep = await call('projet', { connu: W.payload ? W.payload.empreinte : '' });
-      W.role = rep.role; W.email = rep.email; W.lastFetch = Date.now(); W.refused = null;
-      ls.set('who', JSON.stringify({ email: rep.email, role: rep.role }));
+      setWho(rep); W.lastFetch = Date.now(); W.refused = null;
       if (rep.inchange && W.payload) { W.payload.lu = rep.lu; await put('projet', W.payload); }
       else { W.payload = rep; await put('projet', rep); }
       setMsg('', '');
@@ -328,9 +338,11 @@
   // ---------- onglet Projet : connexion, source, scénarios, appareil ----------
   W.projetHTML = function () {
     const p = W.payload || {}, pr = params(), sc = p.scenarios || { fichiers: [] };
-    const roleLab = { administrateur: 'Administrateur', contributeur: 'Contributeur', lecteur: 'Lecteur' }[W.role] || '';
+    const roleLab = ROLE_LAB[W.role] || '';
     const rule = /^FILM/i.test(pr.episodes || '') ? 'FILM : un seul épisode' : /^COL/i.test(pr.episodes || '') ? 'COLONNE : épisode écrit dans la colonne ÉPISODE' : 'CENTAINES : 1 à 199 = ép. 1, 200 à 299 = ép. 2…' + (pr.episodes ? '' : ' (par défaut)');
     let h = `<section class="panel webpanel"><h2>Connexion</h2><p style="margin:0">${W.email ? `<b>${esc(W.email)}</b>${roleLab ? ` · <span class="chip ink">${esc(roleLab)}</span>` : ''}` : 'Non connecté'}</p>
+      ${W.role ? `<p class="hint" style="margin:8px 0 0" id="webRoleTxt">${esc(ROLE_TXT[W.role] || '')}</p>` : ''}
+      ${W.peut('personnes') ? '<div class="row"><a class="btn small primary" href="#personnes" id="webPersLink">Personnes et rôles ›</a></div>' : ''}
       <div class="row"><button class="btn small" type="button" data-act="webReload">Relire le Sheet maintenant</button>${W.email ? '<button class="btn small" type="button" data-act="webLogout">Se déconnecter</button>' : '<button class="btn small primary" type="button" data-act="webLogin">Se connecter</button>'}</div></section>`;
     h += `<section class="panel webpanel"><h2>Source : Google Sheets</h2><div class="form ro">
       <div class="f"><span class="label">Sheet</span><span class="val">${esc((p.sheet && p.sheet.nom) || '?')}</span></div>
@@ -350,6 +362,81 @@
       <div class="row"><button class="btn small" type="button" data-act="webWipe">Effacer la copie de cet appareil</button><button class="btn small" type="button" data-act="webDiag">Copier le diagnostic</button><span class="hint" id="webDiagMsg"></span></div></section>`;
     return h;
   };
+  const ROLE_TXT = {
+    lecteur: 'Lecteur : tu consultes tout (dépouillement, scénarios, décors, FDS). À venir : compléter les fiches décors et envoyer des remarques.',
+    contributeur: 'Contributeur : tu consultes tout. À venir : proposer des modifications du dépouillement (validées par un administrateur) et répondre aux questions.',
+    administrateur: 'Administrateur : tu consultes tout et tu gères les personnes et leurs rôles. À venir : valider les propositions, déposer scénarios et FDS.'
+  };
+
+  // ---------- écran « Personnes » (administrateurs) ----------
+  // La liste vient de l'onglet UTILISATEURS, lue et modifiée par le script ; chaque changement est noté dans JOURNAL.
+  const PERS = { liste: null, proprio: '', lu: 0, busy: false, err: '', ok: '', form: { email: '', nom: '', role: '' }, edits: {} };
+  W.pers = PERS;
+  const rerender = () => { const A = W.app; if (A && ['personnes', 'projet', 'plus'].indexOf(A.view()) >= 0) A.render(); };
+  async function chargerPersonnes(force) {
+    if (!W.peut('personnes') || PERS.busy || !W.jeton) return;
+    if (!force && PERS.liste && Date.now() - PERS.lu < 30000) return;
+    PERS.busy = true; PERS.err = ''; rerender();
+    try { const rep = await call('personnes'); PERS.liste = rep.personnes; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); if (setWho(rep)) publish(); }
+    catch (e) { if (!refusal(e)) { PERS.err = e.code === 'REFUSE' ? 'Réservé aux administrateurs.' : 'Liste illisible : ' + e.message; if (e.code === 'REFUSE') refresh(true); } }
+    finally { PERS.busy = false; rerender(); }
+  }
+  async function changerPersonne(action, extra, okMsg) {
+    if (PERS.busy) return;
+    PERS.busy = true; PERS.err = ''; PERS.ok = ''; rerender();
+    try {
+      const rep = await call(action, extra);
+      PERS.liste = rep.personnes; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); PERS.ok = okMsg;
+      if (action === 'ajouterPersonne') PERS.form = { email: '', nom: '', role: '' };
+      delete PERS.edits[extra.email];
+      if (setWho(rep)) { publish(); if (!W.peut('personnes')) PERS.ok += ' Tu n’es plus administrateur : cet écran ne t’est plus accessible.'; }
+    } catch (e) { if (!refusal(e)) PERS.err = e.message; }
+    finally { PERS.busy = false; rerender(); }
+  }
+  const roleSelect = (id, val, attrs) => `<select id="${id}" ${attrs || ''}><option value=""${val ? '' : ' selected'} disabled>Choisir un rôle…</option>${['lecteur', 'contributeur', 'administrateur'].map(r => `<option value="${r}"${val === r ? ' selected' : ''}>${ROLE_LAB[r]}</option>`).join('')}</select>`;
+  W.personnesHTML = function () {
+    const head = '<div class="view-title"><h1>Personnes</h1></div>';
+    if (!W.peut('personnes')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2><p>Seul un administrateur peut ajouter des personnes ou changer les rôles. Demande à un administrateur si ton rôle doit changer.</p></div>';
+    if (!PERS.liste) { setTimeout(() => chargerPersonnes(false), 0); return head + `<div class="empty"><h2>${PERS.err ? 'Liste indisponible' : 'Lecture de la liste…'}</h2><p>${esc(PERS.err || 'Onglet UTILISATEURS du Sheet.')}</p>${PERS.err ? '<div class="tips"><button class="btn" type="button" data-act="webPReload">Réessayer</button></div>' : ''}</div>`; }
+    const L = PERS.liste, F = PERS.form, dis = PERS.busy ? ' disabled' : '';
+    const n = r => L.filter(p => p.role === r).length;
+    const rows = L.map(p => {
+      const moi = p.email === W.email, proprio = p.email === PERS.proprio;
+      const val = PERS.edits[p.email] != null ? PERS.edits[p.email] : p.role;
+      const lock = proprio || PERS.busy;
+      const lab = [moi ? '<span class="chip ink">toi</span>' : '', proprio ? '<span class="chip">propriétaire du Sheet</span>' : '', !p.role ? `<span class="chip warn">rôle illisible : « ${esc(p.roleEcrit || 'vide')} »</span>` : ''].join(' ');
+      return `<div class="li pers" data-email="${esc(p.email)}"><span class="pwho"><b>${esc(p.nom || p.email)}</b>${p.nom ? `<br><span class="hint">${esc(p.email)}</span>` : ''}${lab.trim() ? '<br>' + lab : ''}</span>
+        <span class="pact">${roleSelect('pr-' + p.ligne, val, `data-pemail="${esc(p.email)}" aria-label="Rôle de ${esc(p.email)}"${lock ? ' disabled' : ''}`)}
+        ${!proprio && val && val !== p.role ? `<button class="btn small primary" type="button" data-act="webPSave" data-email="${esc(p.email)}"${dis}>Enregistrer</button>` : ''}
+        ${!proprio ? `<button class="btn small" type="button" data-act="webPDel" data-email="${esc(p.email)}"${dis}>Retirer</button>` : ''}</span></div>`;
+    }).join('');
+    return head + `<div class="grid2" style="grid-template-columns:1fr">
+      <section class="panel webpanel"><h2>Ajouter une personne</h2>
+        <div class="pform"><label><span class="label">Adresse e-mail Google</span><input id="pEmail" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(F.email)}" placeholder="prenom.nom@gmail.com"></label>
+        <label><span class="label">Nom (facultatif)</span><input id="pNom" autocomplete="off" value="${esc(F.nom)}"></label>
+        <label><span class="label">Rôle</span>${roleSelect('pRole', F.role)}</label></div>
+        <div class="row"><button class="btn primary" type="button" data-act="webPAdd" id="pAdd"${dis}>Ajouter</button>${PERS.busy ? '<span class="hint">Écriture dans le Sheet…</span>' : ''}</div>
+        ${PERS.err ? `<p class="log err" id="pErr" style="margin:10px 0 0">${esc(PERS.err)}</p>` : ''}${PERS.ok ? `<p class="log" id="pOk" style="margin:10px 0 0">${esc(PERS.ok)}</p>` : ''}
+        <p class="hint" style="margin:10px 0 0">La personne se connecte ensuite avec ce compte Google, sur l’adresse de l’app. Rien n’est envoyé par e-mail : préviens-la toi-même.</p></section>
+      <section class="panel webpanel"><h2>Liste · ${L.length} personne${L.length > 1 ? 's' : ''}</h2>
+        <p class="hint" style="margin:0 0 10px">${n('administrateur')} administrateur${n('administrateur') > 1 ? 's' : ''} · ${n('contributeur')} contributeur${n('contributeur') > 1 ? 's' : ''} · ${n('lecteur')} lecteur${n('lecteur') > 1 ? 's' : ''}</p>
+        <div class="list" id="pList">${rows}</div>
+        <div class="row"><button class="btn small" type="button" data-act="webPReload"${dis}>Relire la liste</button></div>
+        <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du Sheet ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne. Le propriétaire du Sheet reste toujours administrateur, et il reste toujours au moins un administrateur.</p></section>
+      <section class="panel webpanel"><h2>Les trois rôles</h2><div class="form ro">
+        <div class="f"><span class="label">Lecteur</span><span class="val">Consulte tout. À venir : compléter les fiches décors, envoyer des remarques.</span></div>
+        <div class="f"><span class="label">Contributeur</span><span class="val">Comme lecteur. À venir : proposer des modifications (cellules déco, contexte, date de tournage, séquences), validées par un administrateur ; répondre aux questions, notes de fiches, commentaires, journal.</span></div>
+        <div class="f"><span class="label">Administrateur</span><span class="val">Tout, plus : personnes et rôles. À venir : valider les propositions, colonnes, dépôt des scénarios et FDS, projets.</span></div></div></section></div>`;
+  };
+  document.addEventListener('input', e => {
+    const t = e.target;
+    if (t.id === 'pEmail') PERS.form.email = t.value; else if (t.id === 'pNom') PERS.form.nom = t.value;
+  });
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (t.id === 'pRole') PERS.form.role = t.value;
+    else if (t.dataset && t.dataset.pemail) { PERS.edits[t.dataset.pemail] = t.value; PERS.ok = ''; rerender(); }
+  });
   const epName = s => { const parts = (lastSnap && lastSnap.scen && lastSnap.scen.parts) || []; const p = parts.find(x => x.name === s.nom); return p ? 'Ép. ' + p.ep : '—'; };
   let lastSnap = null;
 
@@ -361,8 +448,21 @@
     else if (a === 'webLogin') { if (W.payload) showLogin(''); else showLogin(''); }
     else if (a === 'webLogout') { dropJeton(); try { google.accounts.id.disableAutoSelect(); } catch (x) {} W.email = ''; W.role = ''; log('déconnecté'); showLogin('Déconnecté.'); }
     else if (a === 'webWipe') { if (b.dataset.armed) { wipeLocal().then(() => { dropJeton(); location.reload(); }); } else { b.dataset.armed = '1'; b.textContent = 'Confirmer : effacer'; b.classList.add('primary'); } }
+    else if (a === 'webPReload') { PERS.ok = ''; chargerPersonnes(true); }
+    else if (a === 'webPAdd') {
+      const f = PERS.form, email = f.email.trim().toLowerCase();
+      PERS.ok = '';
+      if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { PERS.err = 'Indique une adresse e-mail valide.'; rerender(); return; }
+      if (!f.role) { PERS.err = 'Choisis un rôle.'; rerender(); return; }
+      changerPersonne('ajouterPersonne', { email, role: f.role, nom: f.nom.trim() }, email + ' ajouté(e) : ' + ROLE_LAB[f.role].toLowerCase() + '.');
+    }
+    else if (a === 'webPSave') { const em = b.dataset.email, r = PERS.edits[em]; if (r) changerPersonne('modifierPersonne', { email: em, role: r }, em + ' est maintenant ' + ROLE_LAB[r].toLowerCase() + '.'); }
+    else if (a === 'webPDel') {
+      if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Confirmer le retrait'; b.classList.add('primary'); return; }
+      changerPersonne('retirerPersonne', { email: b.dataset.email }, b.dataset.email + ' retiré(e) de la liste.');
+    }
     else if (a === 'webDiag') {
-      const t = JSON.stringify(Object.assign({}, W.diag, { email: W.email, role: W.role, lu: W.payload && W.payload.lu, scenarios: Object.values(W.scen).map(s => s.nom + ' : ' + s.scenes.length), erreurs: W.scenErr }), null, 1);
+      const t = JSON.stringify(Object.assign({}, W.diag, { email: W.email, role: W.role, droits: W.droits, lu: W.payload && W.payload.lu, scenarios: Object.values(W.scen).map(s => s.nom + ' : ' + s.scenes.length), erreurs: W.scenErr }), null, 1);
       const m = document.getElementById('webDiagMsg');
       (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { if (m) m.textContent = 'Copié.'; }, () => { if (m) m.textContent = t; });
     }
@@ -377,7 +477,7 @@
     const saved = await get('projet');
     if (saved && saved.dep) {
       W.payload = saved;
-      try { const who = JSON.parse(ls.get('who') || 'null'); if (who) { W.role = who.role; if (!W.email) W.email = who.email; } } catch (e) {}
+      try { const who = JSON.parse(ls.get('who') || 'null'); if (who) { W.role = who.role; W.droits = who.droits || []; if (!W.email) W.email = who.email; } } catch (e) {}
       const ids = JSON.parse(ls.get('scen-ids') || '{}');
       for (const [id, cle] of Object.entries(ids)) { const lu = await get('scen:' + cle); const f = (saved.scenarios && saved.scenarios.fichiers || []).find(x => x.id === id); if (lu && f) W.scen[id] = Object.assign({ cle, id, maj: f.maj }, lu); }
       log('copie de l’appareil affichée (lue le ' + luLabel() + ')');
