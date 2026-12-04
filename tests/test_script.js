@@ -112,7 +112,8 @@ const ctx = {
     const info = TOKENS[decodeURIComponent(url.split('id_token=')[1])];
     return { getResponseCode: () => info ? 200 : 400, getContentText: () => JSON.stringify(info || { error: 'invalid_token' }) };
   } },
-  CacheService: { getScriptCache: () => ({ get: k => cacheStore[k] || null, put: (k, v) => { cacheStore[k] = v; } }) },
+  CacheService: { getScriptCache: () => ({ get: k => cacheStore[k] || null, put: (k, v) => { cacheStore[k] = v; }, remove: k => { delete cacheStore[k]; } }) },
+  PropertiesService: { getScriptProperties: () => ({ getProperty: k => (k in PROPS ? PROPS[k] : null), setProperty: (k, v) => { PROPS[k] = String(v); }, deleteProperty: k => { delete PROPS[k]; } }) },
   Utilities: { DigestAlgorithm: { SHA_256: 'sha256', MD5: 'md5' }, Charset: { UTF_8: 'utf8' },
     computeDigest: (a, s) => Array.from(crypto.createHash(a).update(s, 'utf8').digest()),
     base64EncodeWebSafe: b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
@@ -123,10 +124,11 @@ const ctx = {
   Session: { getEffectiveUser: () => ({ getEmail: () => 'admin@test.fr' }), getScriptTimeZone: () => 'Europe/Paris' },
   MailApp: { sendEmail: (to, sujet, corps) => { MAILS.push({ to, sujet, corps }); } },
   ScriptApp: { getProjectTriggers: () => TRIGGERS.slice(), deleteTrigger: t => { TRIGGERS.splice(TRIGGERS.indexOf(t), 1); },
-    newTrigger: h => { const t = { h, heure: null, getHandlerFunction: () => h }; const b = { timeBased: () => b, everyDays: () => b, atHour: x => { t.heure = x; return b; }, create: () => { TRIGGERS.push(t); return t; } }; return b; } },
+    newTrigger: h => { const t = { h, heure: null, getHandlerFunction: () => h }; const b = { timeBased: () => b, everyDays: () => b, everyMinutes: x => { t.minutes = x; return b; }, atHour: x => { t.heure = x; return b; }, create: () => { TRIGGERS.push(t); return t; } }; return b; } },
   Logger: { log: m => { journal.push(m); } }
 };
-const journal = [], MAILS = [], TRIGGERS = [];
+const journal = [], MAILS = [], TRIGGERS = [], PROPS = {};
+const expirerListes = () => Object.keys(cacheStore).filter(k => /^liste_/.test(k)).forEach(k => delete cacheStore[k]);
 vm.createContext(ctx);
 vm.runInContext(code, ctx);
 
@@ -201,6 +203,7 @@ test('scenarioLu : lecture gardée relue par un lecteur', r.ok && r.json === '{"
 r = post({ action: 'projet', idToken: 'lect' });
 test('projet : le PDF lu est signalé (clé de lecture)', r.scenarios.fichiers.find(f => f.id === f1.id).lus[0] === cle && r.empreinte !== emp);
 f1.updated += 60000;   // le PDF est remplacé sur le Drive
+expirerListes();       // la liste Drive est gardée 5 min en cache : on simule son expiration
 r = post({ action: 'scenarioLu', idToken: 'lect', id: f1.id, cle });
 test('scenarioLu : PDF modifié, ancienne lecture refusée', !r.ok);
 r = post({ action: 'projet', idToken: 'lect' });
@@ -339,6 +342,7 @@ r = post({ action: 'decider', idToken: 'contrib', id: P1, decision: 'valider' })
 test('valider : refusé à un contributeur', !r.ok && r.code === 'REFUSE' && cel('1', 'ACCESSOIRES') === 'Clé à molette, chiffon.');
 r = post({ action: 'decider', idToken: 'admin', id: P1, decision: 'valider' });
 test('valider : texte écrit tel quel dans la bonne cellule', r.ok && r.statut === 'validée' && cel('1', 'ACCESSOIRES') === 'Clé à molette, chiffon, bidon d’huile.');
+test('vitesse : la validation renvoie la cellule écrite (l’app n’a pas à tout relire)', r.cellule && r.cellule.ligne === lig('1') && r.cellule.col === ci('ACCESSOIRES') && r.cellule.texte === 'Clé à molette, chiffon, bidon d’huile.' && !r.dep);
 test('valider : SOUMISSIONS mise à jour (statut, décidé par, texte écrit)', (s => s.STATUT === 'validée' && s['DECIDE PAR'] === 'admin@test.fr' && s['TEXTE ECRIT'] === 'Clé à molette, chiffon, bidon d’huile.' && s['DECIDE LE'])(soum()[0]));
 test('valider : JOURNAL (avant, après, n° de proposition)', (j => j.ACTION === 'proposition validée' && j.AVANT === 'Clé à molette, chiffon.' && j.APRES === 'Clé à molette, chiffon, bidon d’huile.' && j.SOUMISSION === P1)(jrn()[jrn().length - 1]));
 r = post({ action: 'decider', idToken: 'admin', id: P1, decision: 'valider' });
@@ -398,6 +402,7 @@ test('retirer : par son auteur, statut retirée', r.ok && soum().find(s => s.ID 
 // administrateur : écriture directe ou file d'attente
 r = prop('admin', { seq: '204', ligne: lig('204'), colonne: 'ACCESSOIRES', avant: '', texte: 'Menottes.' });
 test('admin : écrit directement, « modification directe » dans JOURNAL', r.ok && r.fait === 'ecrit' && cel('204', 'ACCESSOIRES') === 'Menottes.' && jrn()[jrn().length - 1].ACTION === 'modification directe');
+test('vitesse : l’écriture directe renvoie la cellule écrite et la file d’attente', r.cellule && r.cellule.ligne === lig('204') && r.cellule.col === ci('ACCESSOIRES') && r.cellule.texte === 'Menottes.' && Array.isArray(r.attente));
 r = prop('admin', { seq: '204', ligne: lig('204'), colonne: 'NOTES', avant: '', texte: 'À valider plus tard.', file: true });
 test('admin : peut mettre sa proposition en file d’attente', r.ok && r.fait === 'propose' && cel('204', 'NOTES') === '');
 const P7 = r.id;
@@ -412,6 +417,7 @@ r = post({ action: 'annuler', idToken: 'contrib', n: eQ.n, seqColonne: 'SEQUENCE
 test('annuler : refusé à un contributeur', !r.ok && r.code === 'REFUSE');
 r = post({ action: 'annuler', idToken: 'admin', n: eQ.n, seqColonne: 'SEQUENCE' });
 test('annuler : l’admin remet le texte d’avant, noté dans JOURNAL', r.ok && cel('2', 'QUESTIONS MES') === 'Quel modèle de téléphone ?' && (j => j.ACTION === 'annulation' && j.SOUMISSION === 'J' + eQ.n)(jrn()[jrn().length - 1]));
+test('vitesse : l’annulation renvoie la cellule remise', r.cellule && r.cellule.ligne === lig('2') && r.cellule.texte === 'Quel modèle de téléphone ?');
 test('annuler : l’écriture annulée n’est plus annulable', !r.journal.find(e => e.n === eQ.n).annulable && r.journal.find(e => e.n === eQ.n).annulePar === 'admin@test.fr');
 r = post({ action: 'annuler', idToken: 'admin', n: eQ.n, seqColonne: 'SEQUENCE' });
 test('annuler : deux fois refusé', !r.ok && r.code === 'DEJA_DECIDE');
@@ -431,6 +437,7 @@ test('ajout : sans numéro refusé', !r.ok && r.code === 'INVALIDE');
 const nAvant = SHEETS.DEPOUILLEMENT.length;
 r = post({ action: 'decider', idToken: 'admin', id: P8, decision: 'valider' });
 test('ajout validé : ligne insérée juste après la séquence 1, texte tel quel', r.ok && SHEETS.DEPOUILLEMENT.length === nAvant + 1 && lig('1 A') === lig('1') + 1 && cel('1 A', 'SOUS-DECOR') === 'BUREAU' && cel('1 A', 'ACCESSOIRES') === '');
+test('vitesse : l’ajout validé renvoie la ligne insérée (après la ligne de la séq. 1, valeurs affichées)', r.ligneAjoutee && r.ligneAjoutee.apres === lig('1') && r.ligneAjoutee.valeurs[ci('SOUS-DECOR')] === 'BUREAU' && r.ligneAjoutee.valeurs.length === SHEETS.DEPOUILLEMENT[0].length);
 test('ajout validé : couleur de fond effacée (pas devinée), noté dans JOURNAL', BGDEP['DEPOUILLEMENT:' + lig('1 A') + ':1'] === null && (j => j.ACTION === 'séquence ajoutée' && j.SEQUENCE === '1 A' && j.SOUMISSION === P8)(jrn()[jrn().length - 1]));
 r = post({ action: 'proposer', idToken: 'contrib', type: 'suppression', seqColonne: 'SEQUENCE', seq: '1 A', ligne: lig('1 A'), motif: 'Coupée au montage' });
 const P9 = r.id;
@@ -441,6 +448,7 @@ test('suppression : ligne modifiée depuis → conflit, rien supprimé', !r.ok &
 SHEETS.DEPOUILLEMENT[lig('1 A') - 1][ci('NOTES')] = '';
 r = post({ action: 'decider', idToken: 'admin', id: P9, decision: 'valider' });
 test('suppression validée : ligne retirée, notée dans JOURNAL', r.ok && !lig('1 A') && SHEETS.DEPOUILLEMENT.length === nAvant && jrn()[jrn().length - 1].ACTION === 'séquence supprimée');
+test('vitesse : la suppression validée renvoie le numéro de la ligne retirée', r.ligneSupprimee === lig('1') + 1);
 
 // limite d'envois par personne
 SHEETS.PARAMETRES = FIX.tabs.PARAMETRES.concat([['LIMITE ENVOIS PAR JOUR', '3', '']]);
@@ -448,6 +456,9 @@ r = prop('contrib', { seq: '301', ligne: lig('301'), colonne: 'ACCESSOIRES', ava
 test('limite : atteinte (3 par jour), refus clair', !r.ok && r.code === 'LIMITE' && /3 envois par jour/.test(r.message));
 r = prop('admin', { seq: '301', ligne: lig('301'), colonne: 'ACCESSOIRES', avant: 'Valise.', texte: 'Valise cabine.', file: true });
 test('limite : pas pour un administrateur', r.ok);
+Object.keys(cacheStore).filter(k => /^envois_/.test(k)).forEach(k => delete cacheStore[k]);   // compteur en cache expiré
+r = prop('contrib', { seq: '305', ligne: lig('305'), colonne: 'ACCESSOIRES', avant: '', texte: 'Encore.' });
+test('limite : recomptée depuis SOUMISSIONS et JOURNAL quand le cache a expiré', !r.ok && r.code === 'LIMITE');
 post({ action: 'retirerProposition', idToken: 'admin', id: r.id });
 test('limite : relue dans PARAMETRES', post({ action: 'propositions', idToken: 'contrib' }).limite === 3);
 
@@ -461,6 +472,18 @@ test('alerte : jamais pour ses propres envois', MAILS.length === 1);
 SHEETS.PARAMETRES = FIX.tabs.PARAMETRES;
 prop('contrib', { seq: '307', ligne: lig('307'), colonne: 'ACCESSOIRES', avant: '', texte: 'Poubelle.' });
 test('alerte : désactivée sans le paramètre', MAILS.length === 1);
+// alertes différées (automatismes installés) : l'app n'attend pas l'envoi de l'e-mail
+SHEETS.PARAMETRES = FIX.tabs.PARAMETRES.concat([['ALERTE A CHAQUE PROPOSITION', 'oui', '']]);
+PROPS.ALERTES_DIFFEREES = '1'; MAILS.length = 0;
+prop('contrib', { seq: '302', ligne: lig('302'), colonne: 'ACCESSOIRES', avant: cel('302', 'ACCESSOIRES'), texte: 'Sac de sport.' });
+prop('contrib', { seq: '311 BIS', ligne: lig('311 BIS'), colonne: 'ACCESSOIRES', avant: cel('311 BIS', 'ACCESSOIRES'), texte: 'Parapluie.' });
+test('alerte différée : rien envoyé pendant l’appel, 2 alertes en file', MAILS.length === 0 && JSON.parse(PROPS.ALERTES).length === 2);
+ctx.envoyerAlertes();
+test('alerte différée : envoyée par le déclencheur, file vidée', MAILS.length === 2 && /séq\. 302/.test(MAILS[0].sujet) && /Parapluie/.test(MAILS[1].corps) && !PROPS.ALERTES);
+ctx.envoyerAlertes();
+test('alerte différée : déclencheur sans file, rien envoyé', MAILS.length === 2);
+delete PROPS.ALERTES_DIFFEREES; SHEETS.PARAMETRES = FIX.tabs.PARAMETRES; MAILS.length = 0;
+for (const sq of ['302', '311 BIS']) { const x = soum().find(s => s.SEQUENCE === sq && s.STATUT === 'en attente'); if (x) post({ action: 'retirerProposition', idToken: 'contrib', id: x.ID }); }
 MAILS.length = 0;
 ctx.recapQuotidien();
 test('récap : un e-mail aux administrateurs avec les propositions en attente et l’activité', MAILS.length === 1 && MAILS[0].to === 'admin@test.fr' && /propositions? à valider/.test(MAILS[0].sujet) && /Séq\. 301/.test(MAILS[0].corps) && /Dernières 24 heures/.test(MAILS[0].corps));
@@ -487,7 +510,7 @@ SHEETS.DEPOUILLEMENT[1][ci('NOTES')] = '';
 
 // automatismes
 ctx.installerAutomatismes(); ctx.installerAutomatismes();
-test('automatismes : photo à 3 h et récap à 8 h, installés une seule fois', TRIGGERS.length === 2 && TRIGGERS.find(t => t.h === 'photoQuotidienne').heure === 3 && TRIGGERS.find(t => t.h === 'recapQuotidien').heure === 8);
+test('automatismes : photo à 3 h, récap à 8 h et alertes chaque minute, installés une seule fois', TRIGGERS.length === 3 && TRIGGERS.find(t => t.h === 'envoyerAlertes').minutes === 1 && PROPS.ALERTES_DIFFEREES === '1' && TRIGGERS.find(t => t.h === 'photoQuotidienne').heure === 3 && TRIGGERS.find(t => t.h === 'recapQuotidien').heure === 8);
 r = post({ action: 'decider', idToken: 'admin', id: P7, decision: 'refuser' });
 test('refuser sans raison : accepté', r.ok);
 
@@ -496,7 +519,7 @@ r = post({ action: 'lignes', idToken: 'admin' });
 test('action « lignes » du jalon 0 toujours servie', r.ok && r.lignes.length === 13 && r.lignes[0].ligne === 2);
 
 // ---------- éditeur ----------
-ctx.testerDepuisEditeur();
+journal.length = 0; ctx.testerDepuisEditeur(); if (process.env.DBG) console.log(journal.join('\n'));
 test('testerDepuisEditeur : résumé lisible', journal.some(l => /13 lignes sous l'en-tête/.test(l)) && journal.some(l => /3 PDF/.test(l)));
 
 vm.runInContext(SRC, ctx);

@@ -1,5 +1,5 @@
 {
- "n": 8,
+ "n": 9,
  "date": "2026-12-04",
- "note": "Jalon 3 : propositions validées par un administrateur, conflits, journal et annulation, récap e-mail, photos du dépouillement"
+ "note": "Vitesse : affichage immédiat des modifications, le script renvoie la cellule écrite (plus de relecture complète), script allégé (cache, alertes e-mail en différé)"
 }
