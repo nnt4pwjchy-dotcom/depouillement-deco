@@ -135,6 +135,11 @@ function json_(o) {
  * autorisations au script. Affiche ce que le script lit, sans jeton.
  */
 function testerDepuisEditeur() {
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  if (!ss) { Logger.log("ERREUR : ce script n'est attaché à aucun Sheet. Ouvre le Sheet de test, puis Extensions > Apps Script."); return; }
+  Logger.log('Sheet attaché : ' + ss.getName());
+  Logger.log('Onglets : ' + ss.getSheets().map(function (f) { return '[' + f.getName() + ']'; }).join(' '));
+  if (!ss.getSheetByName(ONGLET_DONNEES)) Logger.log('ERREUR : aucun onglet nommé exactement ' + ONGLET_DONNEES);
   var d = lireDonnees_();
   Logger.log('Colonnes : ' + d.colonnes.join(' | '));
   Logger.log('Lignes lues : ' + d.lignes.length);
