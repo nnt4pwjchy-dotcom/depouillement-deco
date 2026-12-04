@@ -1,0 +1,81 @@
+/* onglet Chiffres (maquette du 26/11/2026) */
+.chfilters { align-items: center; }
+.chunit { display: inline-flex; align-items: center; gap: 8px; margin-left: auto; }
+.chunit .seg button[disabled] { opacity: .45; cursor: not-allowed; }
+.tile .ts { font-size: 12px; color: var(--muted); margin-top: 4px; }
+.chgrid { display: grid; gap: 14px; }
+.chgrid > .grid2 { align-items: start; }
+.chtablewrap { overflow-x: auto; }
+table.chtable { font-size: 13.5px; }
+table.chtable td { min-width: 0; max-width: none; vertical-align: middle; white-space: normal; }
+table.chtable th { white-space: nowrap; }
+table.chtable td.first { font-family: var(--f-mono); font-weight: 700; font-size: 14px; }
+table.chtable .car { display: inline-block; width: 16px; color: var(--muted); font-family: var(--f-ui); }
+table.chtable tr.chrow:hover td { box-shadow: inset 0 0 0 999px rgb(31 79 216 / .06); }
+table.chtable tr.open td { background: var(--ink-soft); }
+table.chtable tr.chdet td { background: var(--ink-soft); cursor: default; padding: 4px 14px 14px 40px; }
+table.chtable tr.chdet:hover td { box-shadow: none; }
+td.remc { width: 220px; }
+.rem { display: flex; align-items: center; gap: 8px; }
+.rem .track, .where .track, .trow .track, .fill .track { display: block; flex: 1; height: 6px; background: var(--sunk); overflow: hidden; }
+.rem .track i, .where .track i, .trow .track i, .fill .track i { display: block; height: 100%; background: var(--ink); }
+.rem .num { font-family: var(--f-mono); font-size: 11px; color: var(--muted); white-space: nowrap; }
+.chdetail { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 24px; }
+.chdetail p { grid-column: 1 / -1; margin: 0; font-size: 13px; }
+.chdetail .label { margin-bottom: 6px; }
+.chstack { display: flex; height: 14px; border: 1px solid var(--line); border-radius: 2px; overflow: hidden; }
+.chstack i { display: block; min-width: 2px; border-right: 1px solid rgb(0 0 0 / .08); }
+.chleg { display: flex; flex-wrap: wrap; gap: 6px 14px; margin-top: 8px; font-size: 12.5px; }
+.chleg i { display: inline-block; width: 9px; height: 9px; border-radius: 2px; border: 1px solid #B9BEC9; margin-right: 5px; vertical-align: -1px; }
+.chleg b { font-family: var(--f-mono); font-size: 11.5px; }
+.chcards { display: none; gap: 8px; }
+.chcard { all: unset; box-sizing: border-box; cursor: pointer; display: grid; gap: 8px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); padding: 12px 14px; }
+.chcard.open { border-color: var(--ink); background: var(--ink-soft); }
+.chcard .ct { display: flex; justify-content: space-between; align-items: baseline; }
+.chcard .ct b { font-family: var(--f-mono); font-size: 15px; }
+.chcard .ct .num { font-family: var(--f-cond); font-weight: 800; font-size: 22px; }
+.chcard .cg { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 6px; font-family: var(--f-mono); font-size: 11px; color: var(--muted); }
+.chcard .cg b { display: block; color: var(--fg); font-size: 13px; }
+.chcards .chdetail { background: var(--ink-soft); border: 1px solid var(--ink); border-top: 0; border-radius: 0 0 var(--r) var(--r); margin-top: -9px; padding: 10px 14px 12px; grid-template-columns: 1fr; }
+.where { display: grid; }
+.where .wh, .where .wr { display: grid; grid-template-columns: minmax(0, 1fr) 52px 48px 54px 48px; gap: 8px; align-items: center; }
+.where .nov { grid-template-columns: minmax(0, 1fr) 52px 54px 48px; }
+.where .wh { font-family: var(--f-mono); font-size: 10px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); padding-bottom: 4px; border-bottom: 1px solid var(--line); }
+.where .wh span:not(:first-child), .where .wr > .num, .where .wr > b { text-align: right; }
+.where .wr { padding: 8px 0; border-bottom: 1px solid var(--line); }
+.where .wn { min-width: 0; display: grid; gap: 5px; }
+.where .wn a { color: var(--fg); text-decoration: none; font-family: var(--f-cond); font-weight: 700; font-size: 15px; letter-spacing: .04em; text-transform: uppercase; }
+.where .wn a:hover { color: var(--ink); }
+.where .wn a i { display: inline-block; width: 10px; height: 10px; border-radius: 2px; margin-right: 8px; }
+.where .wr > b { font-family: var(--f-mono); font-size: 13px; }
+.where .wr > .num { font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+.where .wm { display: none; }
+.trow { display: grid; grid-template-columns: minmax(0, 1fr) auto 52px; gap: 10px; align-items: center; padding: 7px 0; border-bottom: 1px solid var(--line); }
+.trow .tn { min-width: 0; display: block; }
+.trow .tn .track { margin-top: 6px; }
+.trow .tc { white-space: nowrap; }
+.trow .tn a { color: var(--fg); text-decoration: none; font-family: var(--f-cond); font-weight: 700; font-size: 15px; letter-spacing: .04em; text-transform: uppercase; }
+.trow .tn a:hover { color: var(--ink); text-decoration: underline; }
+.trow .tl { font-family: var(--f-mono); font-size: 10.5px; color: var(--muted); }
+.trow .tc { text-align: right; font-family: var(--f-mono); font-size: 12px; color: var(--muted); }
+.trow b.tc { font-family: var(--f-cond); font-size: 20px; color: var(--fg); }
+.pips { display: inline-flex; gap: 3px; }
+.pips i { font-style: normal; width: 18px; height: 18px; border-radius: 2px; font-family: var(--f-mono); font-size: 10px; display: inline-flex; align-items: center; justify-content: center; background: var(--sunk); color: var(--muted); }
+.pips i.on { background: var(--ink); color: #fff; }
+.fill { display: grid; gap: 10px; }
+.frow { display: grid; grid-template-columns: 120px minmax(0, 1fr) 64px; gap: 10px; align-items: center; }
+.frow .fn { font-family: var(--f-cond); font-weight: 700; font-size: 14px; letter-spacing: .04em; overflow-wrap: anywhere; }
+.frow .num { font-family: var(--f-mono); font-size: 11.5px; color: var(--muted); text-align: right; }
+@media (max-width: 760px) {
+  .chunit { margin-left: 0; }
+  .chtablewrap { display: none; }
+  .chcards { display: grid; }
+  .where .wh { display: none; }
+  .where .wr, .where .nov { grid-template-columns: minmax(0, 1fr) auto; }
+  .where .wr > span.num:not(.wm) { display: none; }
+  .where .wm { display: block; grid-column: 1 / -1; text-align: left !important; font-size: 11px; margin-top: -4px; }
+  .trow { grid-template-columns: minmax(0, 1fr) 40px; }
+  .trow .pips { grid-column: 1; grid-row: 2; }
+  .pips i { width: 15px; height: 15px; font-size: 9px; }
+  .frow { grid-template-columns: 100px minmax(0, 1fr) 56px; }
+}

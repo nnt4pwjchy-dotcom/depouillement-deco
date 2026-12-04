@@ -1,0 +1,307 @@
+# Tests de l'app web (jalon 1) : le Google Sheet est la source.
+#   python3 tests/test_web.py        (PW_CHROMIUM=/chemin/chrome si besoin)
+# Construit l'app web dans un dossier temporaire, la sert à une adresse simulée (https://app.test/), simule Google
+# (bouton de connexion) et le script Apps Script (réponses calculées comme script/Code.gs à partir du Sheet de test
+# tests/fixtures/sheet-test.json et des PDF tests/fixtures/ep1-3.pdf). Compare ensuite chaque vue avec l'outil v4
+# (hors ligne) alimenté par le .numbers du même jeu de test : les chiffres doivent être identiques.
+import asyncio, base64, copy, hashlib, json, os, re, subprocess, sys, tempfile, time
+from pathlib import Path
+from playwright.async_api import async_playwright
+
+ROOT = Path(__file__).resolve().parents[1]
+FIX = ROOT / 'tests' / 'fixtures'
+A = json.load(open(FIX / 'attendu.json', encoding='utf-8'))
+V = json.load(open(ROOT / 'version.json', encoding='utf-8'))
+SHEET0 = json.load(open(FIX / 'sheet-test.json', encoding='utf-8'))
+SCRIPT_URL = 'https://script.test/macros/s/X/exec'
+CONF = "window.DEP_CONFIG={CLIENT_ID:'c.apps.googleusercontent.com',SCRIPT_URL:'%s'};" % SCRIPT_URL
+results = []
+def check(name, ok, detail=''):
+    results.append((bool(ok), name, detail))
+    print(('OK     ' if ok else 'ÉCHEC  ') + name + (('  · ' + str(detail)[:300]) if detail and not ok else ''))
+
+GSI_STUB = """window.google={accounts:{id:{
+  initialize:function(o){window.__cb=o.callback},
+  renderButton:function(el){var b=document.createElement('button');b.id='fakeg';b.type='button';b.textContent='Google';
+    b.onclick=function(){window.__cb({credential:window.__next})};el.appendChild(b)},
+  prompt:function(){window.__prompted=(window.__prompted||0)+1}, disableAutoSelect:function(){}}}};"""
+def b64u(o): return base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip('=')
+def jwt(email, exp=None, nonce=None):
+    c = {'email': email, 'exp': exp or int(time.time()) + 3600}
+    if nonce: c['nonce'] = nonce
+    return b64u({'alg': 'RS256'}) + '.' + b64u(c) + '.sig'
+
+# ---------- script Google simulé (mêmes règles que script/Code.gs) ----------
+class Script:
+    def __init__(self):
+        self.tabs = copy.deepcopy(SHEET0['tabs']); self.fonds = dict(SHEET0['fonds'])
+        self.users = {'admin@test.fr': 'administrateur', 'lect@test.fr': 'lecteur'}
+        self.pdfs = [{'id': f'PDF{e}xxxxxxxxxxxxxxxxxxxx', 'nom': f'TEST episode {e}.pdf', 'maj': 1733300000000 + e, 'path': FIX / f'ep{e}.pdf'} for e in (1, 2, 3)]
+        self.cache = {}; self.calls = []; self.delay = 0; self.down = False
+    def projet(self, connu):
+        d = {'sheet': {'nom': 'TEST Jalon 1', 'fuseau': 'Europe/Paris'},
+             'dep': {'onglet': 'DEPOUILLEMENT', 'valeurs': self.tabs['DEPOUILLEMENT'], 'fonds': self.fonds},
+             'parametres': self.tabs['PARAMETRES'], 'decors': self.tabs['DECORS'],
+             'scenarios': {'dossier': True, 'nom': 'SCENARIOS', 'fichiers': [{'id': p['id'], 'nom': p['nom'], 'maj': p['maj'], 'taille': 2000,
+                'lus': [k for k in self.cache if k.startswith(p['id'] + '-' + str(p['maj']) + '-')]} for p in self.pdfs]}}
+        emp = hashlib.md5(json.dumps(d, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
+        if connu == emp: return {'inchange': True, 'empreinte': emp, 'lu': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}
+        d['empreinte'] = emp; d['lu'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()); return d
+    def handle(self, body):
+        c = json.loads(body); a = c.get('action'); self.calls.append(a)
+        try:
+            p = json.loads(base64.urlsafe_b64decode(c['idToken'].split('.')[1] + '==='))
+        except Exception:
+            return {'ok': False, 'code': 'NON_CONNECTE', 'message': 'Aucun jeton'}
+        if p.get('exp', 0) < time.time(): return {'ok': False, 'code': 'JETON_EXPIRE', 'message': 'Connexion expirée'}
+        email = p['email']; role = self.users.get(email)
+        if not role: return {'ok': False, 'code': 'NON_AUTORISE', 'email': email, 'message': 'non autorisé'}
+        base = {'ok': True, 'email': email, 'role': role, 'version': 'jalon1-test', 'dureeScriptMs': 5}
+        if a == 'projet': return {**base, **self.projet(c.get('connu'))}
+        pdf = next((x for x in self.pdfs if x['id'] == c.get('id')), None)
+        if a == 'scenarioPdf': return {**base, 'base64': base64.b64encode(pdf['path'].read_bytes()).decode(), 'maj': pdf['maj']}
+        if a == 'scenarioLu':
+            j = self.cache.get(c['cle']); return {**base, 'json': j} if j else {'ok': False, 'code': 'ABSENT'}
+        if a == 'enregistrerLecture':
+            if role != 'administrateur': return {'ok': False, 'code': 'REFUSE'}
+            for k in [k for k in self.cache if k.startswith(c['id'] + '-')]: del self.cache[k]
+            self.cache[c['cle']] = c['json']; return {**base, 'enregistre': True}
+        return {'ok': False, 'code': 'ACTION_INCONNUE'}
+
+async def serve(ctx, app_dir, script):
+    async def app(route):
+        f = route.request.url.split('https://app.test/')[1].split('?')[0].split('#')[0] or 'index.html'
+        if f == 'config.js': return await route.fulfill(body=CONF, content_type='text/javascript')
+        p = app_dir / f
+        if not p.exists(): return await route.fulfill(status=404, body='')
+        await route.fulfill(body=p.read_bytes(), content_type='text/javascript' if f.endswith('.js') else 'text/html')
+    async def scr(route):
+        if script.delay: await asyncio.sleep(script.delay)
+        if script.down: return await route.fulfill(status=503, body='')
+        await route.fulfill(body=json.dumps(script.handle(route.request.post_data)), content_type='application/json', headers={'access-control-allow-origin': '*'})
+    await ctx.route('https://app.test/**', app)
+    await ctx.route('https://accounts.google.com/gsi/client', lambda r: r.fulfill(body=GSI_STUB, content_type='text/javascript'))
+    await ctx.route(SCRIPT_URL, scr)
+
+async def login(pg, email):
+    await pg.wait_for_selector('#fakeg', timeout=8000)
+    await pg.evaluate('j => { window.__next = j; }', jwt(email))
+    await pg.click('#fakeg')
+
+async def wait_text(pg, sel, pat, timeout=15000):
+    t0 = time.time()
+    while time.time() - t0 < timeout / 1000:
+        try:
+            if re.search(pat, await pg.inner_text(sel)): return True
+        except Exception: pass
+        await pg.wait_for_timeout(150)
+    return False
+
+# texte des vues, pour comparer l'outil v4 et l'app web (mêmes données)
+NORM = [(r'Calculés sur (la version (publiée|enregistrée)|le Sheet)', 'Calculés'), (r'\n+', '\n')]
+async def view_text(pg, base, h):
+    await pg.goto(base + '#' + h); await pg.wait_for_timeout(250)
+    t = await pg.evaluate("""() => { const m = document.querySelector('#main').cloneNode(true);
+      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent').forEach(x => x.remove()); return m.innerText; }""")
+    for a, b in NORM: t = re.sub(a, b, t)
+    return t.strip()
+
+async def v4_texts(b, hashes_out):
+    subprocess.run([sys.executable, str(ROOT / 'build' / 'build_team.py'), str(ROOT / 'dist' / 'team-template.html')], check=True, capture_output=True)
+    off = ROOT / 'dist' / 'Depouillement-hors-ligne.html'
+    subprocess.run([sys.executable, str(ROOT / 'build' / 'build_offline.py'), str(off)], check=True, capture_output=True)
+    ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); pg = await ctx.new_page()
+    await pg.goto(off.as_uri()); await pg.wait_for_timeout(700)
+    await pg.click('#btnImport')
+    await pg.set_input_files('#fileDep', str(FIX / 'serie-test.numbers'))
+    await pg.set_input_files('#filePdf', [str(FIX / f'ep{e}.pdf') for e in (1, 2, 3)])
+    await pg.fill('#impStrip', A['filigrane'].lower())
+    await pg.click('#impAnalyse'); await pg.wait_for_timeout(4000)
+    await pg.click('#impPublish'); await pg.wait_for_timeout(1500)
+    base = pg.url.split('#')[0]
+    out = {'sub': await pg.inner_text('#projSub')}
+    await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
+    hashes_out.update(await pg.evaluate('Object.fromEntries([...document.querySelectorAll("table.dep tr[data-h]")].map(tr => [tr.querySelector("td.first").textContent.trim(), tr.dataset.h]))'))
+    for v in ['sequences', 'decors', 'chiffres', 'ecrans', 'questions'] + list(hashes_out.values()):
+        out[v] = await view_text(pg, base, v)
+    await ctx.close()
+    return out
+
+async def main():
+    tmp = Path(tempfile.mkdtemp()); app_dir = tmp / 'docs'
+    subprocess.run([sys.executable, str(ROOT / 'build' / 'build_web.py'), str(app_dir)], check=True, capture_output=True)
+    check('construction de l’app web', (app_dir / 'index.html').exists() and (app_dir / 'vendor' / 'pdf.worker.min.js').exists())
+    html = (app_dir / 'index.html').read_text(encoding='utf-8')
+    check('aucune donnée du projet dans le code de l’app', 'GARAGE' not in html and 'PRENOM FICTIF' not in html and 'LEA' not in re.sub(r'[A-Z]{4,}LEA|LEA[A-Z]+', '', html))
+    async with async_playwright() as p:
+        b = await p.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
+        v4hashes = {}
+        v4 = await v4_texts(b, v4hashes)
+
+        S = Script()
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []
+        pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto('https://app.test/index.html#chiffres')
+        await pg.wait_for_selector('#webLogin:not([hidden])', timeout=8000)
+        check('premier lancement : écran de connexion, aucune donnée', 'séquence' not in await pg.inner_text('#projSub') and await pg.locator('#wlRedir').is_visible())
+        await login(pg, 'admin@test.fr')
+        ok = await wait_text(pg, '#projSub', r'3 épisodes · 13 séquences')
+        check('connexion admin : le Sheet est lu (3 épisodes, 13 séquences)', ok, await pg.inner_text('#projSub'))
+        check('titre du projet lu dans PARAMETRES', 'TEST JALON 1' in (await pg.inner_text('#projTitle')).upper())
+        check('l’adresse demandée (#chiffres) est gardée après la connexion', pg.url.endswith('#chiffres'))
+        await wait_text(pg, '#projSub', r'13 séquences')
+        # scénarios lus (pdf.js) puis gardés sur le « Drive » pour l'équipe
+        t0 = time.time()
+        while len(S.cache) < 3 and time.time() - t0 < 20: await pg.wait_for_timeout(200)
+        check('admin : les 3 PDF sont lus et la lecture est gardée dans CACHE', len(S.cache) == 3 and S.calls.count('scenarioPdf') == 3, (S.cache.keys(), S.calls))
+        await pg.wait_for_timeout(800)
+        base = 'https://app.test/index.html'
+        await pg.goto(base + '#sequences'); await pg.wait_for_timeout(400)
+        hashes = await pg.evaluate('Object.fromEntries([...document.querySelectorAll("table.dep tr[data-h]")].map(tr => [tr.querySelector("td.first").textContent.trim(), tr.dataset.h]))')
+        check('mêmes séquences et même ordre que la v4', list(hashes) == list(v4hashes), (list(hashes), list(v4hashes)))
+        missing, marked = [], []
+        for sid in A['scenes_pdf']:
+            await pg.goto(base + '#' + hashes.get(sid, 'x')); await pg.wait_for_timeout(120)
+            if await pg.locator('.script .slugline').count() != 1: missing.append(sid)
+            elif A['filigrane'] in (await pg.inner_text('.script')).upper(): marked.append(sid)
+        check('scénario : chaque séquence a sa scène', not missing, missing)
+        check('scénario : filigrane (PARAMETRES › FILIGRANE) retiré', not marked, marked)
+        # toutes les vues, identiques à la v4
+        web = {'sub': await pg.inner_text('#projSub')}
+        for v in ['sequences', 'decors', 'chiffres', 'ecrans', 'questions'] + list(hashes.values()):
+            web[v] = await view_text(pg, base, v)
+        check('en-tête : mêmes chiffres que la v4', '3 épisodes · 13 séquences' in web['sub'] and '3 épisodes · 13 séquences' in v4['sub'], (web['sub'], v4['sub']))
+        for v in ['sequences', 'decors', 'chiffres', 'ecrans', 'questions']:
+            check(f'vue {v} : texte identique à la v4', web[v] == v4[v], next((f'{i}: web «{a}» / v4 «{b2}»' for i, (a, b2) in enumerate(zip(web[v].split('\n'), v4[v].split('\n'))) if a != b2), (len(web[v]), len(v4[v]))))
+        diff = [h for h in hashes.values() if web[h] != v4[h]]
+        check('pages séquence : identiques à la v4 (13)', not diff, diff[:3])
+        # v4.1 repris : écarts, estimé
+        await pg.goto(base + '#' + hashes['202']); await pg.wait_for_timeout(250)
+        check('v4.1 · séq. 202 : EXT · NUIT du dépouillement et alerte d’écart', 'EXT · NUIT' in await pg.inner_text('.sband .bmeta') and await pg.locator('.ecartbox').count() == 1)
+        await pg.goto(base + '#' + hashes['2']); await pg.wait_for_timeout(250)
+        check('v4.1 · durée et personnages « (estimé) »', '(estimé)' in await pg.inner_text('.sband .bmeta') and 'Personnages (estimé)' in await pg.inner_text('.sband'))
+        # couleurs du Sheet
+        col = await pg.evaluate("getComputedStyle(document.querySelector('.sband .seqnum')).backgroundColor")
+        check('couleurs : numéro de séquence à la couleur de la cellule DECOR du Sheet', col == 'rgb(244, 204, 204)', col)
+        await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
+        yel = await pg.evaluate("""() => { const tr = document.querySelector('tr[data-h="%s"]'); return [...tr.querySelectorAll('td')].some(td => getComputedStyle(td).backgroundColor === 'rgb(255, 255, 0)' && td.textContent.includes('Thermos')); }""" % hashes['202'])
+        check('couleurs : cellule ACCESSOIRES surlignée en jaune dans le tableau', yel)
+        # fiche décor : onglet DECORS
+        await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250)
+        await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
+        t = await pg.inner_text('#main')
+        check('fiche décor GARAGE : adresse lue dans l’onglet DECORS', '1 rue Inventée, 69000 Lyon' in t and 'Porte latérale' in t)
+        # Projet
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(300)
+        t = (await pg.inner_text('#main')).lower()
+        check('Projet : connexion, rôle, informations de PARAMETRES', 'admin@test.fr' in t and 'administrateur' in t and 'réalisateur fictif' in t)
+        check('Projet : 3 PDF lus, épisode et filigrane', t.count('séquences ·') >= 3 and 'ép. 2' in t and 'filigrane retiré' in t, t[-600:])
+        # vues sur téléphone
+        await pg.set_viewport_size({'width': 390, 'height': 844})
+        for v in ['recherche', 'sequences', 'decors', 'chiffres', 'ecrans', 'plus', 'projet']:
+            await pg.goto(base + '#' + v); await pg.wait_for_timeout(200)
+            txt = await pg.inner_text('#main')
+            check(f'téléphone · onglet {v}', len(txt.strip()) > 20 and not re.search(r'\bundefined\b|\bNaN\b', txt), txt[:80])
+        await pg.set_viewport_size({'width': 1280, 'height': 900})
+
+        # modification du Sheet : visible au rechargement
+        S.tabs['DEPOUILLEMENT'][2][8] = 'Agenda rouge (modifié dans le Sheet).'
+        await pg.goto(base + '#' + hashes['2']); await pg.reload(); await pg.wait_for_timeout(300)
+        ok = await wait_text(pg, '#main', r'Agenda rouge')
+        check('critère jalon 1 : une modification du Sheet apparaît au rechargement', ok)
+        # copie sur l'appareil : affichage immédiat, script lent
+        S.delay = 3
+        await pg.reload(); await pg.wait_for_timeout(900)
+        check('copie de l’appareil affichée tout de suite (script lent)', '13 séquences' in await pg.inner_text('#projSub') and 'Agenda rouge' in await pg.inner_text('#main'))
+        check('bandeau « Mise à jour depuis le Sheet… » pendant la lecture', 'Mise à jour' in await pg.inner_text('#webMsg'))
+        await pg.wait_for_timeout(3500); S.delay = 0
+        check('bandeau effacé après la lecture', await pg.locator('#webMsg').is_hidden())
+        n_pdf = S.calls.count('scenarioPdf')
+        await pg.reload(); await pg.wait_for_timeout(1500)
+        check('rechargement : les PDF ne sont pas relus (copie de l’appareil)', S.calls.count('scenarioPdf') == n_pdf and S.calls.count('scenarioLu') == 0)
+        # script injoignable
+        S.down = True
+        await pg.evaluate("document.querySelector('[data-act=webReload]') || null")
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(200); await pg.click('[data-act=webReload]'); await pg.wait_for_timeout(800)
+        check('script injoignable : message et copie de l’appareil gardée', 'ne répond pas' in await pg.inner_text('#webMsg') and '13 séquences' in await pg.inner_text('#projSub'))
+        S.down = False
+        # règle des épisodes, CUT-TO
+        par = S.tabs['PARAMETRES']
+        par[3][1] = '2'   # NOMBRE D'EPISODES = 2
+        rows = S.tabs['DEPOUILLEMENT']
+        rows.insert(3, ['', '', '', 'LYON', 'GARAGE', 'ATELIER', 'CUT-TO : retour à l’atelier.'] + [''] * 11)   # ligne sans numéro après la séq. 2
+        rows.insert(6, ['150', 'J2', 'INT / NUIT', 'LYON', 'APPARTEMENT LEA', 'SALON', 'Séquence inventée 150.'] + [''] * 11)
+        S.fonds = {k: v for k, v in SHEET0['fonds'].items() if k.startswith('0:')}
+        await pg.goto(base + '#sequences'); await pg.click('[data-act=webReload]') if await pg.locator('[data-act=webReload]').count() else None
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(200); await pg.click('[data-act=webReload]')
+        await wait_text(pg, '#projSub', r'15 séquences')
+        await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
+        labels = await pg.evaluate('[...document.querySelectorAll("table.dep tr[data-h] td.first")].map(td => td.textContent.trim())')
+        check('CUT-TO : ligne sans numéro gardée à sa place (après la séq. 2)', labels[:4] == ['1', '2', '?', '3'], labels[:6])
+        await pg.goto(base + '#chiffres'); await pg.wait_for_timeout(300)
+        t = await pg.inner_text('.eppanel') if await pg.locator('.eppanel').count() else ''
+        check('règle des épisodes : alerte séq. 150 (entre 100 et 199)', '150' in t and '100 et 199' in t, t)
+        check('règle des épisodes : alerte ép. 3 au-delà de NOMBRE D’EPISODES = 2', all(x in t for x in ['301', '302', '307', '311 BIS']) and 'au-delà' in t, t)
+        h150 = await pg.evaluate("[...document.querySelectorAll('.eppanel a.seqlink')].find(a => a.textContent.trim() === '150').getAttribute('href')")
+        await pg.goto(base + h150); await pg.wait_for_timeout(250)
+        check('règle des épisodes : encadré sur la page séquence', await pg.locator('.epbox').count() == 1)
+        check('couleurs retirées dans le Sheet : plus de couleur dans l’app', await pg.evaluate("getComputedStyle(document.querySelector('.sband .seqnum')).backgroundColor") != 'rgb(244, 204, 204)')
+        par[2][1] = 'FILM'
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(200); await pg.click('[data-act=webReload]'); await pg.wait_for_timeout(1500)
+        sub = await pg.inner_text('#projSub')
+        check('règle FILM : un seul épisode, plus de filtre d’épisode', 'épisodes' not in sub and '15 séquences' in sub and await pg.locator('#epSel').is_hidden(), sub)
+        S.tabs = copy.deepcopy(SHEET0['tabs']); S.fonds = dict(SHEET0['fonds'])
+        check('app ordinateur et téléphone : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+
+        # lecteur sur un autre appareil : les scénarios viennent du CACHE, pas des PDF
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        S.calls.clear()
+        await pg.goto(base); await login(pg, 'lect@test.fr')
+        await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1500)
+        check('lecteur : scénarios relus depuis CACHE, aucun PDF téléchargé', S.calls.count('scenarioLu') == 3 and S.calls.count('scenarioPdf') == 0, S.calls)
+        check('lecteur : n’écrit rien sur le Drive', S.calls.count('enregistrerLecture') == 0)
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(300)
+        check('lecteur : rôle affiché, aucun bouton de modification', 'lecteur' in (await pg.inner_text('#main')).lower() and await pg.locator('#btnImport').is_hidden() and await pg.locator('[data-act=saveProj]').count() == 0)
+        # retiré de la liste : copie effacée, accès refusé
+        del S.users['lect@test.fr']
+        await pg.reload(); await pg.wait_for_timeout(1500)
+        check('adresse retirée de UTILISATEURS : refus et message', await pg.locator('#webLogin').is_visible() and 'pas dans la liste' in await pg.inner_text('#wlErr'))
+        await pg.reload(); await pg.wait_for_timeout(1200)
+        check('adresse retirée : plus rien sur l’appareil après rechargement', 'séquence' not in await pg.inner_text('#projSub') and await pg.locator('#webLogin').is_visible())
+        S.users['lect@test.fr'] = 'lecteur'
+        check('lecteur : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+
+        # connexion expirée : données gardées, invitation à se reconnecter
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page()
+        await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1500)
+        await pg.evaluate("j => localStorage.setItem('dep-web:jeton', JSON.stringify({t: j, exp: Math.floor(Date.now()/1000) + 3600}))", jwt('admin@test.fr', exp=int(time.time()) - 5))
+        await pg.reload(); await pg.wait_for_timeout(1500)
+        check('jeton expiré : copie affichée, bandeau « Connexion expirée »', '13 séquences' in await pg.inner_text('#projSub') and 'expirée' in await pg.inner_text('#webMsg') and await pg.locator('#webLogin').count() == 0, await pg.inner_text('#webMsg'))
+        await ctx.close()
+
+        # redirection Google (iPhone) : retour avec #id_token, adresse d'origine retrouvée
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base + '#decors'); await pg.wait_for_selector('#wlRedir')
+        await ctx.route('https://accounts.google.com/o/oauth2/**', lambda r: r.fulfill(body='google', content_type='text/html'))
+        await pg.click('#wlRedir'); await pg.wait_for_timeout(500)
+        m = re.search(r'nonce=([0-9a-f]+)', pg.url); nonce = m.group(1) if m else ''
+        check('redirection : départ vers Google avec un nonce', 'accounts.google.com' in pg.url and nonce and 'nonce=' + nonce in pg.url)
+        await pg.goto(base + '#id_token=' + jwt('admin@test.fr', nonce=nonce) + '&authuser=0'); await pg.wait_for_timeout(300)
+        ok = await wait_text(pg, '#projSub', r'13 séquences')
+        check('redirection : retour connecté, sur l’onglet de départ (#decors)', ok and pg.url.endswith('#decors') and 'id_token' not in pg.url, pg.url)
+        await pg.goto(base + '?r=2#id_token=' + jwt('admin@test.fr', nonce='faux')); await pg.wait_for_timeout(500)
+        check('redirection : nonce faux refusé', 'id_token' not in pg.url and any('nonce' in e for e in await pg.evaluate('window.__web.diag.evenements')))
+        check('redirection : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+        await b.close()
+    bad = [r for r in results if not r[0]]
+    print(f"\n{len(results) - len(bad)} / {len(results)} tests réussis (app web)")
+    sys.exit(1 if bad else 0)
+
+asyncio.run(main())
