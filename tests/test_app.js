@@ -28,7 +28,7 @@ function reponseScript(corps) {
 async function preparer(page, config) {
   await page.route('https://app.test/**', r => {
     const f = new URL(r.request().url()).pathname.replace(/^\//, '') || 'index.html';
-    if (f === 'config.js' && config) return r.fulfill({ body: config, contentType: 'text/javascript' });
+    if (f.startsWith('config.js') && config) return r.fulfill({ body: config, contentType: 'text/javascript' });
     r.fulfill({ body: fs.readFileSync(path.join(APP, f)), contentType: f.endsWith('.js') ? 'text/javascript' : 'text/html' });
   });
   await page.route('https://accounts.google.com/**', r => r.fulfill({ body: GSI_STUB, contentType: 'text/javascript' }));
