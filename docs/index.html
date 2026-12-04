@@ -194,7 +194,7 @@ pre{white-space:pre-wrap;word-break:break-word;font-size:12px;margin:8px 0 0;col
       return r.json();
     }).then(function (rep) {
       var ms = Math.round(performance.now() - t0);
-      diag.dernierAppel = { dureeTotaleMs: ms, dureeScriptMs: rep.dureeScriptMs, version: rep.version, code: rep.code || 'OK' };
+      diag.dernierAppel = { dureeTotaleMs: ms, dureeScriptMs: rep.dureeScriptMs, version: rep.version, code: rep.code || 'OK', message: rep.message || '' };
       log('réponse du script en ' + ms + ' ms : ' + (rep.ok ? 'OK' : rep.code));
       if (!rep.ok) return refus(rep);
       status('');
