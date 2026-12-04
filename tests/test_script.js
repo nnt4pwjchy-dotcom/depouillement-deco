@@ -67,12 +67,12 @@ function fApi(f) {
     getFiles: () => it(f.files.filter(x => !x.trashed).map(dApi)),
     getFilesByName: n => it(f.files.filter(x => !x.trashed && x.name === n).map(dApi)),
     createFolder: n => fApi(folder(n, f)),
-    createFile: (n, content, mime) => dApi(file(n, mime, f, Buffer.from(content, 'utf8'))),
+    createFile: (n, content, mime) => typeof n === 'object' ? dApi(file(n.name, n.mime, f, n.bytes)) : dApi(file(n, mime, f, Buffer.from(content, 'utf8'))),
   };
 }
 function dApi(d) {
   return {
-    getId: () => d.id, getName: () => d.name, getMimeType: () => d.mime, getSize: () => d.bytes.length,
+    getId: () => d.id, getName: () => d.name, getMimeType: () => d.mime, getSize: () => d.bytes.length, getUrl: () => 'https://drive.test/file/' + d.id,
     getLastUpdated: () => new Date(d.updated), isTrashed: () => d.trashed, setTrashed: v => { d.trashed = v; },
     getParents: () => it([fApi(d.parent)]),
     getBlob: () => ({ getBytes: () => Array.from(d.bytes), getDataAsString: () => d.bytes.toString('utf8') }),
@@ -118,6 +118,8 @@ const ctx = {
     computeDigest: (a, s) => Array.from(crypto.createHash(a).update(s, 'utf8').digest()),
     base64EncodeWebSafe: b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
     base64Encode: b => Buffer.from(b).toString('base64'),
+    base64Decode: t => Array.from(Buffer.from(t, 'base64')),
+    newBlob: (bytes, mime, name) => ({ name, mime, bytes: Buffer.from(bytes) }),
     formatDate: (d, tz, f) => f.replace('yyyy', d.getFullYear()).replace('yy', String(d.getFullYear()).slice(2)).replace('MM', p2(d.getMonth() + 1)).replace('dd', p2(d.getDate()))
       .replace('HH', p2(d.getHours())).replace('mm', p2(d.getMinutes())).replace('ss', p2(d.getSeconds())) },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ setMimeType: () => ({ texte: t }) }) },
@@ -137,7 +139,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version jalon 3', r.ok === true && /^jalon3/.test(r.version));
+test('doGet répond avec la version jalon 4', r.ok === true && /^jalon4/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -226,7 +228,7 @@ SCEN.name = 'SCENARIOS';
 
 // ---------- jalon 2 : droits par rôle ----------
 r = post({ action: 'moi', idToken: 'lect' });
-test('droits envoyés à l’app : lecteur = consulter, fiche décor, remarque', r.ok && JSON.stringify(r.droits) === JSON.stringify(['consulter', 'ficheDecor', 'remarque']));
+test('droits envoyés à l’app : lecteur = consulter, fiche décor, remarque, poser une question', r.ok && JSON.stringify(r.droits) === JSON.stringify(['consulter', 'ficheDecor', 'remarque', 'poserQuestion']));
 r = post({ action: 'moi', idToken: 'contrib' });
 test('droits contributeur : ceux du lecteur + propositions, sans personnes', r.droits.includes('consulter') && r.droits.includes('proposerCellule') && r.droits.includes('repondreQuestion') && !r.droits.includes('personnes') && !r.droits.includes('valider'));
 r = post({ action: 'moi', idToken: 'admin' });
@@ -330,12 +332,14 @@ test('propositions : refusé à un lecteur', !r.ok && r.code === 'REFUSE');
 r = post({ action: 'propositions', idToken: 'contrib' });
 test('propositions : liste lue par un contributeur, texte actuel du Sheet, pas de conflit', r.ok && r.propositions.length === 1 && r.propositions[0].actuel === 'Clé à molette, chiffon.' && !r.propositions[0].conflit && r.limite === 30);
 
-// réponse directe à une question (sans validation)
+// jalon 4 : une colonne QUESTIONS du dépouillement est une cellule comme les autres (réponse d'un contributeur = proposition)
 r = prop('contrib', { seq: '2', ligne: lig('2'), colonne: 'QUESTIONS MES', avant: 'Quel modèle de téléphone ?', texte: 'Quel modèle de téléphone ?\nRéponse : un vieux modèle à clapet.' });
-test('question : réponse écrite tout de suite par un contributeur', r.ok && r.fait === 'ecrit' && cel('2', 'QUESTIONS MES') === 'Quel modèle de téléphone ?\nRéponse : un vieux modèle à clapet.');
+test('jalon 4 · colonne QUESTIONS : la réponse d’un contributeur devient une proposition, rien écrit', r.ok && r.fait === 'propose' && cel('2', 'QUESTIONS MES') === 'Quel modèle de téléphone ?');
+post({ action: 'retirerProposition', idToken: 'contrib', id: r.id });
+r = prop('admin', { seq: '2', ligne: lig('2'), colonne: 'QUESTIONS MES', avant: 'Quel modèle de téléphone ?', texte: 'Quel modèle de téléphone ?\nRéponse : un vieux modèle à clapet.' });
 const JQ = jrn()[jrn().length - 1];
-test('question : notée dans JOURNAL (avant, après, séquence, onglet)', JQ.ACTION === 'réponse à une question' && JQ.ONGLET === 'DEPOUILLEMENT' && JQ.AVANT === 'Quel modèle de téléphone ?' && JQ.SEQUENCE === '2' && JQ.COLONNE === 'QUESTIONS MES' && +JQ.LIGNE === lig('2'));
-test('question : pas de proposition créée', soum().length === 1);
+test('jalon 4 · colonne QUESTIONS : un administrateur écrit directement, noté dans JOURNAL', r.ok && r.fait === 'ecrit' && cel('2', 'QUESTIONS MES') === 'Quel modèle de téléphone ?\nRéponse : un vieux modèle à clapet.'
+  && JQ.ACTION === 'modification directe' && JQ.ONGLET === 'DEPOUILLEMENT' && JQ.AVANT === 'Quel modèle de téléphone ?' && JQ.SEQUENCE === '2' && JQ.COLONNE === 'QUESTIONS MES' && +JQ.LIGNE === lig('2'));
 
 // validation par l'administrateur
 r = post({ action: 'decider', idToken: 'contrib', id: P1, decision: 'valider' });
@@ -350,9 +354,16 @@ test('valider : deux fois de suite refusé proprement', !r.ok && r.code === 'DEJ
 
 // texte « tel quel » : date, nombre, formule
 r = prop('contrib', { seq: '4', ligne: lig('4'), colonne: 'DATE TOURNAGE', champ: 'tournage', avant: '', texte: '01/04/2027' });
+test('jalon 4 · DATE TOURNAGE : refusée à un contributeur (elle vient des FDS)', !r.ok && r.code === 'REFUSE' && /feuilles de service/.test(r.message));
+r = prop('admin', { seq: '4', ligne: lig('4'), colonne: 'DATE TOURNAGE', avant: '', texte: '01/04/2027' });
+test('jalon 4 · DATE TOURNAGE : refusée aussi à un administrateur', !r.ok && r.code === 'REFUSE' && cel('4', 'DATE TOURNAGE') === '');
+r = post({ action: 'proposer', idToken: 'admin', type: 'ajout', seqColonne: 'SEQUENCE', apres: '1', apresLigne: lig('1'), valeurs: { SEQUENCE: '1 Z', 'DATE TOURNAGE': '02/02/2027' } });
+test('jalon 4 · DATE TOURNAGE : refusée dans une séquence ajoutée', !r.ok && r.code === 'REFUSE' && !lig('1 Z'));
+r = prop('contrib', { seq: '4', ligne: lig('4'), colonne: 'NOTES', avant: '', texte: '01/04/2027' });
 const P2 = r.id;
 post({ action: 'decider', idToken: 'admin', id: P2, decision: 'valider' });
-test('date : écrite comme texte (apostrophe), affichée telle que tapée', SHEETS.DEPOUILLEMENT[lig('4') - 1][ci('DATE TOURNAGE')] === "'01/04/2027" && cel('4', 'DATE TOURNAGE') === '01/04/2027');
+test('date : écrite comme texte (apostrophe), affichée telle que tapée', SHEETS.DEPOUILLEMENT[lig('4') - 1][ci('NOTES')] === "'01/04/2027" && cel('4', 'NOTES') === '01/04/2027');
+SHEETS.DEPOUILLEMENT[lig('4') - 1][ci('NOTES')] = '';
 r = prop('contrib', { seq: '3', ligne: lig('3'), colonne: 'ACCESSOIRES', avant: '', texte: '=IMPORTXML("http://x")' });
 post({ action: 'decider', idToken: 'admin', id: r.id, decision: 'valider' });
 test('formule : jamais exécutée, écrite comme texte', SHEETS.DEPOUILLEMENT[lig('3') - 1][ci('ACCESSOIRES')] === "'=IMPORTXML(\"http://x\")" && cel('3', 'ACCESSOIRES') === '=IMPORTXML("http://x")');
@@ -403,16 +414,17 @@ test('retirer : par son auteur, statut retirée', r.ok && soum().find(s => s.ID 
 r = prop('admin', { seq: '204', ligne: lig('204'), colonne: 'ACCESSOIRES', avant: '', texte: 'Menottes.' });
 test('admin : écrit directement, « modification directe » dans JOURNAL', r.ok && r.fait === 'ecrit' && cel('204', 'ACCESSOIRES') === 'Menottes.' && jrn()[jrn().length - 1].ACTION === 'modification directe');
 test('vitesse : l’écriture directe renvoie la cellule écrite et la file d’attente', r.cellule && r.cellule.ligne === lig('204') && r.cellule.col === ci('ACCESSOIRES') && r.cellule.texte === 'Menottes.' && Array.isArray(r.attente));
-r = prop('admin', { seq: '204', ligne: lig('204'), colonne: 'NOTES', avant: '', texte: 'À valider plus tard.', file: true });
-test('admin : peut mettre sa proposition en file d’attente', r.ok && r.fait === 'propose' && cel('204', 'NOTES') === '');
-const P7 = r.id;
+r = prop('admin', { seq: '204', ligne: lig('204'), colonne: 'NOTES', avant: '', texte: 'Écrit malgré file.', file: true });
+test('jalon 4 · file d’attente retirée : un administrateur écrit toujours directement', r.ok && r.fait === 'ecrit' && cel('204', 'NOTES') === 'Écrit malgré file.');
+SHEETS.DEPOUILLEMENT[lig('204') - 1][ci('NOTES')] = '';
+const P7 = prop('contrib', { seq: '204', ligne: lig('204'), colonne: 'NOTES', avant: '', texte: 'À valider plus tard.' }).id;
 
 // journal et annulation
 r = post({ action: 'journal', idToken: 'lect' });
 test('journal : refusé à un lecteur', !r.ok && r.code === 'REFUSE');
 r = post({ action: 'journal', idToken: 'contrib' });
-const eQ = r.journal.find(e => e.action === 'réponse à une question');
-test('journal : lu par un contributeur, le plus récent d’abord, réponse annulable', r.ok && r.journal[0].n > r.journal[1].n && eQ && eQ.annulable && !r.journal.find(e => e.action === 'personne ajoutée').annulable);
+const eQ = r.journal.find(e => e.action === 'modification directe' && e.colonne === 'QUESTIONS MES');
+test('journal : lu par un contributeur, le plus récent d’abord, écriture annulable', r.ok && r.journal[0].n > r.journal[1].n && eQ && eQ.annulable && !r.journal.find(e => e.action === 'personne ajoutée').annulable);
 r = post({ action: 'annuler', idToken: 'contrib', n: eQ.n, seqColonne: 'SEQUENCE' });
 test('annuler : refusé à un contributeur', !r.ok && r.code === 'REFUSE');
 r = post({ action: 'annuler', idToken: 'admin', n: eQ.n, seqColonne: 'SEQUENCE' });
@@ -421,7 +433,7 @@ test('vitesse : l’annulation renvoie la cellule remise', r.cellule && r.cellul
 test('annuler : l’écriture annulée n’est plus annulable', !r.journal.find(e => e.n === eQ.n).annulable && r.journal.find(e => e.n === eQ.n).annulePar === 'admin@test.fr');
 r = post({ action: 'annuler', idToken: 'admin', n: eQ.n, seqColonne: 'SEQUENCE' });
 test('annuler : deux fois refusé', !r.ok && r.code === 'DEJA_DECIDE');
-const eA = post({ action: 'journal', idToken: 'admin' }).journal.find(e => e.action === 'modification directe');
+const eA = post({ action: 'journal', idToken: 'admin' }).journal.find(e => e.action === 'modification directe' && e.colonne === 'ACCESSOIRES');
 SHEETS.DEPOUILLEMENT[lig('204') - 1][ci('ACCESSOIRES')] = 'Menottes, gyrophare.';
 r = post({ action: 'annuler', idToken: 'admin', n: eA.n, seqColonne: 'SEQUENCE' });
 test('annuler : cellule modifiée depuis → conflit, rien changé', !r.ok && r.code === 'CONFLIT' && cel('204', 'ACCESSOIRES') === 'Menottes, gyrophare.');
@@ -454,7 +466,7 @@ test('vitesse : la suppression validée renvoie le numéro de la ligne retirée'
 SHEETS.PARAMETRES = FIX.tabs.PARAMETRES.concat([['LIMITE ENVOIS PAR JOUR', '3', '']]);
 r = prop('contrib', { seq: '301', ligne: lig('301'), colonne: 'ACCESSOIRES', avant: 'Valise.', texte: 'Valise cabine.' });
 test('limite : atteinte (3 par jour), refus clair', !r.ok && r.code === 'LIMITE' && /3 envois par jour/.test(r.message));
-r = prop('admin', { seq: '301', ligne: lig('301'), colonne: 'ACCESSOIRES', avant: 'Valise.', texte: 'Valise cabine.', file: true });
+r = prop('admin', { seq: '307', ligne: lig('307'), colonne: 'NOTES', avant: '', texte: 'Admin.' });
 test('limite : pas pour un administrateur', r.ok);
 Object.keys(cacheStore).filter(k => /^envois_/.test(k)).forEach(k => delete cacheStore[k]);   // compteur en cache expiré
 r = prop('contrib', { seq: '305', ligne: lig('305'), colonne: 'ACCESSOIRES', avant: '', texte: 'Encore.' });
@@ -513,6 +525,124 @@ ctx.installerAutomatismes(); ctx.installerAutomatismes();
 test('automatismes : photo à 3 h, récap à 8 h et alertes chaque minute, installés une seule fois', TRIGGERS.length === 3 && TRIGGERS.find(t => t.h === 'envoyerAlertes').minutes === 1 && PROPS.ALERTES_DIFFEREES === '1' && TRIGGERS.find(t => t.h === 'photoQuotidienne').heure === 3 && TRIGGERS.find(t => t.h === 'recapQuotidien').heure === 8);
 r = post({ action: 'decider', idToken: 'admin', id: P7, decision: 'refuser' });
 test('refuser sans raison : accepté', r.ok);
+
+// ---------- jalon 4 ----------
+// mode Modifier : plusieurs champs en un seul appel
+r = post({ action: 'proposerLot', idToken: 'contrib', lot: [
+  { type: 'cellule', seqColonne: 'SEQUENCE', champ: 'cellule', seq: '203', ligne: lig('203'), colonne: 'MEUBLAGE', avant: cel('203', 'MEUBLAGE'), texte: 'Bureau, lampe.' },
+  { type: 'cellule', seqColonne: 'SEQUENCE', champ: 'cellule', seq: '203', ligne: lig('203'), colonne: 'GRAPHISME', avant: 'texte périmé', texte: 'Affiche.' },
+  { type: 'cellule', seqColonne: 'SEQUENCE', champ: 'tournage', seq: '203', ligne: lig('203'), colonne: 'DATE TOURNAGE', avant: '', texte: '03/03/2027' }] });
+test('lot : un résultat par champ (proposé, conflit, date refusée)', r.ok && r.resultats.length === 3 && r.resultats[0].ok && r.resultats[0].fait === 'propose'
+  && r.resultats[1].code === 'CONFLIT' && r.resultats[1].actuel === cel('203', 'GRAPHISME') && r.resultats[2].code === 'REFUSE' && r.attente.some(a => a.id === r.resultats[0].id));
+post({ action: 'retirerProposition', idToken: 'contrib', id: r.resultats[0].id });
+r = post({ action: 'proposerLot', idToken: 'admin', lot: [
+  { type: 'cellule', seqColonne: 'SEQUENCE', seq: '203', ligne: lig('203'), colonne: 'MEUBLAGE', avant: cel('203', 'MEUBLAGE'), texte: 'Bureau métal.' },
+  { type: 'cellule', seqColonne: 'SEQUENCE', seq: '203', ligne: lig('203'), colonne: 'ARMES', avant: '', texte: 'Pistolet factice.' }] });
+test('lot admin : deux cellules écrites, chacune notée dans JOURNAL et renvoyée', r.ok && r.resultats.every(x => x.ok && x.fait === 'ecrit' && x.cellule) && cel('203', 'MEUBLAGE') === 'Bureau métal.' && cel('203', 'ARMES') === 'Pistolet factice.'
+  && jrn().slice(-2).every(j => j.ACTION === 'modification directe' && j.SEQUENCE === '203'));
+r = post({ action: 'proposerLot', idToken: 'lect', lot: [{ type: 'cellule', seqColonne: 'SEQUENCE', seq: '203', ligne: lig('203'), colonne: 'MEUBLAGE', avant: '', texte: 'x' }] });
+test('lot : refusé à un lecteur', !r.ok && r.code === 'REFUSE');
+
+// questions : onglet QUESTIONS, une ligne par question
+delete SHEETS.QUESTIONS;
+r = post({ action: 'poserQuestion', idToken: 'lect', seq: '204', question: 'Le dossier doit-il être lisible ?', pour: [] });
+test('question : sans destinataire refusée', !r.ok && r.code === 'INVALIDE');
+r = post({ action: 'poserQuestion', idToken: 'lect', seq: '204', question: 'Le dossier doit-il être lisible ?', pour: ['MES', 'déco'] });
+const Q1 = r.id;
+test('question : posée par un lecteur, sans validation, onglet QUESTIONS créé', r.ok && r.fait === 'posee' && SHEETS.QUESTIONS && SHEETS.QUESTIONS.length === 2 && SHEETS.QUESTIONS[0].join() === 'ID,SEQUENCE,QUESTION,POUR,POSEE PAR,POSEE LE,REPONSE,REPONDU PAR,REPONDU LE');
+test('question : ligne complète (séquence, texte, pour, posée par)', (q => q[0] === Q1 && q[1] === '204' && q[2] === 'Le dossier doit-il être lisible ?' && q[3] === 'MES, DÉCO' && q[4] === 'Lecteur Fictif' && q[5] && !q[6])(SHEETS.QUESTIONS[1].map(affiche)));
+test('question : notée dans JOURNAL', (j => j.ACTION === 'question posée' && j.ONGLET === 'QUESTIONS' && j.SEQUENCE === '204')(jrn()[jrn().length - 1]));
+r = post({ action: 'projet', idToken: 'lect' });
+test('projet : questions envoyées à l’app', r.questions.length === 2 && r.questions[1][2] === 'Le dossier doit-il être lisible ?');
+r = post({ action: 'repondreQuestion', idToken: 'lect', id: Q1, reponse: 'Oui', avant: '' });
+test('répondre : refusé à un lecteur', !r.ok && r.code === 'REFUSE');
+const nSoum = soum().length;
+r = post({ action: 'repondreQuestion', idToken: 'contrib', id: Q1, reponse: 'Non, flou.', avant: '' });
+const PQ = r.id;
+test('répondre (contributeur) : proposition en attente, rien écrit dans QUESTIONS', r.ok && r.fait === 'propose' && soum().length === nSoum + 1 && !affiche(SHEETS.QUESTIONS[1][6])
+  && (x => x.TYPE === 'réponse à une question' && x.SEQUENCE === '204' && x['NOUVEAU TEXTE'] === 'Non, flou.')(soum().find(x => x.ID === PQ)));
+r = post({ action: 'propositions', idToken: 'admin' });
+test('répondre : la proposition montre la question et la réponse actuelle', (p => p && p.question === 'Le dossier doit-il être lisible ?' && p.actuel === '' && !p.conflit)(r.propositions.find(p => p.id === PQ)));
+r = post({ action: 'decider', idToken: 'admin', id: PQ, decision: 'valider' });
+test('répondre : validée par l’admin, écrite avec le nom du contributeur', r.ok && r.statut === 'validée' && (q => q[6] === 'Non, flou.' && q[7] === 'contrib@test.fr' && q[8])(SHEETS.QUESTIONS[1].map(affiche))
+  && (j => j.ACTION === 'réponse validée' && j.ONGLET === 'QUESTIONS' && j.SOUMISSION === PQ)(jrn()[jrn().length - 1]) && r.questions.length === 2);
+r = post({ action: 'repondreQuestion', idToken: 'admin', id: Q1, reponse: 'Non, flou (confirmé).', avant: 'ancienne' });
+test('répondre : réponse changée entre-temps → conflit, réponse actuelle renvoyée', !r.ok && r.code === 'CONFLIT' && r.actuel === 'Non, flou.');
+r = post({ action: 'repondreQuestion', idToken: 'admin', id: Q1, reponse: 'Non, flou (confirmé).', avant: 'Non, flou.' });
+test('répondre (admin) : écrit tout de suite, signé de son nom', r.ok && r.fait === 'ecrit' && (q => q[6] === 'Non, flou (confirmé).' && q[7] === 'Admin')(SHEETS.QUESTIONS[1].map(affiche)));
+r = post({ action: 'repondreQuestion', idToken: 'admin', id: 'Q000', reponse: 'x', avant: '' });
+test('répondre : question inconnue refusée', !r.ok && r.code === 'INTROUVABLE');
+
+// fiches décors : tout le monde, NOTES pour contributeurs et admins, conflit
+const D0 = { adresse: '1 rue Inventée, 69000 Lyon', contact: 'Gérant fictif · 00 00 00 00 00', acces: 'Porte latérale', parking: 'Cour', horaires: '8 h - 19 h', notes: 'Adresse inventée pour le test.' };
+r = post({ action: 'ficheDecor', idToken: 'lect', decor: 'Garage', lieu: 'lyon', champs: Object.assign({}, D0, { parking: 'Rue, côté pair' }), avant: D0 });
+test('fiche décor : complétée par un lecteur, écrite tout de suite dans DECORS', r.ok && r.fait === 'ecrit' && affiche(SHEETS.DECORS[1][5]) === 'Rue, côté pair' && affiche(SHEETS.DECORS[1][9]) === 'Lecteur Fictif' && /^\d\d\/\d\d\/\d{4}/.test(affiche(SHEETS.DECORS[1][8])) && r.decors.length === 2);
+test('fiche décor : notée dans JOURNAL (champ, avant, après)', (j => j.ACTION === 'fiche décor' && j.ONGLET === 'DECORS' && j.COLONNE === 'PARKING' && j.AVANT === 'Cour' && j.APRES === 'Rue, côté pair')(jrn()[jrn().length - 1]));
+r = post({ action: 'ficheDecor', idToken: 'lect', decor: 'GARAGE', lieu: 'LYON', champs: Object.assign({}, D0, { parking: 'Rue, côté pair', notes: 'Note de lecteur' }), avant: Object.assign({}, D0, { parking: 'Rue, côté pair' }) });
+test('fiche décor : NOTES refusées à un lecteur', !r.ok && r.code === 'REFUSE' && affiche(SHEETS.DECORS[1][7]) === 'Adresse inventée pour le test.');
+r = post({ action: 'ficheDecor', idToken: 'contrib', decor: 'GARAGE', lieu: 'LYON', champs: { parking: 'Parking public' }, avant: { parking: 'Cour' } });
+test('fiche décor : champ changé entre-temps → conflit, version actuelle renvoyée', !r.ok && r.code === 'CONFLIT' && r.actuel.parking === 'Rue, côté pair' && affiche(SHEETS.DECORS[1][5]) === 'Rue, côté pair');
+r = post({ action: 'ficheDecor', idToken: 'contrib', decor: 'GARAGE', lieu: 'LYON', champs: { notes: 'Code portail 1234.', parking: 'Rue, côté pair' }, avant: { notes: 'Adresse inventée pour le test.', parking: 'Rue, côté pair' } });
+test('fiche décor : NOTES par un contributeur', r.ok && affiche(SHEETS.DECORS[1][7]) === 'Code portail 1234.');
+r = post({ action: 'ficheDecor', idToken: 'lect', decor: 'BRASSERIE', lieu: 'PARIS', champs: { adresse: '=HYPERLINK("x")' }, avant: {} });
+test('fiche décor : nouveau décor = nouvelle ligne, texte tel quel (jamais une formule)', r.ok && SHEETS.DECORS.length === 3 && affiche(SHEETS.DECORS[2][1]) === 'BRASSERIE' && SHEETS.DECORS[2][2] === "'=HYPERLINK(\"x\")");
+
+// remarques
+r = post({ action: 'remarque', idToken: 'lect', concerne: 'séq. 2', message: 'Les pistolets sont des répliques.' });
+test('remarque : envoyée par un lecteur dans l’onglet REMARQUES', r.ok && SHEETS.REMARQUES && (x => x[1] === 'lect@test.fr' && x[3] === 'séq. 2' && x[4] === 'Les pistolets sont des répliques.')(SHEETS.REMARQUES[1].map(affiche)));
+r = post({ action: 'remarque', idToken: 'lect', message: '   ' });
+test('remarque : vide refusée', !r.ok && r.code === 'INVALIDE');
+
+// informations du projet (carte Projet, administrateurs)
+const INFOS0 = { titre: 'TEST JALON 1', lignes: [{ label: 'Réalisation', value: 'Réalisateur Fictif' }, { label: 'Chef·fe décorateur·ice', value: 'Prénom Fictif' }, { label: 'Version du scénario', value: 'Scénario test V1' }] };
+r = post({ action: 'modifierInfos', idToken: 'contrib', titre: 'X', lignes: [], avant: INFOS0 });
+test('infos projet : refusé à un contributeur', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'modifierInfos', idToken: 'admin', titre: 'TEST JALON 1', lignes: [{ label: 'FILIGRANE', value: 'x' }], avant: INFOS0 });
+test('infos projet : un réglage (FILIGRANE) ne se change pas par la carte', !r.ok && r.code === 'INVALIDE');
+r = post({ action: 'modifierInfos', idToken: 'admin', titre: 'TEST JALON 1', lignes: [], avant: { titre: 'TEST JALON 1', lignes: [] } });
+test('infos projet : Sheet changé depuis l’ouverture → conflit, rien écrit, PARAMETRES renvoyé', !r.ok && r.code === 'CONFLIT' && r.parametres.length === FIX.tabs.PARAMETRES.length);
+const PARAM0 = JSON.stringify(SHEETS.PARAMETRES);
+r = post({ action: 'modifierInfos', idToken: 'admin', titre: 'B.R.I. S3 (test)', lignes: [{ label: 'Réalisation', value: 'Réalisatrice Fictive' }, { label: 'Version du scénario', value: 'V2' }, { label: 'Prépa', value: '01/12/2026' }, { label: 'Tournage', value: 'janvier' }], avant: INFOS0 });
+const PV = () => SHEETS.PARAMETRES.map(l => [affiche(l[0]), affiche(l[1])]);
+test('infos projet : titre, lignes modifiées, ajoutées, réglages intacts', r.ok && (v => v.find(l => l[0] === 'TITRE')[1] === 'B.R.I. S3 (test)' && v.find(l => l[0] === 'Réalisation')[1] === 'Réalisatrice Fictive'
+  && v.find(l => l[0] === 'Version du scénario')[1] === 'V2' && v.find(l => l[0] === 'Prépa')[1] === '01/12/2026' && v.find(l => l[0] === 'Tournage')[1] === 'janvier' && v.find(l => l[0] === 'FILIGRANE')[1] === 'PRENOM FICTIF' && v.find(l => l[0] === 'EPISODES')[1] === 'CENTAINES')(PV()));
+test('infos projet : date écrite comme texte, chaque changement noté dans JOURNAL', SHEETS.PARAMETRES.find(l => l[0] === "'Prépa" || l[0] === 'Prépa')[1] === "'01/12/2026" && jrn().filter(j => j.ACTION === 'informations du projet').length === 5);
+r = post({ action: 'modifierInfos', idToken: 'admin', titre: 'B.R.I. S3 (test)', lignes: [{ label: 'Réalisation', value: 'Réalisatrice Fictive' }], avant: { titre: 'B.R.I. S3 (test)', lignes: [{ label: 'Réalisation', value: 'Réalisatrice Fictive' }, { label: 'Version du scénario', value: 'V2' }, { label: 'Prépa', value: '01/12/2026' }, { label: 'Tournage', value: 'janvier' }] } });
+test('infos projet : lignes retirées effacées du Sheet', r.ok && (v => !v.some(l => ['Version du scénario', 'Prépa', 'Tournage', 'Chef·fe décorateur·ice'].includes(l[0])) && v.some(l => l[0] === 'EPISODES'))(PV()));
+SHEETS.PARAMETRES = JSON.parse(PARAM0); delete ctx.MEMO_;
+
+// FDS : dossier FDS à côté du Sheet, dépôt par un administrateur
+r = post({ action: 'listeFds', idToken: 'lect' });
+test('FDS : dossier absent signalé', r.ok && r.dossier === false && r.files.length === 0);
+const pdfB64 = Buffer.from('%PDF-1.4 fausse FDS J3').toString('base64');
+r = post({ action: 'deposerFds', idToken: 'contrib', nom: 'FDS J3.pdf', base64: pdfB64 });
+test('FDS : dépôt refusé à un contributeur', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'deposerFds', idToken: 'admin', nom: 'notes.txt', base64: pdfB64 });
+test('FDS : seul un PDF est accepté (nom)', !r.ok && r.code === 'INVALIDE');
+r = post({ action: 'deposerFds', idToken: 'admin', nom: 'faux.pdf', base64: Buffer.from('pas un pdf').toString('base64') });
+test('FDS : seul un PDF est accepté (contenu)', !r.ok && r.code === 'INVALIDE');
+r = post({ action: 'deposerFds', idToken: 'admin', nom: 'FDS J3.pdf', base64: pdfB64 });
+const FDSDIR = ROOT.folders.find(f => f.name === 'FDS');
+test('FDS : déposée par un admin, dossier FDS créé à côté du Sheet, liste renvoyée', r.ok && r.fait === 'deposee' && FDSDIR && FDSDIR.files.length === 1 && r.files.length === 1 && r.files[0].name === 'FDS J3.pdf' && r.files[0].url && !r.files[0].lu);
+test('FDS : dépôt noté dans JOURNAL', jrn()[jrn().length - 1].ACTION === 'FDS déposée');
+file('FDS J4.pdf', 'application/pdf', FDSDIR, Buffer.from('%PDF J4'));
+r = post({ action: 'listeFds', idToken: 'lect' });
+test('FDS : liste gardée 5 minutes en cache', r.files.length === 1);
+r = post({ action: 'listeFds', idToken: 'lect', force: true });
+test('FDS : « Actualiser » relit le Drive (PDF posé directement dans le dossier)', r.files.length === 2);
+const F3 = r.files.find(f => f.name === 'FDS J3.pdf');
+r = post({ action: 'fdsPdf', idToken: 'lect', id: F3.id });
+test('FDS : PDF envoyé à un lecteur', r.ok && Buffer.from(r.base64, 'base64').toString() === '%PDF-1.4 fausse FDS J3');
+r = post({ action: 'fdsPdf', idToken: 'lect', id: PDFS[0].id });
+test('FDS : un PDF hors du dossier FDS est refusé', !r.ok && r.code === 'INTROUVABLE');
+r = post({ action: 'enregistrerFds', idToken: 'contrib', id: F3.id, maj: F3.maj, json: '{"date":"2027-01-14"}' });
+test('FDS : lecture gardée seulement par un admin', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'enregistrerFds', idToken: 'admin', id: F3.id, maj: F3.maj, json: '{"date":"2027-01-14"}' });
+test('FDS : lecture gardée dans CACHE par un admin', r.ok && r.enregistre);
+r = post({ action: 'listeFds', idToken: 'lect' });
+test('FDS : la liste dit quelle FDS est déjà lue', r.files.find(f => f.id === F3.id).lu === true);
+r = post({ action: 'fdsLues', idToken: 'lect', ids: [{ id: F3.id, maj: F3.maj }, { id: 'xxx', maj: 1 }] });
+test('FDS : lectures gardées renvoyées en une fois', r.ok && r.lues[F3.id] === '{"date":"2027-01-14"}' && Object.keys(r.lues).length === 1);
 
 // ---------- jalon 0 gardé ----------
 r = post({ action: 'lignes', idToken: 'admin' });
