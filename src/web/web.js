@@ -159,6 +159,7 @@
   async function refresh(force) {
     if (!C.SCRIPT_URL || !C.CLIENT_ID) { setMsg('Réglages manquants : CLIENT_ID et SCRIPT_URL dans config.js.', 'ko'); return; }
     if (!W.jeton) { if (W.payload) { setMsg('Connecte-toi pour mettre à jour.', 'warn', true); whenGoogle(() => initGoogle(true)); } else showLogin(W.msg); return; }
+    if (W.ecritures > 0) { W.relireApres = true; return; }   // écritures en cours : on relira après (sinon l'affichage reviendrait en arrière)
     if (W.fetching || (!force && Date.now() - W.lastFetch < 60000)) return;
     W.fetching = true; setMsg(W.payload ? 'Mise à jour depuis le Sheet…' : 'Lecture du Sheet…', 'busy');
     try {
@@ -305,7 +306,7 @@
   function publish() {
     if (W.payload) {
       const pr = params();
-      const asset = W.payload.empreinte + '.' + Object.values(W.scen).map(s => s.cle).sort().join('.');
+      const asset = W.payload.empreinte + '.' + Object.values(W.scen).map(s => s.cle).sort().join('.') + (W.rev ? '.r' + W.rev : '');
       const names = Object.values(W.scen).map(s => s.nom).sort();
       docs = {
         'meta/project': { title: pr.title || '', fields: pr.fields },
@@ -458,7 +459,7 @@
   // Administrateur : écrit directement (ou met en file d'attente), valide / refuse / corrige, annule depuis le journal.
   // Le script vérifie tout (droits, conflits, limite) ; l'app n'affiche que ce qui est permis.
   const PROP = { open: null, text: '', motif: '', avant: '', vals: {}, busy: false, err: '', ok: '', okSeq: '', liste: null, limite: null, lu: 0, lerr: '',
-    edits: {}, raisons: {}, comments: {}, conflits: {}, armed: {}, msg: {}, journal: null, jerr: '', jlu: 0, jconf: {}, jarmed: {}, jmsg: '' };
+    edits: {}, raisons: {}, comments: {}, conflits: {}, armed: {}, msg: {}, enCours: {}, journal: null, jerr: '', jlu: 0, jconf: {}, jarmed: {}, jmsg: '', jEnCours: {} };
   W.prop = PROP;
   const dep = () => lastSnap && lastSnap.dep;
   const seqColName = () => { const d = dep(); const c = d && d.columns.find(x => x.key === d.roles.seq); return c ? c.name : 'SEQUENCE'; };
@@ -530,6 +531,84 @@
     }
     return h + '</div>';
   };
+  // ---------- vitesse (A + B) : la copie locale suit les écritures, sans relire tout le Sheet ----------
+  // B : le script renvoie la cellule ou la ligne écrite ; l'app corrige sa grille et republie.
+  // A : une écriture de cellule s'affiche tout de suite ; elle est retirée si le script refuse (conflit, erreur).
+  // Les appels partent un par un, dans l'ordre ; pas de relecture complète du Sheet tant qu'il en reste.
+  W.rev = 0; W.ecritures = 0; W.relireApres = false;
+  let chaine = Promise.resolve();
+  function enchainer(f) {
+    W.ecritures++; majEcritures();
+    const p = chaine.then(f, f);
+    chaine = p.catch(() => {}).then(() => {
+      if (--W.ecritures === 0) { majEcritures(); if (W.relireApres) { W.relireApres = false; refresh(true); } }
+    });
+    return p;
+  }
+  function majEcritures() {
+    if (W.ecritures > 0) setMsg('Enregistrement dans le Sheet…' + (W.ecritures > 1 ? ' (' + W.ecritures + ')' : ''), 'busy');
+    else if (W.msgKind === 'busy' && /^Enregistrement/.test(W.msg)) setMsg('', '');
+  }
+  const grille = () => W.payload && W.payload.dep && W.payload.dep.valeurs;
+  const propre = t => String(t == null ? '' : t).replace(/\r/g, '').replace(/\s+$/, '').replace(/^\s*\n/, '');
+  const colIdx = key => Number(String(key).slice(1));
+  function lireCellule(ligne, col) { const g = grille(), r = g && g[ligne - 1]; return r && r[col] != null ? String(r[col]) : ''; }
+  // écrit dans la copie locale ; renvoie true si l'affichage change
+  function poserCellule(ligne, col, texte) {
+    const g = grille(); if (!g || !(ligne >= 1) || !(col >= 0)) return false;
+    while (g.length < ligne) g.push([]);
+    const r = g[ligne - 1]; while (r.length <= col) r.push('');
+    if (String(r[col]).trim() === String(texte).trim()) return false;
+    r[col] = texte; return true;
+  }
+  // fonds de couleur « ligne:colonne » (lignes comptées depuis 0) décalés après une insertion ou une suppression
+  function decalerFonds(idx, delta) {
+    const f = W.payload.dep.fonds; if (!f) return;
+    const out = {};
+    for (const k in f) {
+      const [r, i] = k.split(':').map(Number);
+      if (delta < 0 && r === idx) continue;
+      out[(r >= idx + (delta < 0 ? 1 : 0) ? r + delta : r) + ':' + i] = f[k];
+    }
+    W.payload.dep.fonds = out;
+  }
+  function majLocale() {
+    W.rev++;
+    put('projet', W.payload);
+    quandLibre(publish);
+  }
+  // ne pas redessiner l'écran sous les doigts de quelqu'un qui écrit (champ actif) : on attend qu'il en sorte
+  let enAttenteLibre = null;
+  function quandLibre(f) {
+    const a = document.activeElement;
+    if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { enAttenteLibre = null; return f(); }
+    const premier = !enAttenteLibre; enAttenteLibre = f;
+    if (premier) a.addEventListener('blur', () => setTimeout(() => { const g = enAttenteLibre; enAttenteLibre = null; if (g) quandLibre(g); }, 400), { once: true });
+  }
+  // B : applique ce que le script a écrit (cellule, ligne ajoutée, ligne supprimée)
+  function appliquer(rep) {
+    const g = grille(); if (!g || !rep) return false;
+    let change = false;
+    if (rep.cellule) change = poserCellule(rep.cellule.ligne, rep.cellule.col, rep.cellule.texte) || change;
+    if (rep.ligneAjoutee && rep.ligneAjoutee.valeurs) { const a = rep.ligneAjoutee.apres; g.splice(a, 0, rep.ligneAjoutee.valeurs.slice()); decalerFonds(a, 1); change = true; }
+    if (rep.ligneSupprimee) { const n = rep.ligneSupprimee; g.splice(n - 1, 1); decalerFonds(n - 1, -1); change = true; }
+    if (change) majLocale();
+    return !!(rep.cellule || rep.ligneAjoutee || rep.ligneSupprimee);
+  }
+  // A : affichage immédiat d'une cellule ; renvoie de quoi revenir en arrière
+  function essayer(ligne, col, texte) {
+    const avant = lireCellule(ligne, col);
+    if (poserCellule(ligne, col, texte)) majLocale();
+    return { ligne, col, avant, texte };
+  }
+  function revenir(e, actuel) {
+    if (!e) return;
+    // seulement si la cellule montre encore notre essai (une autre écriture a pu passer depuis)
+    if (String(lireCellule(e.ligne, e.col)).trim() !== String(e.texte).trim()) return;
+    if (poserCellule(e.ligne, e.col, actuel != null ? actuel : e.avant)) majLocale();
+  }
+  W.vitesse = { enchainer, appliquer, essayer, revenir };
+
   function ouvrir(s, mode, colKey) {
     const d = dep(); if (!d || !s) return;
     PROP.open = { seq: s.id, mode, col: colKey || '' }; PROP.err = ''; PROP.ok = ''; PROP.motif = ''; PROP.vals = {};
@@ -558,21 +637,53 @@
       if (!(PROP.vals[d.roles.seq] || '').trim()) { PROP.err = 'Indique le numéro de la nouvelle séquence.'; rerenderSeq(); return; }
       extra = Object.assign(base, { type: 'ajout', apres: seq, apresLigne: s.row, valeurs });
     } else extra = Object.assign(base, { type: 'suppression', seq, ligne: s.row });
+    if (o.mode === 'cellule') return envoyerCellule(s, o, extra, file);
     PROP.busy = true; PROP.err = ''; rerenderSeq();
     try {
-      const rep = await call('proposer', extra);
+      const rep = await enchainer(() => call('proposer', extra));
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      PROP.ok = rep.fait === 'ecrit' ? (o.mode === 'ajout' ? 'Séquence ajoutée dans le Sheet.' : o.mode === 'suppression' ? 'Séquence supprimée du Sheet.' : 'Écrit dans le Sheet. Noté dans le journal.')
+      PROP.ok = rep.fait === 'ecrit' ? (o.mode === 'ajout' ? 'Séquence ajoutée dans le Sheet.' : 'Séquence supprimée du Sheet.')
         : 'Proposition envoyée : un administrateur va la valider. Suivi dans Propositions.';
       PROP.okSeq = s.id; PROP.open = null; PROP.liste = null;
-      if (rep.fait === 'ecrit') refresh(true);
+      if (rep.fait === 'ecrit' && !appliquer(rep)) refresh(true);   // ancien script : relecture complète
     } catch (e) {
-      if (!refusal(e)) {
-        PROP.err = e.message;
-        if (e.code === 'CONFLIT' && e.rep && e.rep.actuel != null) { PROP.avant = e.rep.actuel; PROP.err += ' Texte actuel affiché ci-dessus ; ta saisie est gardée. Renvoie si elle est toujours juste.'; refresh(true); }
-      }
+      if (!refusal(e)) PROP.err = e.message;
     } finally { PROP.busy = false; rerenderSeq(); }
+  }
+  // cellule : le formulaire se ferme tout de suite ; écriture directe affichée aussitôt (A), proposition comptée aussitôt en attente
+  async function envoyerCellule(s, o, extra, file) {
+    const d = dep(), c = d.columns.find(x => x.key === o.col);
+    const direct = champ(c) === 'question' || (estAdmin() && !file);
+    const saisie = PROP.text, avant = PROP.avant, motif = PROP.motif;
+    const ess = direct ? essayer(s.row, colIdx(c.key), propre(extra.texte)) : null;
+    const tmp = direct ? null : { id: 'envoi-' + Date.now(), type: 'cellule', seq: extra.seq, colonne: c.name, email: W.email };
+    if (tmp && W.payload) { W.payload.attente = (W.payload.attente || []).concat([tmp]); renderMsg(); }
+    PROP.open = null; PROP.err = ''; PROP.okSeq = s.id;
+    PROP.ok = direct ? 'Affiché ; enregistrement dans le Sheet…' : 'Envoi de la proposition…';
+    rerenderSeq();
+    try {
+      const rep = await enchainer(() => call('proposer', extra));
+      if (setWho(rep)) publish();
+      if (W.payload && rep.attente) W.payload.attente = rep.attente;
+      if (rep.fait === 'ecrit' && !appliquer(rep) && !ess) refresh(true);
+      if (PROP.okSeq === s.id) PROP.ok = rep.fait === 'ecrit' ? 'Écrit dans le Sheet. Noté dans le journal.' : 'Proposition envoyée : un administrateur va la valider. Suivi dans Propositions.';
+      PROP.liste = null;
+    } catch (e) {
+      if (tmp && W.payload) W.payload.attente = (W.payload.attente || []).filter(x => x !== tmp);
+      const actuel = e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null;
+      revenir(ess, actuel);
+      if (!refusal(e)) {
+        // le formulaire revient avec la saisie gardée (si un autre n'a pas été ouvert entre-temps)
+        if (!PROP.open && seqCourante() && seqCourante().id === s.id) {
+          PROP.open = { seq: s.id, mode: 'cellule', col: o.col }; PROP.text = saisie; PROP.motif = motif;
+          PROP.avant = actuel != null ? actuel : avant;
+        }
+        PROP.ok = '';
+        PROP.err = e.message + (actuel != null ? ' Texte actuel affiché ci-dessus ; ta saisie est gardée. Renvoie si elle est toujours juste.' : '');
+        if (!PROP.open) PROP.ok = '⚠ Séq. ' + extra.seq + ', ' + c.name + ' : ' + e.message;
+      }
+    } finally { renderMsg(); quandLibre(rerenderSeq); }
   }
 
   // écran Propositions (#propositions)
@@ -580,7 +691,7 @@
     if (!W.peut('journal') || PROP.lbusy || !W.jeton) return;
     if (!force && PROP.liste && Date.now() - PROP.lu < 20000) return;
     PROP.lbusy = true; PROP.lerr = '';
-    try { const rep = await call('propositions'); PROP.liste = rep.propositions; PROP.limite = rep.limite; PROP.lu = Date.now(); if (setWho(rep)) publish(); majAttente(); }
+    try { await chaine; const rep = await call('propositions'); PROP.liste = rep.propositions; PROP.limite = rep.limite; PROP.lu = Date.now(); if (setWho(rep)) publish(); majAttente(); }
     catch (e) { if (!refusal(e)) PROP.lerr = e.message; }
     finally { PROP.lbusy = false; rerenderSeq(); }
   }
@@ -590,26 +701,38 @@
     renderMsg();
   }
   async function agir(action, extra, id) {
-    if (PROP.busy) return;
-    PROP.busy = true; PROP.msg[id] = ''; rerenderSeq();
+    if (PROP.enCours[id]) return;
+    const p = PROP.liste && PROP.liste.find(x => x.id === id);
+    let ess = null, ancien = null;
+    // A : une validation de cellule s'affiche tout de suite (carte « validée », texte dans la séquence)
+    if (action === 'decider' && extra.decision === 'valider' && p && p.type === 'cellule') {
+      const d = dep(), c = d && d.columns.find(x => P.fold(x.name).trim() === P.fold(p.colonne).trim());
+      const ligne = (d && d.rows.find(r => String(r.cells[d.roles.seq] || '').trim() === p.seq) || {}).row;
+      if (c && ligne && (extra.force || !PROP.conflits[id])) ess = essayer(ligne, colIdx(c.key), propre(extra.texte != null ? extra.texte : p.texte));
+      ancien = p.statut; p.statut = 'validée';
+      if (W.payload && W.payload.attente) { W.payload.attente = W.payload.attente.filter(a => a.id !== id); renderMsg(); }
+    }
+    PROP.enCours[id] = 1; PROP.msg[id] = ess || ancien ? 'Validée ; enregistrement dans le Sheet…' : ''; rerenderSeq();
     try {
-      const rep = await call(action, extra);
+      const rep = await enchainer(() => call(action, extra));
       if (rep.propositions) { PROP.liste = rep.propositions; PROP.lu = Date.now(); majAttente(); }
       delete PROP.conflits[id]; delete PROP.armed[id];
       PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le Sheet.' : 'Validée : écrite dans le Sheet.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
       if (rep.fait === 'commentee') PROP.comments[id] = '';
-      if (rep.fait === 'validee') refresh(true);
+      if (rep.fait === 'validee' && !appliquer(rep) && !ess) refresh(true);
     } catch (e) {
+      if (ancien && p) { p.statut = ancien; if (W.payload) W.payload.attente = (W.payload.attente || []).concat([{ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email }]); }
+      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
       if (!refusal(e)) {
         PROP.msg[id] = '⚠ ' + e.message;
         if (e.code === 'CONFLIT') PROP.conflits[id] = e.rep && e.rep.actuel != null ? e.rep.actuel : true;
         if (e.code === 'DEJA_DECIDE') chargerPropositions(true);
       }
-    } finally { PROP.busy = false; rerenderSeq(); }
+    } finally { delete PROP.enCours[id]; renderMsg(); quandLibre(rerenderSeq); }
   }
   const STAT = { 'en attente': 'warn', 'validée': 'ink', 'validée avec correction': 'ink', 'refusée': '', 'retirée': '' };
   function carte(p) {
-    const admin = estAdmin(), moi = p.email === W.email, att = p.statut === 'en attente', dis = PROP.busy ? ' disabled' : '';
+    const admin = estAdmin(), moi = p.email === W.email, att = p.statut === 'en attente', dis = PROP.enCours[p.id] ? ' disabled' : '';
     const conf = PROP.conflits[p.id] != null ? PROP.conflits[p.id] : p.conflit ? (p.actuel != null ? p.actuel : true) : null;
     const quoi = p.type === 'cellule' ? esc(p.colonne) : esc(p.type);
     let h = `<div class="pcard" data-pid="${esc(p.id)}"><div class="phead"><span>Séq. ${seqLink(p.seq)} · <b>${quoi}</b></span><span class="chip ${STAT[p.statut] || ''}">${esc(p.statut)}</span></div>
@@ -651,25 +774,38 @@
     if (!W.peut('journal') || PROP.jbusy || !W.jeton) return;
     if (!force && PROP.journal && Date.now() - PROP.jlu < 20000) return;
     PROP.jbusy = true; PROP.jerr = '';
-    try { const rep = await call('journal'); PROP.journal = rep.journal; PROP.jlu = Date.now(); }
+    try { await chaine; const rep = await call('journal'); PROP.journal = rep.journal; PROP.jlu = Date.now(); }
     catch (e) { if (!refusal(e)) PROP.jerr = e.message; }
     finally { PROP.jbusy = false; rerenderSeq(); }
   }
   async function annuler(n, force) {
-    if (PROP.busy) return;
-    PROP.busy = true; PROP.jmsg = ''; rerenderSeq();
-    try { const rep = await call('annuler', { n, seqColonne: seqColName(), force: !!force }); PROP.journal = rep.journal; PROP.jlu = Date.now(); delete PROP.jconf[n]; PROP.jmsg = 'Annulé : le texte d’avant est remis dans le Sheet.'; refresh(true); }
-    catch (e) { if (!refusal(e)) { PROP.jmsg = '⚠ ' + e.message; if (e.code === 'CONFLIT') PROP.jconf[n] = e.rep && e.rep.actuel != null ? e.rep.actuel : ''; } }
-    finally { PROP.busy = false; delete PROP.jarmed[n]; rerenderSeq(); }
+    if (PROP.jEnCours[n]) return;
+    const e0 = PROP.journal && PROP.journal.find(x => x.n === n);
+    let ess = null;
+    if (e0 && (force || PROP.jconf[n] == null)) {
+      const d = dep(), c = d && d.columns.find(x => P.fold(x.name).trim() === P.fold(e0.colonne || '').trim());
+      const ligne = d && (d.rows.find(r => String(r.cells[d.roles.seq] || '').trim() === String(e0.seq || '').trim()) || {}).row;
+      if (c && ligne) ess = essayer(ligne, colIdx(c.key), e0.avant || '');
+    }
+    PROP.jEnCours[n] = 1; PROP.jmsg = ess ? 'Texte d’avant affiché ; enregistrement dans le Sheet…' : ''; rerenderSeq();
+    try {
+      const rep = await enchainer(() => call('annuler', { n, seqColonne: seqColName(), force: !!force }));
+      PROP.journal = rep.journal; PROP.jlu = Date.now(); delete PROP.jconf[n]; PROP.jmsg = 'Annulé : le texte d’avant est remis dans le Sheet.';
+      if (!appliquer(rep) && !ess) refresh(true);
+    }
+    catch (e) {
+      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
+      if (!refusal(e)) { PROP.jmsg = '⚠ ' + e.message; if (e.code === 'CONFLIT') PROP.jconf[n] = e.rep && e.rep.actuel != null ? e.rep.actuel : ''; }
+    }
+    finally { delete PROP.jEnCours[n]; delete PROP.jarmed[n]; renderMsg(); quandLibre(rerenderSeq); }
   }
   const court = t => t.length > 160 ? t.slice(0, 160) + '…' : t;
   W.journalHTML = function () {
     const head = '<div class="view-title"><h1>Journal</h1><a class="btn small" href="#propositions">Propositions ›</a></div>';
     if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux contributeurs et administrateurs</h2></div>';
     if (!PROP.journal) { setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Journal indisponible' : 'Lecture du journal…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du Sheet.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
-    const dis = PROP.busy ? ' disabled' : '';
     const rows = PROP.journal.map(e => {
-      const conf = PROP.jconf[e.n];
+      const conf = PROP.jconf[e.n], dis = PROP.jEnCours[e.n] ? ' disabled' : '';
       return `<div class="li jrow" data-n="${e.n}"><span class="label">${esc(quand(e.date))}</span><span><b>${esc(e.action)}</b>${e.seq ? ' · séq. ' + seqLink(e.seq) : ''}${e.colonne && e.colonne[0] !== '(' ? ' · ' + esc(e.colonne) : ''} · <span class="hint">${esc(e.email)}</span>
         ${e.avant || e.apres ? `<br><span class="jdiff">${e.avant ? `<del>${esc(court(e.avant))}</del> ` : ''}${e.apres ? `<ins>${esc(court(e.apres))}</ins>` : ''}</span>` : ''}
         ${e.propose ? `<br><span class="hint">Texte proposé : ${esc(court(e.propose))}</span>` : ''}${e.annulePar ? `<br><span class="chip">annulé par ${esc(e.annulePar)}</span>` : ''}
@@ -679,7 +815,7 @@
     return head + `<section class="panel webpanel"><h2>${PROP.journal.length} dernières écritures</h2>
       ${PROP.jmsg ? `<p class="log${/^⚠/.test(PROP.jmsg) ? ' err' : ''}" id="jMsg" style="margin:0 0 10px">${esc(PROP.jmsg)}</p>` : ''}
       ${rows ? `<div class="list" id="jList">${rows}</div>` : '<p class="hint">Aucune écriture pour l’instant.</p>'}
-      <div class="row"><button class="btn small" type="button" data-act="webJList"${dis}>Relire</button></div>
+      <div class="row"><button class="btn small" type="button" data-act="webJList"${PROP.jbusy ? " disabled" : ""}>Relire</button></div>
       <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du Sheet. ${estAdmin() ? 'Annuler remet le texte d’avant dans la cellule, si personne ne l’a modifiée depuis ; l’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture de cellule.'}</p></section>`;
   };
 

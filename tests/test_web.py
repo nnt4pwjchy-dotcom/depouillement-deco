@@ -98,6 +98,13 @@ class Script:
         return p
     def lp(self): return {'propositions': [self.etat(p) for p in reversed(self.soum)], 'limite': 30}
     def ecrire(self, i, c, t): self.dep()[i][c] = t
+    def decaler(self, idx, delta):   # fonds « ligne:colonne » après insertion / suppression, comme le vrai Sheet
+        out = {}
+        for k, v in self.fonds.items():
+            r, c = map(int, k.split(':'))
+            if delta < 0 and r == idx: continue
+            out[f'{r + delta if r >= idx + (1 if delta < 0 else 0) else r}:{c}'] = v
+        self.fonds = out
     def j3_proposer(self, base, c):
         admin = base['role'] == 'administrateur'; t = c.get('type', 'cellule')
         ko = lambda code, m, **x: {'ok': False, 'code': code, 'message': m, **x}
@@ -116,7 +123,7 @@ class Script:
             if question or direct:
                 self.ecrire(i, k, texte)
                 n = self.jr(email=base['email'], action='réponse à une question' if question and not admin else 'modification directe', onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne=c['colonne'], avant=actuel, apres=texte, soumission='', propose='', seq=c['seq'])
-                return {**base, 'fait': 'ecrit', 'journal': n, 'attente': self.attente()}
+                return {**base, 'fait': 'ecrit', 'journal': n, 'cellule': {'ligne': i + 1, 'col': k, 'texte': texte}, 'attente': self.attente()}
             p.update(seq=c['seq'], ligne=i + 1, colonne=c['colonne'], avant=actuel, texte=texte)
         elif t == 'ajout':
             v = c['valeurs']; seq = v.get(c['seqColonne'], '').strip()
@@ -125,17 +132,17 @@ class Script:
             if direct:
                 row = [''] * len(self.dep()[0])
                 for k, x in v.items(): row[self.col(k)] = x
-                self.dep().insert(ap + 1, row)
+                self.dep().insert(ap + 1, row); self.decaler(ap + 1, 1)
                 self.jr(email=base['email'], action='séquence ajoutée', onglet='DEPOUILLEMENT', ligne=str(ap + 2), colonne='(ligne entière)', avant='', apres='\n'.join(k + ' : ' + x for k, x in v.items()), soumission='', propose='', seq=seq)
-                return {**base, 'fait': 'ecrit', 'attente': self.attente()}
+                return {**base, 'fait': 'ecrit', 'ligneAjoutee': {'apres': ap + 1, 'valeurs': row}, 'attente': self.attente()}
             p.update(type='ajout de séquence', seq=seq, ligne=ap + 2, colonne='(ligne entière)', avant='Après la séquence ' + c['apres'], texte='\n'.join(k + ' : ' + x for k, x in v.items()))
             p['donnees'].update(valeurs=v, apres=c['apres'])
         else:
             i = self.ligne(c['seq'])
             if direct:
-                del self.dep()[i]
+                del self.dep()[i]; self.decaler(i, -1)
                 self.jr(email=base['email'], action='séquence supprimée', onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne='(ligne entière)', avant='', apres='', soumission='', propose='', seq=c['seq'])
-                return {**base, 'fait': 'ecrit', 'attente': self.attente()}
+                return {**base, 'fait': 'ecrit', 'ligneSupprimee': i + 1, 'attente': self.attente()}
             p.update(type='suppression de séquence', seq=c['seq'], ligne=i + 1, colonne='(ligne entière)', avant=' / '.join(self.dep()[i]), texte='(ligne supprimée)')
         self.soum.append(p)
         return {**base, 'fait': 'propose', 'id': pid, 'attente': self.attente()}
@@ -157,18 +164,18 @@ class Script:
                 return {'ok': False, 'code': 'CONFLIT', 'message': 'La cellule a changé dans le Sheet depuis la proposition. Rien n’a été écrit.', 'actuel': actuel, 'avant': p['avant']}
             ecrit = c['texte'] if c.get('texte') is not None else p['texte']
             if ecrit.strip() != p['texte']: statut = 'validée avec correction'
-            self.ecrire(i, k, ecrit)
+            self.ecrire(i, k, ecrit); vu = {'cellule': {'ligne': i + 1, 'col': k, 'texte': ecrit}}
             self.jr(email=base['email'], action='proposition validée' + (' avec correction' if statut != 'validée' else ''), onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne=p['colonne'], avant=actuel, apres=ecrit, soumission=p['id'], propose=p['texte'], seq=p['seq'])
         elif p['type'] == 'ajout de séquence':
             ap = self.ligne(p['donnees']['apres']); row = [''] * len(self.dep()[0])
             for k, x in p['donnees']['valeurs'].items(): row[self.col(k)] = x
-            self.dep().insert(ap + 1, row); ecrit = p['texte']
+            self.dep().insert(ap + 1, row); self.decaler(ap + 1, 1); ecrit = p['texte']; vu = {'ligneAjoutee': {'apres': ap + 1, 'valeurs': row}}
             self.jr(email=base['email'], action='séquence ajoutée', onglet='DEPOUILLEMENT', ligne=str(ap + 2), colonne='(ligne entière)', avant='', apres=ecrit, soumission=p['id'], propose='', seq=p['seq'])
         else:
-            del self.dep()[self.ligne(p['seq'])]; ecrit = '(ligne supprimée)'
+            i = self.ligne(p['seq']); del self.dep()[i]; self.decaler(i, -1); ecrit = '(ligne supprimée)'; vu = {'ligneSupprimee': i + 1}
             self.jr(email=base['email'], action='séquence supprimée', onglet='DEPOUILLEMENT', ligne=str(p['ligne']), colonne='(ligne entière)', avant=p['avant'], apres='', soumission=p['id'], propose='', seq=p['seq'])
         p.update(statut=statut, decidePar=base['email'], decideLe=stamp, ecrit=ecrit)
-        return {**base, 'fait': 'validee', 'statut': statut, **self.lp()}
+        return {**base, 'fait': 'validee', 'statut': statut, **vu, **self.lp()}
     def j3_commenterProposition(self, base, c):
         p = self.trouve(c['id']); p['commentaires'] += ('\n' if p['commentaires'] else '') + base['email'] + ' : ' + c['texte']
         return {**base, 'fait': 'commentee', **self.lp()}
@@ -189,9 +196,9 @@ class Script:
         i, k = self.ligne(e['seq']), self.col(e['colonne'])
         actuel = self.dep()[i][k].strip()
         if actuel != e['apres'] and not c.get('force'): return {'ok': False, 'code': 'CONFLIT', 'message': 'La cellule a encore changé depuis. Rien n’a été annulé.', 'actuel': actuel}
-        self.ecrire(i, k, e['avant'])
+        self.ecrire(i, k, e['avant']); vu = {'cellule': {'ligne': i + 1, 'col': k, 'texte': e['avant']}}
         self.jr(email=base['email'], action='annulation', onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne=e['colonne'], avant=actuel, apres=e['avant'], soumission='J%d' % e['n'], propose='', seq=e['seq'])
-        return {**base, 'fait': 'annule', **self.lj()}
+        return {**base, 'fait': 'annule', **vu, **self.lj()}
     def photo_now(self, date):
         n = len(self.photos) + 1
         self.photos.append({'id': 'PH%dxxxxxxxxxxxxxxxxxxxx' % n, 'nom': 'depouillement-%s-abc%d.json' % (date, n), 'date': date[:10] + 'T' + date[11:13] + ':' + date[13:15], 'empreinte': 'abc%d' % n,
@@ -640,6 +647,25 @@ async def main():
         await pg.fill('#propText', 'Proposition de l’admin.'); await pg.click('#propQueue')
         ok = await wait_text(pg, '#propOk', r'Proposition envoyée')
         check('admin : peut mettre sa modification en file d’attente (test seul du critère)', ok and S.soum[-1]['email'] == 'admin@test.fr' and S.soum[-1]['statut'] == 'en attente' and cel('204', 'NOTES') == '')
+        # vitesse : affichage immédiat (A), cellule renvoyée par le script sans relecture complète (B)
+        n_projet = S.calls.count('projet'); S.delay = 2
+        await pg.click('#propOpen'); await pg.wait_for_timeout(150); await pg.select_option('#propCol', label='ACCESSOIRES'); await pg.wait_for_timeout(100)
+        await pg.fill('#propText', 'Menottes, gyrophare.'); await pg.click('#propSend'); await pg.wait_for_timeout(400)
+        check('vitesse : la modification s’affiche tout de suite, avant la réponse du script', 'gyrophare' in await pg.inner_text('.deppanel') and cel('204', 'ACCESSOIRES') == 'Menottes.' and await pg.locator('#propText').count() == 0)
+        check('vitesse : bandeau « Enregistrement dans le Sheet… » pendant l’envoi', 'Enregistrement dans le Sheet' in await pg.inner_text('#webMsg'))
+        ok = await wait_text(pg, '#propOk', r'Écrit dans le Sheet', 6000)
+        await pg.wait_for_timeout(300)
+        check('vitesse : écrit dans le Sheet, sans relire tout le Sheet après', ok and cel('204', 'ACCESSOIRES') == 'Menottes, gyrophare.' and S.calls.count('projet') == n_projet and 'gyrophare' in await pg.inner_text('.deppanel'))
+        check('vitesse : bandeau effacé une fois écrit', await pg.locator('#webMsg').is_hidden())
+        # conflit pendant l'envoi : l'affichage revient au texte réel du Sheet, la saisie est gardée
+        dep[S.ligne('204')][H.index('ACCESSOIRES')] = 'Menottes (modifié dans le Sheet).'
+        await pg.click('#propOpen'); await pg.wait_for_timeout(150); await pg.select_option('#propCol', label='ACCESSOIRES'); await pg.wait_for_timeout(100)
+        await pg.fill('#propText', 'Menottes, sirène.'); await pg.click('#propSend'); await pg.wait_for_timeout(400)
+        check('vitesse : affiché tout de suite même si le Sheet a changé entre-temps', 'sirène' in await pg.inner_text('.deppanel'))
+        ok = await wait_text(pg, '#propErr', r'changé', 6000)
+        check('vitesse : conflit → retour arrière sur le texte actuel du Sheet, saisie gardée dans le formulaire', ok and (lambda t: 'Menottes (modifié dans le Sheet).' in t and 'sirène' not in t)(await pg.evaluate("() => { const m = document.querySelector('.deppanel').cloneNode(true); m.querySelectorAll('.propzone').forEach(x => x.remove()); return m.innerText; }")) and await pg.input_value('#propText') == 'Menottes, sirène.' and cel('204', 'ACCESSOIRES') == 'Menottes (modifié dans le Sheet).')
+        S.delay = 0
+        await pg.click('[data-act=webPropClose]'); await pg.wait_for_timeout(100)
         # ajouter une séquence
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(300)
         await pg.click('[data-act=webPropAjout]'); await pg.wait_for_timeout(150)

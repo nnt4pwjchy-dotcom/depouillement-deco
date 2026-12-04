@@ -4,6 +4,16 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Vitesse après une modification (4 décembre 2026, version 9, script jalon3-2)
+
+Choix de Corentin : A + B + C.
+
+- **A · Affichage immédiat** (`src/web/web.js`, bloc « vitesse ») : une écriture de cellule (admin direct, réponse QUESTIONS, validation, annulation) est posée tout de suite dans la copie locale (`essayer`), puis confirmée ou retirée (`revenir`) selon la réponse du script ; en cas de conflit, l'affichage prend le texte réel du Sheet et le formulaire revient avec la saisie gardée. Une proposition compte tout de suite « en attente ». Ajout / suppression de séquence : pas d'affichage anticipé, correction à la réponse.
+- **B · Pas de relecture complète** : le script renvoie `cellule {ligne, col, texte}`, `ligneAjoutee {apres, valeurs}` ou `ligneSupprimee n` ; `appliquer()` corrige `W.payload.dep` (fonds décalés), incrémente `W.rev` (dans l'assetId publié) et republie. Ancien script sans ces champs : relecture complète comme avant.
+- Les appels d'écriture partent un par un (`enchainer`), le bandeau dit « Enregistrement dans le Sheet… » ; aucune relecture du Sheet tant qu'il reste des écritures (`W.relireApres`). L'écran n'est pas redessiné pendant qu'un champ est en cours de saisie (`quandLibre`).
+- **C · Script allégé** (`script/Code.gs`) : lectures d'onglets mémoïsées pendant un appel (`MEMO_`, `depChange_()` après chaque écriture du dépouillement) ; compteur d'envois du jour en cache 6 h (recompté depuis SOUMISSIONS / JOURNAL à l'expiration) ; listes Drive des scénarios et des photos en cache 5 min (pas de cache si le dossier est absent ; `testerDepuisEditeur` relit le Drive) ; alertes e-mail mises en file (propriété ALERTES) et envoyées par le déclencheur `envoyerAlertes` toutes les minutes, activé par `installerAutomatismes` (propriété ALERTES_DIFFEREES).
+- Geste à refaire après avoir collé le script : `installerAutomatismes` (3 déclencheurs), puis Nouvelle version du déploiement, puis fusion de la PR.
+
 ## Jalon 3 (4 décembre 2026) : propositions et validation
 
 **La v4 reste l'outil standard des équipes** : le jalon 3 ne touche qu'à la nouvelle app (`docs/`, `src/web/`, `script/Code.gs`).
