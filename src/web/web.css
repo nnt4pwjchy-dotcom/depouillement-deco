@@ -143,3 +143,37 @@ body.wmodal-open { overflow: hidden; }
 /* FDS : dépôt ; Écrans : cellule TELEPHONES telle qu'écrite */
 .fdsdep { cursor: pointer; }
 td.telcell { white-space: pre-line; overflow-wrap: anywhere; }
+/* jalon 4b : crayon du tableau, alerte « nom proche », Mes e-mails, demandes d'accès, imports, Excel, fiche d'intervention */
+.tabpen { display: inline-flex; align-items: center; justify-content: center; width: 32px; height: 32px; min-width: 32px; margin-left: 6px; padding: 0; border: 0; border-radius: 6px; background: var(--ink); color: #fff; cursor: pointer; vertical-align: middle; }
+.tabpen svg { width: 16px; height: 16px; }
+.tabpen:focus-visible { outline: 3px solid #9DB5F5; outline-offset: 1px; }
+@media (pointer: coarse) { .tabpen { width: 40px; height: 40px; } }
+.nomproche { margin-top: 4px; padding: 6px 8px; border-radius: 6px; background: #FFF1D6; color: #5C3300; font-size: 13px; line-height: 1.35; }
+.nomproche[hidden] { display: none; }
+.moddd input.modta { min-height: 44px; font: inherit; font-size: 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); width: 100%; box-sizing: border-box; }
+.emopt { display: flex; gap: 10px; align-items: flex-start; min-height: 44px; padding: 6px 0; cursor: pointer; }
+.emopt input { width: 22px; height: 22px; margin-top: 2px; flex: none; }
+.emopt > span { display: grid; gap: 2px; }
+.emal { border: 1px solid var(--line); border-radius: 8px; padding: 4px 12px; margin: 8px 0 0; }
+.wldem { display: grid; gap: 8px; border-top: 1px solid var(--line); padding-top: 12px; }
+.wldem textarea { min-height: 44px; font: inherit; font-size: 16px; padding: 8px 10px; border: 1px solid var(--line); border-radius: 8px; width: 100%; box-sizing: border-box; }
+#webLogin .log { font-size: 14px; }
+.dmsg { font-style: italic; overflow-wrap: anywhere; }
+.li.pers .dnom { min-height: 44px; font: inherit; font-size: 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; width: 140px; }
+.pimport { border: 2px solid #E0A800; border-radius: 10px; padding: 12px; display: grid; gap: 8px; background: #FFFBEA; }
+.pimport .btn { min-height: 44px; }
+.pimport details summary { cursor: pointer; min-height: 32px; }
+@media (min-width: 761px) { .pcols.p3 { grid-template-columns: 1fr 1fr 1fr; } }
+.xlres { margin-top: 14px; border-top: 1px solid var(--line); padding-top: 12px; display: grid; gap: 8px; }
+.xlres h3 { margin: 0; font-size: 15px; text-transform: uppercase; }
+.xllist { display: grid; gap: 8px; max-height: 60vh; overflow: auto; }
+.xlch { display: flex; gap: 10px; align-items: flex-start; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); }
+.xlch input { width: 22px; height: 22px; margin-top: 2px; flex: none; }
+.xlch > span { display: grid; gap: 6px; min-width: 0; flex: 1; }
+.xlch .pcols { display: grid; gap: 6px; }
+.xlign { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
+.xlign ul, ul.xlign { margin: 4px 0 0; padding-left: 18px; }
+.dinter .btn { min-height: 36px; }
+.needqcol { margin: 8px 0 12px; }
+.needqcol summary { cursor: pointer; }
+.needqcol ul { margin: 6px 0 0; padding-left: 0; list-style: none; }

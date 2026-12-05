@@ -1,5 +1,5 @@
-# App web (jalons 1 à 4) : src/app/ assemblé + src/web/ (connexion Google, lecture du Sheet par le script)
-#   -> docs/index.html (servi par GitHub Pages), docs/vendor/ (pdf.js, chargé à la demande).
+# App web (jalons 1 à 4b) : src/app/ assemblé + src/web/ (connexion Google, lecture du Sheet par le script)
+#   -> docs/index.html (servi par GitHub Pages), docs/vendor/ (pdf.js et SheetJS, chargés à la demande).
 # docs/config.js (CLIENT_ID, SCRIPT_URL) n'est pas écrit par le build : il garde les réglages de Corentin.
 # Usage : python3 build/build_web.py [dossier de sortie, docs/ par défaut]
 import json, shutil, sys
@@ -38,11 +38,11 @@ rep("  if (S.current && S.current.createdAt) bits.push('màj ' + new Date(S.curr
 rep("$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée publiée' : '');",
     "$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée' : '');")
 # jalon 2 : écran Personnes (#personnes, administrateurs ; rangé sous Projet / Plus)
-rep("'fds', 'projet', 'plus'].includes(h) ? h : 'recherche');", "'fds', 'projet', 'plus', 'personnes', 'propositions', 'journal'].includes(h) ? h : 'recherche');")
-rep("S.view === 'decor' ? 'decors' : S.view;", "S.view === 'decor' ? 'decors' : ['personnes', 'propositions', 'journal'].includes(S.view) ? 'projet' : S.view;")
+rep("'fds', 'projet', 'plus'].includes(h) ? h : 'recherche');", "'fds', 'projet', 'plus', 'personnes', 'propositions', 'journal', 'excel'].includes(h) ? h : 'recherche');")
+rep("S.view === 'decor' ? 'decors' : S.view;", "S.view === 'decor' ? 'decors' : ['personnes', 'propositions', 'journal', 'excel'].includes(S.view) ? 'projet' : S.view;")
 rep("function go(v) {", "// app web : accès de src/web/web.js à la vue affichée, au rendu et aux séquences\nwindow.__web.app = { view: () => S.view, render: () => render(), seqs: () => S.all || [], seqsEp: () => S.seqs || [], loadFDS: () => loadFDS() };\nfunction go(v) {")
-rep("  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }", "  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }\n  if (S.view === 'personnes') { m.innerHTML = window.__web.personnesHTML(); return; }\n  if (S.view === 'propositions') { m.innerHTML = window.__web.propositionsHTML(); return; }\n  if (S.view === 'journal') { m.innerHTML = window.__web.journalHTML(); return; }")
-rep("    ${row('projet', 'Projet', 'Informations, versions publiées, version de l’outil')}", "    ${row('projet', 'Projet', 'Connexion, source, scénarios, version de l’outil')}\n    ${window.__web.peut('journal') ? row('propositions', 'Propositions', window.__web.peut('valider') ? 'À valider, décidées' : 'En attente, décidées') + row('journal', 'Journal', 'Toutes les écritures dans le Sheet') : ''}\n    ${window.__web.peut('personnes') ? row('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle') : ''}")
+rep("  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }", "  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }\n  if (S.view === 'personnes') { m.innerHTML = window.__web.personnesHTML(); return; }\n  if (S.view === 'propositions') { m.innerHTML = window.__web.propositionsHTML(); return; }\n  if (S.view === 'journal') { m.innerHTML = window.__web.journalHTML(); return; }\n  if (S.view === 'excel') { m.innerHTML = window.__web.excelHTML(); return; }")
+rep("    ${row('projet', 'Projet', 'Informations, versions publiées, version de l’outil')}", "    ${row('projet', 'Projet', 'Connexion, source, scénarios, version de l’outil')}\n    ${window.__web.peut('journal') ? row('propositions', 'Propositions', window.__web.peut('valider') ? 'À valider, décidées' : 'En attente, décidées') + row('journal', 'Journal', 'Toutes les écritures dans le Sheet') : ''}\n    ${window.__web.peut('personnes') ? row('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle, demandes d’accès') : ''}\n    ${row('excel', 'Excel', window.__web.peut('proposerCellule') ? 'Télécharger le dépouillement, réimporter un fichier modifié' : 'Télécharger le dépouillement')}")
 # jalon 4 : un seul bouton « Modifier » (carré bleu) qui rend tous les champs permis modifiables d'un coup ;
 # en mode Modifier, tous les champs sont listés (y compris ceux du bandeau et les vides) ; bloc Questions sous le dépouillement
 rep("  const dd = c => `<dt>${esc(c.name)}</dt>", "  const dd = c => window.__web.modDD(s, c) || `<dt>${esc(c.name)}${window.__web.cellBtn(s, c)}</dt>")
@@ -79,6 +79,26 @@ rep("  if (!hasScen) S.chUnit = 'seq';", "  S.chUnit = 'seq';")
 rep("      <span class=\"chunit\"><span class=\"label\">Compter en</span><span class=\"seg\" role=\"group\" aria-label=\"Unité\"><button data-act=\"chUnit\" data-val=\"seq\" aria-pressed=\"${!pages}\">Séquences</button><button data-act=\"chUnit\" data-val=\"pages\" aria-pressed=\"${pages}\" ${hasScen ? 'title=\"Durées estimées d’après la position des intitulés dans le PDF\"' : 'disabled title=\"Disponible après l’import des PDF\"'}>Pages (estimé)</button></span></span>\n", "")
 rep("  const charHTML = !multiEp() && charList.length ?", "  const charHTML = false ?")
 rep("<span class=\"pn num\">${g.seqs.length} séq.${g.e ? ' · ' + estLabel(g.e) : ''}</span>", "<span class=\"pn num\">${g.seqs.length} séq.</span>")
+# jalon 4b : plus aucune estimation (durées en pages, personnages) dans le tableau et la liste des décors
+# (les scènes arrivent déjà sans durée ni personnages : voir snapshot() dans src/web/web.js)
+rep("${S.snap.scen ? '<th title=\"Estimé d’après la position des intitulés dans le PDF\">Pages (estimé)</th>' : ''}</tr></thead><tbody>`;", "</tr></thead><tbody>`;")
+rep("  const nCols = shown.length + 1 + (S.snap.scen ? 1 : 0);", "  const nCols = shown.length + 1;")
+rep("}).join('')}${S.snap.scen ? `<td class=\"num\">${s.scene ? esc(eighthsLabel(s.scene.eighths)) : '—'}</td>` : ''}</tr>`;", "}).join('')}</tr>`;")
+rep("  h += `<tr class=\"end\"><td colspan=\"${shown.length + 1 + (S.snap.scen ? 1 : 0)}\">", "  h += `<tr class=\"end\"><td colspan=\"${shown.length + 1}\">")
+rep(", { key: '_c', name: 'Personnages (estimé)' }];", "];")
+rep("  const pg = !!(S.snap && S.snap.scen);", "  const pg = false;")
+# jalon 4b : crayon du tableau (« Demander une modification » ; admin : écrit directement) et lien Excel
+rep("<span class=\"sw\"></span>${esc(s.label)}</td>", "<span class=\"sw\"></span>${esc(s.label)}${window.__web.crayonTab(s)}</td>")
+rep("${rows.length} / ${S.seqs.length} séquences</span></div>", "${rows.length} / ${S.seqs.length} séquences</span>${window.__web.excelLien()}</div>")
+# jalon 4b : questions comptées = onglet QUESTIONS seulement (colonnes du tableau visibles, non comptées)
+rep("${hasScen ? '' : ' Les pages seront disponibles après l’import des PDF.'}", "")   # jalon 4b : plus de pages (estimations retirées)
+rep("  const qs = L.reduce((a, s) => a + s.questions.length, 0);", "  const qs = window.__web.qOuvertes(L);")
+rep("${tile(qs, 'questions ouvertes', qs ? 'voir l’onglet Questions →' : 'colonnes Questions vides', '#questions')}", "${tile(qs, 'questions ouvertes', qs ? 'voir l’onglet Questions →' : 'aucune question ouverte', '#questions')}")
+rep("      ${qs.length ? `<div class=\"needq\"><h3>Questions ouvertes · ${qs.length}</h3><ul>${qs.map(it => item(Object.assign({}, it, { text: it.col + ' : ' + it.text }))).join('')}</ul></div>` : ''}",
+    "      ${window.__web.needQ(seqs, qs.map(it => item(Object.assign({}, it, { text: it.col + ' : ' + it.text }))))}")
+rep("    ${row('questions', 'Questions', 'Questions ouvertes du dépouillement')}", "    ${row('questions', 'Questions', window.__web.plusQ())}")
+# jalon 4b : fiche d'intervention (dossier FICHES INTERVENTION, un PDF « LIEU - DÉCOR.pdf » par décor)
+rep("${ficheLine}</div>", "${ficheLine}${window.__web.interventionHTML(d)}</div>")
 # onglet Projet : connexion, source, scénarios, appareil
 rep("<div id=\"cmp\"></div></section></div>`;", "<div id=\"cmp\"></div></section>${window.__web.projetHTML()}</div>`;")
 
@@ -109,7 +129,7 @@ assert 'window.claude.use' not in html or True
 out_dir.mkdir(parents=True, exist_ok=True)
 (out_dir / 'vendor').mkdir(exist_ok=True)
 open(out_dir / 'index.html', 'w', encoding='utf-8').write(html)
-for f in ['pdf.min.js', 'pdf.worker.min.js']:
+for f in ['pdf.min.js', 'pdf.worker.min.js', 'xlsx.full.min.js']:
     shutil.copyfile(root / 'src' / 'vendor' / f, out_dir / 'vendor' / f)
 # jalon 4 : app installable (manifeste, icônes, service worker sans cache)
 (out_dir / 'icons').mkdir(exist_ok=True)
