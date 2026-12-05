@@ -7,6 +7,10 @@
      écran « Personnes » (#personnes) pour les administrateurs : ajouter, changer de rôle, retirer.
    - Jalon 3 : propositions depuis la page séquence (✎), écrans Propositions (#propositions) et Journal (#journal),
      photos du dépouillement (dossier VERSIONS) comparées avec la version lue.
+   - Jalon 4 : un seul bouton « Modifier » par séquence (tous les champs d'un coup, un seul appel au script),
+     DATE TOURNAGE non modifiable, questions (onglet QUESTIONS, fenêtres Poser / Répondre), fiches décors et
+     remarques écrites dans le Sheet, FDS du dossier FDS (dépôt par un admin), carte « Informations du projet »
+     modifiable (admin), chargement en étapes, app installable.
    Rien n'est deviné : les cellules arrivent telles qu'affichées dans le Sheet. */
 (function () {
   'use strict';
@@ -17,11 +21,12 @@
   const P = window.DepParser;
   const RESERVED = { 'TITRE': 'title', 'EPISODES': 'episodes', "NOMBRE D'EPISODES": 'nbEpisodes', 'FILIGRANE': 'filigrane', 'DOSSIER SCENARIOS': 'dossier',
     // réglages du script (jalon 3) : pas des informations du projet
-    'LIMITE ENVOIS PAR JOUR': 'limite', 'ALERTE A CHAQUE PROPOSITION': 'alerte', 'ADRESSE APP': 'adresse' };
+    'LIMITE ENVOIS PAR JOUR': 'limite', 'ALERTE A CHAQUE PROPOSITION': 'alerte', 'ADRESSE APP': 'adresse', 'DOSSIER FDS': 'dossierFds' };
   const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ls = { get(k) { try { return localStorage.getItem('dep-web:' + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem('dep-web:' + k, v); } catch (e) {} }, del(k) { try { localStorage.removeItem('dep-web:' + k); } catch (e) {} } };
   const W = { jeton: null, email: '', role: '', droits: [], payload: null, scen: {}, scenErr: {}, scenBusy: '', lastFetch: 0, fetching: false, msg: '', msgKind: '', refused: null,
+    premiere: false, etape: { connexion: false, pret: false }, etapeScen: null,
     diag: { app: 'v' + APPV, navigateur: navigator.userAgent, evenements: [] } };
   const log = t => { W.diag.evenements.push(new Date().toLocaleTimeString('fr-FR') + ' ' + t); if (W.diag.evenements.length > 60) W.diag.evenements.shift(); };
   window.__web = W;
@@ -164,12 +169,14 @@
     W.fetching = true; setMsg(W.payload ? 'Mise à jour depuis le Sheet…' : 'Lecture du Sheet…', 'busy');
     try {
       const rep = await call('projet', { connu: W.payload ? W.payload.empreinte : '' });
-      setWho(rep); W.lastFetch = Date.now(); W.refused = null;
+      setWho(rep); W.lastFetch = Date.now(); W.refused = null; W.etape.connexion = true;
       if (rep.inchange && W.payload) { W.payload.lu = rep.lu; W.payload.attente = rep.attente || []; W.payload.photos = rep.photos || []; await put('projet', W.payload); }
       else { W.payload = rep; await put('projet', rep); }
       setMsg('', '');
       publish();
       await scenarios();
+      W.etape.pret = true; renderMsg();
+      chargerFds();
     } catch (e) {
       log('échec : ' + (e.code || '') + ' ' + e.message);
       if (!refusal(e)) setMsg(W.payload ? 'Le Sheet ne répond pas (' + e.message + '). Copie de l’appareil du ' + luLabel() + '.' : 'Le script Google ne répond pas (' + e.message + ').', 'ko', true);
@@ -241,7 +248,9 @@
     const pr = params();
     let changed = false;
     const keep = {};
+    W.etapeScen = { fait: 0, total: list.length }; renderMsg();
     for (const f of list) {
+      W.etapeScen.fait++;
       const cle = cleOf(f, pr); keep[f.id] = cle;
       if (W.scen[f.id] && W.scen[f.id].cle === cle) continue;
       try {
@@ -339,9 +348,23 @@
       hd.insertAdjacentElement('afterend', el);
     }
     const t = W.msg || W.scenBusy;
-    el.className = 'webmsg ' + (W.msg ? W.msgKind : 'busy');
-    el.hidden = !t;
-    el.innerHTML = t ? esc(t) + (!W.jeton && W.payload ? ' <button class="btn small" type="button" data-act="webLogin">Se connecter</button>' : '') : '';
+    // jalon 4 : première ouverture (rien sur l'appareil) = étapes nommées et barre qui avance
+    if (W.premiere && W.jeton && !W.etape.pret && !(W.msg && W.msgKind === 'ko')) {
+      const E = W.etape, sc = W.etapeScen || { fait: 0, total: 0 };
+      const pct = Math.min(99, Math.round((E.connexion ? 15 : 5) + (W.payload ? 35 : 0) + (sc.total ? 50 * sc.fait / sc.total : W.payload ? 25 : 0)));
+      const st = (ok, cours, lab) => `<li class="${ok ? 'ok' : cours ? 'cours' : ''}"><span aria-hidden="true">${ok ? '✓' : cours ? '◐' : '○'}</span> ${lab}</li>`;
+      const nSeq = W.payload && W.payload.dep ? Math.max(0, W.payload.dep.valeurs.length - 1) : 0;
+      el.className = 'webmsg webload'; el.hidden = false;
+      el.innerHTML = `<div class="wlhead"><b>Chargement</b><span class="num" id="webPct">${pct} %</span></div><div class="wlbar"><i style="width:${pct}%"></i></div>
+        <ul class="wlsteps">${st(E.connexion, !E.connexion, 'Connexion')}${st(!!W.payload, E.connexion && !W.payload, 'Lecture du Sheet' + (W.payload ? ' (' + nSeq + ' lignes)' : ''))}${st(false, !!W.payload, 'Scénarios' + (sc.total ? ' : ' + sc.fait + ' PDF sur ' + sc.total : ''))}${st(false, false, 'Prêt')}</ul>`;
+    } else {
+      el.className = 'webmsg ' + (W.msg ? W.msgKind : 'busy');
+      el.hidden = !t;
+      const maj = W.msgKind === 'busy' && /^Mise à jour/.test(W.msg) && W.payload && W.payload.lu ? `<span class="wlsub">Dernière mise à jour : ${esc(luLabel())}</span>` : '';
+      const ko = W.msg && W.msgKind === 'ko' && W.payload && /ne répond pas/.test(W.msg) ? ' <button class="btn small" type="button" data-act="webReload">Réessayer</button>' : '';
+      el.innerHTML = t ? `<span class="wltxt">${esc(t)}${maj}</span>` + (!W.jeton && W.payload ? ' <button class="btn small" type="button" data-act="webLogin">Se connecter</button>' : '') + ko
+        + (W.msgKind === 'busy' || !W.msg ? '<span class="wlbar ind" aria-hidden="true"><i></i></span>' : '') : '';
+    }
     // administrateurs : propositions à valider (jalon 3)
     let at = document.getElementById('webAtt');
     if (!at) { at = document.createElement('a'); at.id = 'webAtt'; at.className = 'webmsg warn webatt'; at.href = '#propositions'; el.insertAdjacentElement('afterend', at); }
@@ -364,7 +387,7 @@
       <div class="f"><span class="label">Lu le</span><span class="val">${esc(luLabel())}</span></div>
       <div class="f"><span class="label">Épisodes</span><span class="val">${esc(rule)}${pr.nbEpisodes ? ' · ' + esc(pr.nbEpisodes) + ' épisodes' : ''}</span></div>
       ${pr.filigrane ? '<div class="f"><span class="label">Filigrane</span><span class="val">retiré des PDF à la lecture</span></div>' : ''}</div>
-      <p class="hint" style="margin:10px 0 0">L’app affiche ce qui est écrit dans le Sheet. Pour mettre à jour toute l’équipe : modifier le Sheet${W.peut('proposerCellule') ? ', ou proposer une modification depuis une séquence (✎)' : ''}. L’app relit le Sheet à chaque ouverture et toutes les 5 minutes.</p>
+      <p class="hint" style="margin:10px 0 0">L’app affiche ce qui est écrit dans le Sheet. Pour mettre à jour toute l’équipe : modifier le Sheet${W.peut('proposerCellule') ? ', ou ouvrir une séquence et appuyer sur Modifier (crayon bleu)' : ''}. L’app relit le Sheet à chaque ouverture et toutes les 5 minutes.</p>
       <p class="hint" style="margin:6px 0 0">Photos du dépouillement : ${(p.photos || []).length ? (p.photos || []).length + ' dans le dossier VERSIONS du Drive (section « Version lue et photos du dépouillement » plus haut, bouton Comparer).' : 'aucune pour l’instant (une par nuit quand le dépouillement change).'}</p>
       ${W.peut('valider') ? '<div class="row"><button class="btn small" type="button" data-act="webPhoto" id="webPhotoBtn">Prendre une photo maintenant</button><span class="hint" id="webPhotoMsg"></span></div>' : ''}</section>`;
     const rows = sc.fichiers.map(f => {
@@ -380,9 +403,9 @@
     return h;
   };
   const ROLE_TXT = {
-    lecteur: 'Lecteur : tu consultes tout (dépouillement, scénarios, décors, FDS). À venir : compléter les fiches décors et envoyer des remarques.',
-    contributeur: 'Contributeur : tu consultes tout, tu proposes des modifications du dépouillement (validées par un administrateur) et tu réponds directement dans les colonnes QUESTIONS.',
-    administrateur: 'Administrateur : tu consultes tout, tu modifies directement, tu valides les propositions, tu annules depuis le journal et tu gères les personnes. À venir : déposer scénarios et FDS.'
+    lecteur: 'Lecteur : tu consultes tout (dépouillement, scénarios, décors, FDS), tu poses des questions, tu complètes les fiches décors et tu envoies des remarques.',
+    contributeur: 'Contributeur : comme un lecteur, plus : tu proposes des modifications du dépouillement et des réponses aux questions (validées par un administrateur), et tu écris les notes des fiches décors.',
+    administrateur: 'Administrateur : tu consultes tout, tu modifies directement, tu réponds directement, tu valides les propositions, tu annules depuis le journal, tu déposes les FDS, tu modifies les informations du projet et tu gères les personnes.'
   };
 
   // ---------- écran « Personnes » (administrateurs) ----------
@@ -441,9 +464,9 @@
         <div class="row"><button class="btn small" type="button" data-act="webPReload"${dis}>Relire la liste</button></div>
         <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du Sheet ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne. Le propriétaire du Sheet reste toujours administrateur, et il reste toujours au moins un administrateur.</p></section>
       <section class="panel webpanel"><h2>Les trois rôles</h2><div class="form ro">
-        <div class="f"><span class="label">Lecteur</span><span class="val">Consulte tout. À venir : compléter les fiches décors, envoyer des remarques.</span></div>
-        <div class="f"><span class="label">Contributeur</span><span class="val">Comme lecteur, plus : proposer des modifications (cellules déco, contexte, date de tournage, ajout ou suppression de séquence), validées par un administrateur ; répondre directement dans les colonnes QUESTIONS ; commenter les propositions ; voir le journal. À venir : notes de fiches.</span></div>
-        <div class="f"><span class="label">Administrateur</span><span class="val">Tout, plus : modifier directement, valider / corriger / refuser les propositions, annuler depuis le journal, personnes et rôles. À venir : colonnes, dépôt des scénarios et FDS, projets.</span></div></div></section></div>`;
+        <div class="f"><span class="label">Lecteur</span><span class="val">Consulte tout, pose des questions, complète les fiches décors (sauf les notes), envoie des remarques.</span></div>
+        <div class="f"><span class="label">Contributeur</span><span class="val">Comme lecteur, plus : proposer des modifications (cellules déco, contexte, ajout ou suppression de séquence) et des réponses aux questions, validées par un administrateur ; notes des fiches décors ; commenter les propositions ; voir le journal. La date de tournage vient des FDS : personne ne la modifie dans l’app.</span></div>
+        <div class="f"><span class="label">Administrateur</span><span class="val">Tout, plus : modifier et répondre directement, valider / corriger / refuser les propositions, annuler depuis le journal, déposer les FDS, informations du projet, personnes et rôles. À venir : colonnes, dépôt des scénarios, projets.</span></div></div></section></div>`;
   };
   document.addEventListener('input', e => {
     const t = e.target;
@@ -464,15 +487,15 @@
   const dep = () => lastSnap && lastSnap.dep;
   const seqColName = () => { const d = dep(); const c = d && d.columns.find(x => x.key === d.roles.seq); return c ? c.name : 'SEQUENCE'; };
   const seqText = s => { const d = dep(); return d && s.cells ? String(s.cells[d.roles.seq] || '').trim() : ''; };
-  // nature d'une colonne : contexte (rôle connu), date de tournage, question (réponse directe), cellule déco ; le numéro ne se propose pas
+  // nature d'une colonne : contexte (rôle connu), date de tournage (jamais modifiable : elle vient des FDS), cellule déco
+  // (colonnes QUESTIONS comprises) ; le numéro de séquence ne se modifie pas
   function champ(c) {
     const d = dep(); if (!d || c.key === d.roles.seq) return null;
-    if (/question/i.test(c.name)) return 'question';
     if (c.role === 'tournage') return 'tournage';
     return c.role ? 'contexte' : 'cellule';
   }
-  const DROIT = { cellule: 'proposerCellule', contexte: 'proposerContexte', tournage: 'proposerDateTournage', question: 'repondreQuestion' };
-  const peutCol = c => { const k = champ(c); return !!k && W.peut(DROIT[k]); };
+  const DROIT = { cellule: 'proposerCellule', contexte: 'proposerContexte' };
+  const peutCol = c => { const k = champ(c); return !!k && !!DROIT[k] && W.peut(DROIT[k]); };
   const estAdmin = () => W.peut('valider');
   const attenteDe = seq => ((W.payload && W.payload.attente) || []).filter(a => a.seq === seq);
   const seqOf = label => { const A = W.app && W.app.seqs ? W.app.seqs() : []; return A.find(s => seqText(s) === label) || A.find(s => s.label === label); };
@@ -481,53 +504,42 @@
   const bloc = (t, cls) => `<div class="ptxt ${cls || ''}">${t ? esc(t) : '<span class="hint">(vide)</span>'}</div>`;
   const rerenderSeq = () => { const A = W.app; if (A && ['seq', 'propositions', 'journal', 'projet', 'plus'].indexOf(A.view()) >= 0) A.render(); };
 
-  // bouton ✎ à côté de chaque champ de la page séquence
+  // à côté du nom d'un champ (page séquence) : une proposition en attente est signalée (plus de crayon par champ au jalon 4)
   W.cellBtn = function (s, c) {
-    if (!s.cells || !peutCol(c)) return '';
-    const lab = champ(c) === 'question' ? 'Répondre' : estAdmin() ? 'Modifier' : 'Proposer une modification';
+    if (!s.cells || !dep()) return '';
     const att = attenteDe(seqText(s)).some(a => a.colonne === c.name.replace(/\s+/g, ' ').trim());
-    return `${att ? ' <span class="chip warn">proposition en attente</span>' : ''} <button class="btn small propbtn" type="button" data-act="webPropOpen" data-col="${esc(c.key)}" aria-label="${esc(lab + ' : ' + c.name)}" title="${esc(lab)}">✎</button>`;
+    return att ? ' <span class="chip warn">proposition en attente</span>' : '';
   };
-  // panneau sous le dépouillement de la page séquence
+  // sous le dépouillement de la page séquence : propositions en attente ; en mode Modifier, ajouter / supprimer la séquence
   W.seqHTML = function (s) {
     if (!s.cells || !dep()) return '';
-    const d = dep(), cols = d.columns.filter(peutCol), seq = seqText(s);
+    const d = dep(), seq = seqText(s);
     const peutSeq = W.peut('proposerSequence');
-    if (!cols.length && !peutSeq) return '';
-    const att = attenteDe(seq);
+    const att = attenteDe(seq).filter(a => a.type !== 'réponse à une question');
     const o = PROP.open && PROP.open.seq === s.id ? PROP.open : null;
+    const enMod = MOD && MOD.seq === s.id;
+    if (!att.length && !(PROP.ok && PROP.okSeq === s.id) && !o && !(enMod && peutSeq)) return '';
     let h = `<div class="propzone" id="propZone">`;
     if (att.length) h += `<p class="hint" style="margin:0 0 8px"><span class="chip warn">${att.length} en attente</span> ${att.map(a => esc(a.type === 'cellule' ? a.colonne : a.type) + ' (' + esc(a.email) + ')').join(' · ')} · <a href="#propositions">voir</a></p>`;
     if (PROP.ok && PROP.okSeq === s.id) h += `<p class="log" id="propOk" style="margin:0 0 8px">${esc(PROP.ok)}</p>`;
     if (!o) {
-      h += `<div class="row">${cols.length ? `<button class="btn small primary" type="button" data-act="webPropOpen" id="propOpen">${estAdmin() ? 'Modifier une cellule' : 'Proposer une modification'}</button>` : ''}
-        ${peutSeq ? `<button class="btn small" type="button" data-act="webPropAjout">${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après</button><button class="btn small" type="button" data-act="webPropSuppr">${estAdmin() ? 'Supprimer' : 'Proposer la suppression de'} cette séquence</button>` : ''}</div>`;
+      if (enMod && peutSeq) h += `<div class="row"><button class="btn small" type="button" data-act="webPropAjout">${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après</button><button class="btn small" type="button" data-act="webPropSuppr">${estAdmin() ? 'Supprimer' : 'Proposer la suppression de'} cette séquence</button></div>`;
       return h + '</div>';
     }
     const dis = PROP.busy ? ' disabled' : '';
     const err = PROP.err ? `<p class="log err" id="propErr" style="margin:8px 0 0">${esc(PROP.err)}</p>` : '';
     const motif = `<label class="pl"><span class="label">Motif (facultatif)</span><input id="propMotif" value="${esc(PROP.motif)}" placeholder="Pourquoi ce changement ?" autocomplete="off"></label>`;
-    const envoi = (lab1, lab2) => `<div class="row"><button class="btn primary" type="button" data-act="webPropSend" id="propSend"${dis}>${lab1}</button>${lab2 ? `<button class="btn" type="button" data-act="webPropSend" data-file="1" id="propQueue"${dis}>${lab2}</button>` : ''}<button class="btn" type="button" data-act="webPropClose"${dis}>Annuler</button>${PROP.busy ? '<span class="hint">Envoi au Sheet…</span>' : ''}</div>`;
-    if (o.mode === 'cellule') {
-      const c = d.columns.find(x => x.key === o.col) || cols[0];
-      const k = champ(c);
-      h += `<div class="propform"><h3>${k === 'question' ? 'Répondre' : estAdmin() ? 'Modifier' : 'Proposer une modification'} · Séq. ${esc(seq || s.label)}</h3>
-        <label class="pl"><span class="label">Colonne</span><select id="propCol"${dis}>${cols.map(x => `<option value="${esc(x.key)}"${x.key === c.key ? ' selected' : ''}>${esc(x.name)}${/question/i.test(x.name) ? ' (réponse directe)' : ''}</option>`).join('')}</select></label>
-        <div class="pl"><span class="label">Texte actuel dans le Sheet</span>${bloc(PROP.avant)}</div>
-        <label class="pl"><span class="label">${k === 'question' ? 'Texte de la cellule avec ta réponse' : 'Nouveau texte (écrit tel quel)'}</span><textarea id="propText" rows="4"${dis}>${esc(PROP.text)}</textarea></label>
-        ${k === 'question' ? '<p class="hint" style="margin:0">Colonne QUESTIONS : ta réponse est écrite tout de suite dans le Sheet, sans validation. Un administrateur peut l’annuler depuis le journal.</p>' : motif}
-        ${err}${k === 'question' ? envoi(estAdmin() ? 'Écrire dans le Sheet' : 'Écrire la réponse') : estAdmin() ? envoi('Écrire dans le Sheet', 'Mettre en file d’attente') : envoi('Envoyer la proposition')}
-        ${k !== 'question' && !estAdmin() ? '<p class="hint" style="margin:6px 0 0">Un administrateur validera, corrigera ou refusera. Rien n’est écrit dans le Sheet avant.</p>' : ''}</div>`;
-    } else if (o.mode === 'ajout') {
+    const envoi = lab1 => `<div class="row"><button class="btn primary" type="button" data-act="webPropSend" id="propSend"${dis}>${lab1}</button><button class="btn" type="button" data-act="webPropClose"${dis}>Annuler</button>${PROP.busy ? '<span class="hint">Envoi au Sheet…</span>' : ''}</div>`;
+    if (o.mode === 'ajout') {
       h += `<div class="propform"><h3>${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après la séq. ${esc(seq || s.label)}</h3>
-        <p class="hint" style="margin:0">Remplis ce qui est connu ; le reste se complète ensuite. La ligne est insérée sans couleur de fond (à colorer dans le Sheet).</p>
-        <div class="pgrid">${d.columns.map(c => `<label class="pl"><span class="label">${esc(c.name)}${c.key === d.roles.seq ? ' *' : ''}</span><textarea rows="1" data-pv="${esc(c.key)}"${dis}>${esc(PROP.vals[c.key] || '')}</textarea></label>`).join('')}</div>
-        ${motif}${err}${estAdmin() ? envoi('Ajouter dans le Sheet', 'Mettre en file d’attente') : envoi('Envoyer la proposition')}</div>`;
+        <p class="hint" style="margin:0">Remplis ce qui est connu ; le reste se complète ensuite. La ligne est insérée sans couleur de fond (à colorer dans le Sheet). La date de tournage vient des FDS.</p>
+        <div class="pgrid">${d.columns.filter(c => c.role !== 'tournage').map(c => `<label class="pl"><span class="label">${esc(c.name)}${c.key === d.roles.seq ? ' *' : ''}</span><textarea rows="1" data-pv="${esc(c.key)}"${dis}>${esc(PROP.vals[c.key] || '')}</textarea></label>`).join('')}</div>
+        ${motif}${err}${estAdmin() ? envoi('Ajouter dans le Sheet') : envoi('Envoyer la proposition')}</div>`;
     } else {
       const resume = d.columns.filter(c => s.cells[c.key]).map(c => c.name + ' : ' + s.cells[c.key]).join('\n');
       h += `<div class="propform"><h3>${estAdmin() ? 'Supprimer' : 'Proposer la suppression de'} la séq. ${esc(seq || s.label)}</h3>
         <div class="pl"><span class="label">Ligne ${s.row || ''} du Sheet</span>${bloc(resume)}</div>${motif}${err}
-        ${estAdmin() ? envoi('Supprimer la ligne du Sheet', 'Mettre en file d’attente') : envoi('Envoyer la proposition')}</div>`;
+        ${estAdmin() ? envoi('Supprimer la ligne du Sheet') : envoi('Envoyer la proposition')}</div>`;
     }
     return h + '</div>';
   };
@@ -612,32 +624,23 @@
   function ouvrir(s, mode, colKey) {
     const d = dep(); if (!d || !s) return;
     PROP.open = { seq: s.id, mode, col: colKey || '' }; PROP.err = ''; PROP.ok = ''; PROP.motif = ''; PROP.vals = {};
-    if (mode === 'cellule') {
-      const cols = d.columns.filter(peutCol);
-      const c = cols.find(x => x.key === colKey) || cols[0];
-      PROP.open.col = c ? c.key : '';
-      PROP.avant = c ? String(s.cells[c.key] || '') : ''; PROP.text = PROP.avant;
-    }
+    MOD = null;   // le formulaire d'ajout / suppression remplace le mode Modifier (un seul bouton d'envoi à l'écran)
     rerenderSeq();
-    setTimeout(() => { const el = document.getElementById(mode === 'cellule' ? 'propText' : mode === 'ajout' ? 'propZone' : 'propMotif'); if (el) { el.scrollIntoView({ block: 'center' }); if (el.focus && mode === 'cellule') el.focus(); } }, 0);
+    setTimeout(() => { const el = document.getElementById(mode === 'ajout' ? 'propZone' : 'propMotif'); if (el) el.scrollIntoView({ block: 'center' }); }, 0);
   }
   const seqCourante = () => { const A = W.app; if (!A || A.view() !== 'seq') return null; const h = (location.hash || '').slice(1); return (A.seqs() || []).find(s => s.hash === h) || null; };
-  async function envoyer(file) {
+  // ajout ou suppression d'une séquence (depuis le mode Modifier)
+  async function envoyer() {
     const s = seqCourante(), d = dep(), o = PROP.open;
     if (!s || !d || !o || PROP.busy) return;
-    const seq = seqText(s), base = { seqColonne: seqColName(), motif: PROP.motif, file: !!file };
+    const seq = seqText(s), base = { seqColonne: seqColName(), motif: PROP.motif };
     let extra;
-    if (o.mode === 'cellule') {
-      const c = d.columns.find(x => x.key === o.col); if (!c) return;
-      if (PROP.text.trim() === PROP.avant.trim()) { PROP.err = 'Le texte n’a pas changé.'; rerenderSeq(); return; }
-      extra = Object.assign(base, { type: 'cellule', seq, ligne: s.row, colonne: c.name, champ: champ(c) === 'question' ? 'cellule' : champ(c), avant: PROP.avant, texte: PROP.text });
-    } else if (o.mode === 'ajout') {
+    if (o.mode === 'ajout') {
       const valeurs = {};
       d.columns.forEach(c => { if ((PROP.vals[c.key] || '').trim()) valeurs[c.name] = PROP.vals[c.key]; });
       if (!(PROP.vals[d.roles.seq] || '').trim()) { PROP.err = 'Indique le numéro de la nouvelle séquence.'; rerenderSeq(); return; }
       extra = Object.assign(base, { type: 'ajout', apres: seq, apresLigne: s.row, valeurs });
     } else extra = Object.assign(base, { type: 'suppression', seq, ligne: s.row });
-    if (o.mode === 'cellule') return envoyerCellule(s, o, extra, file);
     PROP.busy = true; PROP.err = ''; rerenderSeq();
     try {
       const rep = await enchainer(() => call('proposer', extra));
@@ -645,47 +648,12 @@
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
       PROP.ok = rep.fait === 'ecrit' ? (o.mode === 'ajout' ? 'Séquence ajoutée dans le Sheet.' : 'Séquence supprimée du Sheet.')
         : 'Proposition envoyée : un administrateur va la valider. Suivi dans Propositions.';
-      PROP.okSeq = s.id; PROP.open = null; PROP.liste = null;
+      PROP.okSeq = s.id; PROP.open = null; PROP.liste = null; MOD = null;
       if (rep.fait === 'ecrit' && !appliquer(rep)) refresh(true);   // ancien script : relecture complète
     } catch (e) {
       if (!refusal(e)) PROP.err = e.message;
     } finally { PROP.busy = false; rerenderSeq(); }
   }
-  // cellule : le formulaire se ferme tout de suite ; écriture directe affichée aussitôt (A), proposition comptée aussitôt en attente
-  async function envoyerCellule(s, o, extra, file) {
-    const d = dep(), c = d.columns.find(x => x.key === o.col);
-    const direct = champ(c) === 'question' || (estAdmin() && !file);
-    const saisie = PROP.text, avant = PROP.avant, motif = PROP.motif;
-    const ess = direct ? essayer(s.row, colIdx(c.key), propre(extra.texte)) : null;
-    const tmp = direct ? null : { id: 'envoi-' + Date.now(), type: 'cellule', seq: extra.seq, colonne: c.name, email: W.email };
-    if (tmp && W.payload) { W.payload.attente = (W.payload.attente || []).concat([tmp]); renderMsg(); }
-    PROP.open = null; PROP.err = ''; PROP.okSeq = s.id;
-    PROP.ok = direct ? 'Affiché ; enregistrement dans le Sheet…' : 'Envoi de la proposition…';
-    rerenderSeq();
-    try {
-      const rep = await enchainer(() => call('proposer', extra));
-      if (setWho(rep)) publish();
-      if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      if (rep.fait === 'ecrit' && !appliquer(rep) && !ess) refresh(true);
-      if (PROP.okSeq === s.id) PROP.ok = rep.fait === 'ecrit' ? 'Écrit dans le Sheet. Noté dans le journal.' : 'Proposition envoyée : un administrateur va la valider. Suivi dans Propositions.';
-      PROP.liste = null;
-    } catch (e) {
-      if (tmp && W.payload) W.payload.attente = (W.payload.attente || []).filter(x => x !== tmp);
-      const actuel = e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null;
-      revenir(ess, actuel);
-      if (!refusal(e)) {
-        // le formulaire revient avec la saisie gardée (si un autre n'a pas été ouvert entre-temps)
-        if (!PROP.open && seqCourante() && seqCourante().id === s.id) {
-          PROP.open = { seq: s.id, mode: 'cellule', col: o.col }; PROP.text = saisie; PROP.motif = motif;
-          PROP.avant = actuel != null ? actuel : avant;
-        }
-        PROP.ok = '';
-        PROP.err = e.message + (actuel != null ? ' Texte actuel affiché ci-dessus ; ta saisie est gardée. Renvoie si elle est toujours juste.' : '');
-        if (!PROP.open) PROP.ok = '⚠ Séq. ' + extra.seq + ', ' + c.name + ' : ' + e.message;
-      }
-    } finally { renderMsg(); quandLibre(rerenderSeq); }
-  }
-
   // écran Propositions (#propositions)
   async function chargerPropositions(force) {
     if (!W.peut('journal') || PROP.lbusy || !W.jeton) return;
@@ -697,7 +665,7 @@
   }
   function majAttente() {
     if (!W.payload || !PROP.liste) return;
-    W.payload.attente = PROP.liste.filter(p => p.statut === 'en attente').map(p => ({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email }));
+    W.payload.attente = PROP.liste.filter(p => p.statut === 'en attente').map(p => ({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email, question: p.donnees && p.donnees.question }));
     renderMsg();
   }
   async function agir(action, extra, id) {
@@ -716,6 +684,7 @@
     try {
       const rep = await enchainer(() => call(action, extra));
       if (rep.propositions) { PROP.liste = rep.propositions; PROP.lu = Date.now(); majAttente(); }
+      if (rep.questions && W.payload) { W.payload.questions = rep.questions; put('projet', W.payload); }
       delete PROP.conflits[id]; delete PROP.armed[id];
       PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le Sheet.' : 'Validée : écrite dans le Sheet.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
       if (rep.fait === 'commentee') PROP.comments[id] = '';
@@ -734,19 +703,21 @@
   function carte(p) {
     const admin = estAdmin(), moi = p.email === W.email, att = p.statut === 'en attente', dis = PROP.enCours[p.id] ? ' disabled' : '';
     const conf = PROP.conflits[p.id] != null ? PROP.conflits[p.id] : p.conflit ? (p.actuel != null ? p.actuel : true) : null;
-    const quoi = p.type === 'cellule' ? esc(p.colonne) : esc(p.type);
+    const rq = p.type === 'réponse à une question', cel = p.type === 'cellule' || rq;
+    const quoi = p.type === 'cellule' ? esc(p.colonne) : rq ? 'Réponse à une question' : esc(p.type);
     let h = `<div class="pcard" data-pid="${esc(p.id)}"><div class="phead"><span>Séq. ${seqLink(p.seq)} · <b>${quoi}</b></span><span class="chip ${STAT[p.statut] || ''}">${esc(p.statut)}</span></div>
       <p class="hint" style="margin:4px 0 0">${esc(p.email)} · ${esc(quand(p.date))}${p.motif ? ' · motif : ' + esc(p.motif) : ''}${p.decidePar ? ' · décidé par ' + esc(p.decidePar) + (p.decideLe ? ' le ' + esc(quand(p.decideLe)) : '') : ''}</p>`;
-    if (p.type === 'cellule') {
-      h += `<div class="pcols"><div><span class="label">Avant (au moment de la proposition)</span>${bloc(p.avant)}</div><div><span class="label">Proposé</span>${bloc(p.texte, 'new')}</div></div>`;
+    if (rq) h += `<div><span class="label">Question</span>${bloc(p.question || p.colonne.replace(/^Question : /, ''))}</div>`;
+    if (cel) {
+      h += `<div class="pcols"><div><span class="label">${rq ? 'Réponse actuelle' : 'Avant (au moment de la proposition)'}</span>${bloc(p.avant)}</div><div><span class="label">${rq ? 'Réponse proposée' : 'Proposé'}</span>${bloc(p.texte, 'new')}</div></div>`;
       if (p.ecrit && p.ecrit !== p.texte) h += `<div><span class="label">Écrit après correction</span>${bloc(p.ecrit, 'new')}</div>`;
     } else h += `<div><span class="label">${p.type === 'ajout de séquence' ? esc(p.avant) : 'Ligne à supprimer'}</span>${bloc(p.type === 'ajout de séquence' ? p.texte : p.avant, p.type === 'ajout de séquence' ? 'new' : '')}</div>`;
-    if (att && conf != null) h += `<div class="ecartbox pconf" role="note"><b>⚠ Conflit</b> <span>${esc(p.conflit || 'Le Sheet a changé depuis la proposition.')}</span>${conf !== true ? `<span class="label" style="display:block;margin-top:6px">Texte actuel dans le Sheet</span>${bloc(conf)}` : ''}</div>`;
+    if (att && conf != null) h += `<div class="ecartbox pconf" role="note"><b>⚠ Conflit</b> <span>${esc(p.conflit || 'Le Sheet a changé depuis la proposition.')}</span>${conf !== true ? `<span class="label" style="display:block;margin-top:6px">État actuel de la cellule</span>${bloc(conf)}` : ''}</div>`;
     if (p.commentaires) h += `<div class="pcom">${p.commentaires.split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>`;
     if (PROP.msg[p.id]) h += `<p class="log${/^⚠/.test(PROP.msg[p.id]) ? ' err' : ''}" style="margin:8px 0 0">${esc(PROP.msg[p.id])}</p>`;
     if (att && admin) {
       const val = PROP.edits[p.id] != null ? PROP.edits[p.id] : p.texte;
-      if (p.type === 'cellule') h += `<label class="pl"><span class="label">Texte à écrire (corrigeable)</span><textarea rows="3" data-pedit="${esc(p.id)}"${dis}>${esc(val)}</textarea></label>`;
+      if (cel) h += `<label class="pl"><span class="label">Texte à écrire (corrigeable)</span><textarea rows="3" data-pedit="${esc(p.id)}"${dis}>${esc(val)}</textarea></label>`;
       h += `<label class="pl"><span class="label">Raison (facultatif, gardée dans les commentaires)</span><input data-praison="${esc(p.id)}" value="${esc(PROP.raisons[p.id] || '')}" autocomplete="off"></label>
         <div class="row"><button class="btn primary" type="button" data-act="webPValider" data-id="${esc(p.id)}"${dis}>Valider</button>
         ${conf != null ? `<button class="btn" type="button" data-act="webPForcer" data-id="${esc(p.id)}"${dis}>${PROP.armed[p.id] ? 'Confirmer : écrire quand même' : 'Valider quand même'}</button>` : ''}
@@ -765,7 +736,7 @@
     return head + `<div class="grid2" style="grid-template-columns:1fr">
       <section class="panel webpanel"><h2>${admin ? 'À valider' : 'En attente'} · ${att.length}</h2>
         ${att.length ? `<div class="plist" id="pAtt">${att.map(carte).join('')}</div>` : '<p class="hint" style="margin:0">Aucune proposition en attente.</p>'}
-        <div class="row"><button class="btn small" type="button" data-act="webPList"${PROP.busy ? ' disabled' : ''}>Relire</button><span class="hint">${admin ? 'Valider écrit le texte tel quel dans la cellule du Sheet et le note dans JOURNAL. Si la cellule a changé depuis la proposition, rien n’est écrit : un conflit s’affiche.' : 'Pour proposer : ouvre une séquence, bouton ✎ à côté d’un champ.' + (PROP.limite != null ? ' Limite : ' + PROP.limite + ' envois par jour.' : '')}</span></div></section>
+        <div class="row"><button class="btn small" type="button" data-act="webPList"${PROP.busy ? ' disabled' : ''}>Relire</button><span class="hint">${admin ? 'Valider écrit le texte tel quel dans la cellule du Sheet et le note dans JOURNAL. Si la cellule a changé depuis la proposition, rien n’est écrit : un conflit s’affiche.' : 'Pour proposer : ouvre une séquence, bouton Modifier (crayon bleu).' + (PROP.limite != null ? ' Limite : ' + PROP.limite + ' envois par jour.' : '')}</span></div></section>
       <section class="panel webpanel"><h2>Décidées récemment</h2>${faites.length ? `<details${faites.length < 6 ? ' open' : ''}><summary class="hint">${faites.length} proposition${faites.length > 1 ? 's' : ''}</summary><div class="plist">${faites.slice(0, 60).map(carte).join('')}</div></details>` : '<p class="hint" style="margin:0">Rien pour l’instant.</p>'}</section></div>`;
   };
 
@@ -828,18 +799,14 @@
     else if (t.dataset && t.dataset.praison) PROP.raisons[t.dataset.praison] = t.value;
     else if (t.dataset && t.dataset.pcom) PROP.comments[t.dataset.pcom] = t.value;
   });
-  document.addEventListener('change', e => {
-    if (e.target.id === 'propCol') { const s = seqCourante(); if (s) ouvrir(s, 'cellule', e.target.value); }
-  });
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act^="webP"],[data-act^="webJ"]'); if (!b) return;
     const a = b.dataset.act, id = b.dataset.id;
     const p = id && PROP.liste ? PROP.liste.find(x => x.id === id) : null;
-    if (a === 'webPropOpen') ouvrir(seqCourante(), 'cellule', b.dataset.col);
-    else if (a === 'webPropAjout') ouvrir(seqCourante(), 'ajout');
+    if (a === 'webPropAjout') ouvrir(seqCourante(), 'ajout');
     else if (a === 'webPropSuppr') ouvrir(seqCourante(), 'suppression');
     else if (a === 'webPropClose') { PROP.open = null; PROP.err = ''; rerenderSeq(); }
-    else if (a === 'webPropSend') envoyer(!!b.dataset.file);
+    else if (a === 'webPropSend') envoyer();
     else if (a === 'webPList') { PROP.msg = {}; chargerPropositions(true); }
     else if (a === 'webPValider' && p) agir('decider', { id, decision: 'valider', texte: PROP.edits[id] != null ? PROP.edits[id] : undefined, raison: PROP.raisons[id] || '' }, id);
     else if (a === 'webPForcer' && p) {
@@ -897,6 +864,389 @@
     }
   });
 
+  // =====================================================================================
+  // Jalon 4
+  // =====================================================================================
+  const toastQ = [];
+  function toast(t, kind) {
+    let el = document.getElementById('webToast');
+    if (!el) { el = document.createElement('div'); el.id = 'webToast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.className = 'webtoast ' + (kind || 'ok'); el.innerHTML = t; el.hidden = false;
+    clearTimeout(toastQ[0]); toastQ[0] = setTimeout(() => { el.hidden = true; }, 4000);
+  }
+  W.toast = toast;
+  const crayon = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
+
+  // ---------- page séquence : un seul bouton « Modifier » (maquettes M1 validées le 04/12/2026) ----------
+  // Tous les champs permis deviennent modifiables d'un coup ; rien n'est envoyé avant le bouton du bas.
+  // Administrateur : « Écrire dans le Sheet » (direct) ; contributeur : « Envoyer » (une proposition par champ).
+  // Tout part en un seul appel (proposerLot). DATE TOURNAGE et numéro de séquence : lecture seule.
+  let MOD = null;
+  W.mod = () => MOD;
+  const enModSeq = s => !!(MOD && s && s.cells && MOD.seq === s.id);
+  W.enModSeq = enModSeq;
+  W.enMod = (s, c) => enModSeq(s) && !!c;
+  const modCols = () => { const d = dep(); return d ? d.columns.filter(peutCol) : []; };
+  W.modBtn = function (s) {
+    if (!s || !s.cells || !modCols().length || enModSeq(s)) return '';
+    return `<button class="btn modbtn" type="button" data-act="webModOn" id="modOn" aria-label="Modifier cette séquence" title="Modifier">${crayon}</button>`;
+  };
+  function modOuvrir(s) {
+    if (!s || !s.cells) return;
+    const avant = {}; modCols().forEach(c => { avant[c.key] = String(s.cells[c.key] || ''); });
+    MOD = { seq: s.id, avant, vals: Object.assign({}, avant), motif: '', err: '', conflits: {} };
+    PROP.open = null; PROP.ok = '';
+    rerenderSeq();
+    setTimeout(() => { const t = document.querySelector('.deppanel textarea[data-mod]'); if (t) { t.closest('.deppanel').scrollIntoView({ block: 'start' }); } }, 0);
+  }
+  const modChanges = () => MOD ? Object.keys(MOD.vals).filter(k => propre(MOD.vals[k]) !== propre(MOD.avant[k])) : [];
+  W.modDD = function (s, c) {
+    if (!enModSeq(s)) return '';
+    const k = champ(c), d = dep();
+    const ro = (txt, note) => `<dt>${esc(c.name)}${note ? ` <span class="modnote">· ${note}</span>` : ''}</dt><dd class="modro">${txt ? esc(txt) : '<span class="hint">(vide)</span>'}</dd>`;
+    if (!k) return ro(s.cells[c.key], 'non modifiable ici');
+    if (k === 'tournage') return ro(s.cells[c.key], 'vient des FDS');
+    if (!peutCol(c)) return ro(s.cells[c.key], 'réservé aux administrateurs');
+    const v = MOD.vals[c.key] != null ? MOD.vals[c.key] : String(s.cells[c.key] || ''), av = MOD.avant[c.key] || '';
+    const ch = propre(v) !== propre(av), conf = MOD.conflits[c.key];
+    const rows = Math.min(8, Math.max(1, Math.ceil(v.length / 60), v.split('\n').length));
+    return `<dt>${esc(c.name)}<span class="modtag" data-modtag="${esc(c.key)}"${ch ? '' : ' hidden'}> · modifié</span>${conf ? ' <span class="chip warn">conflit</span>' : ''}</dt>
+      <dd class="moddd${d && c.key === d.roles.action ? ' act' : ''}"><textarea class="modta" data-mod="${esc(c.key)}" rows="${rows}" aria-label="${esc(c.name)}">${esc(v)}</textarea>
+      <div class="modavant" data-modavant="${esc(c.key)}"${ch ? '' : ' hidden'}>Avant : ${av ? esc(av) : '(vide)'}${!estAdmin() ? ' · sera proposé' : ''}</div></dd>`;
+  };
+  function modBarTxt() {
+    const n = modChanges().length;
+    return n ? n + (estAdmin() ? ' champ' + (n > 1 ? 's' : '') + ' modifié' + (n > 1 ? 's' : '') : ' proposition' + (n > 1 ? 's' : '')) : 'Aucun champ modifié';
+  }
+  W.modHead = function (s) {
+    if (!enModSeq(s)) return '';
+    return `<div class="modhead" role="note"><b>Mode Modifier · Séq. ${esc(seqText(s) || s.label)}</b> <span>${estAdmin() ? 'Tous les champs sont modifiables. Rien n’est écrit avant d’appuyer sur « Écrire dans le Sheet ».' : 'Rien n’est envoyé avant « Envoyer ». Chaque champ modifié devient une proposition, validée par un administrateur.'}</span></div>
+      ${MOD.err ? `<p class="log err" id="modErr" style="margin:8px 0 0">${esc(MOD.err)}</p>` : ''}`;
+  };
+  W.modBar = function (s) {
+    if (!enModSeq(s)) return '';
+    return `<div class="modbar" id="modBar"><span class="modcount" id="modCount">${esc(modBarTxt())}</span>
+      <input id="modMotif" value="${esc(MOD.motif)}" placeholder="Motif (facultatif)" autocomplete="off" aria-label="Motif">
+      <span class="modbtns"><button class="btn" type="button" data-act="webModCancel">Annuler</button><button class="btn primary" type="button" data-act="webModSend" id="modSend">${estAdmin() ? 'Écrire dans le Sheet' : 'Envoyer'}</button></span></div>`;
+  };
+  function modMaj(key) {
+    const ch = propre(MOD.vals[key]) !== propre(MOD.avant[key]);
+    const t = document.querySelector(`[data-modtag="${CSS.escape(key)}"]`), a = document.querySelector(`[data-modavant="${CSS.escape(key)}"]`);
+    if (t) t.hidden = !ch; if (a) a.hidden = !ch;
+    const n = document.getElementById('modCount'); if (n) n.textContent = modBarTxt();
+  }
+  async function modEnvoyer() {
+    const s = seqCourante(), d = dep();
+    if (!s || !d || !enModSeq(s)) return;
+    const keys = modChanges();
+    if (!keys.length) { MOD.err = 'Aucun champ modifié.'; rerenderSeq(); return; }
+    const seq = seqText(s), admin = estAdmin(), m = MOD;
+    const cols = keys.map(k => d.columns.find(c => c.key === k)).filter(Boolean);
+    const lot = cols.map(c => ({ type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: m.avant[c.key], texte: m.vals[c.key], motif: m.motif }));
+    // A : affichage immédiat (admin) ; propositions comptées tout de suite (contributeur)
+    const ess = admin ? cols.map(c => essayer(s.row, colIdx(c.key), propre(m.vals[c.key]))) : [];
+    const tmp = admin ? [] : cols.map((c, i) => ({ id: 'envoi-' + Date.now() + '-' + i, type: 'cellule', seq, colonne: c.name, email: W.email }));
+    if (tmp.length && W.payload) { W.payload.attente = (W.payload.attente || []).concat(tmp); }
+    MOD = null; PROP.ok = ''; rerenderSeq();
+    setMsg('Enregistrement dans le Sheet… ' + cols.length + ' modification' + (cols.length > 1 ? 's' : '') + ' · Séq. ' + seq, 'busy');
+    let rep;
+    try {
+      rep = await enchainer(() => call('proposerLot', { lot }));
+    } catch (e) {
+      if (W.payload) W.payload.attente = (W.payload.attente || []).filter(x => tmp.indexOf(x) < 0);
+      ess.forEach(x => revenir(x, null));
+      if (refusal(e)) return;
+      MOD = Object.assign(m, { err: 'Le Sheet ne répond pas (' + e.message + '). Ta modification n’a pas été écrite ; ta saisie est gardée. Réessaie.' });
+      renderMsg(); quandLibre(rerenderSeq); return;
+    }
+    if (setWho(rep)) publish();
+    if (W.payload && rep.attente) W.payload.attente = rep.attente;
+    const ok = [], ko = [];
+    rep.resultats.forEach((r, i) => {
+      const c = cols[i];
+      if (r.ok) { ok.push(c.name); if (r.cellule) appliquer({ cellule: r.cellule }); }
+      else { if (ess[i]) revenir(ess[i], r.code === 'CONFLIT' && r.actuel != null ? r.actuel : null); ko.push({ c, r }); }
+    });
+    if (ko.length) {
+      // le mode Modifier revient avec les champs refusés, saisie gardée, état actuel de la cellule en « Avant »
+      const vals = {}, avant = {};
+      modCols().forEach(c => { const cur = String((s.cells || {})[c.key] || ''); avant[c.key] = cur; vals[c.key] = cur; });
+      const conflits = {};
+      ko.forEach(({ c, r }) => { vals[c.key] = m.vals[c.key]; if (r.code === 'CONFLIT' && r.actuel != null) { avant[c.key] = r.actuel; conflits[c.key] = 1; } });
+      MOD = { seq: s.id, avant, vals, motif: m.motif, conflits, err: ko.map(({ c, r }) => c.name + ' : ' + r.message).join(' ') + (ko.some(x => x.r.code === 'CONFLIT') ? ' L’état actuel de la cellule est affiché sous « Avant » ; ta saisie est gardée.' : '') };
+    }
+    PROP.okSeq = s.id; PROP.liste = null;
+    renderMsg(); quandLibre(rerenderSeq);
+    if (ok.length) toast(admin ? `✓ <b>Écrit dans le Sheet</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · noté dans le journal` : `✓ <b>Proposition${ok.length > 1 ? 's' : ''} envoyée${ok.length > 1 ? 's' : ''}</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · un administrateur va valider`, 'ok');
+  }
+
+  // ---------- questions : onglet QUESTIONS (une ligne par question) ----------
+  // Poser : tout le monde, sans validation. Répondre : contributeur = proposition validée par un admin, admin = direct.
+  const QCOLS = { ID: 'id', SEQUENCE: 'seq', QUESTION: 'question', POUR: 'pour', 'POSEE PAR': 'par', 'POSEE LE': 'le', REPONSE: 'reponse', 'REPONDU PAR': 'rpar', 'REPONDU LE': 'rle' };
+  function questions() {
+    const rows = (W.payload && W.payload.questions) || [];
+    if (!rows.length) return [];
+    const h = rows[0].map(x => P.fold(x).toUpperCase().replace(/\s+/g, ' ').trim());
+    return rows.slice(1).map((r, i) => { const o = { n: i + 2 }; h.forEach((k, j) => { if (QCOLS[k]) o[QCOLS[k]] = String(r[j] == null ? '' : r[j]).trim(); }); return o; })
+      .filter(q => q.id && q.question);
+  }
+  W.questions = questions;
+  const normSeq = t => String(t || '').toUpperCase().replace(/\s+/g, '');
+  const qDe = s => { const n = normSeq(seqText(s) || s.label); return questions().filter(q => normSeq(q.seq) === n); };
+  const pourTags = q => (q.pour || '').split(/[,;\/]+/).map(x => x.trim()).filter(Boolean).map(x => `<span class="qpour">${esc(P.fold(x).toUpperCase() === 'DECO' ? 'DÉCO' : x.toUpperCase())}</span>`).join('');
+  const qAttente = q => ((W.payload && W.payload.attente) || []).some(a => a.type === 'réponse à une question' && a.question === q.id);
+  function qItem(q, avecSeq) {
+    const s = avecSeq ? seqOf(q.seq) : null;
+    return `<div class="qitem ${q.reponse ? 'rep' : 'ouv'}" data-qid="${esc(q.id)}">
+      ${avecSeq ? `<div class="qseq">Séq. ${seqLink(q.seq)}${s ? ` <span class="hint">${esc([s.decor, s.sous, effLab(s)].filter(Boolean).join(' · '))}</span>` : ''}</div>` : ''}
+      <div class="qline">${pourTags(q)}<span class="qtxt">${esc(q.question)}</span>${!q.reponse && W.peut('repondreQuestion') ? `<button class="btn small" type="button" data-act="webQRep" data-id="${esc(q.id)}">Répondre</button>` : ''}</div>
+      <div class="qmeta hint">Posée par ${esc(q.par || '?')}${q.le ? ' · ' + esc(q.le) : ''}${qAttente(q) ? ' · <span class="chip warn">réponse en attente de validation</span>' : ''}</div>
+      ${q.reponse ? `<div class="qrep"><span class="label">Réponse · ${esc(q.rpar || '?')}${q.rle ? ' · ' + esc(q.rle) : ''}</span><div>${esc(q.reponse)}</div>${W.peut('valider') ? `<button class="btn small" type="button" data-act="webQRep" data-id="${esc(q.id)}">Modifier la réponse</button>` : ''}</div>` : ''}</div>`;
+  }
+  const effLab = s => [s.ie, s.mo].filter(Boolean).join(' · ');
+  W.questionsSeqHTML = function (s) {
+    if (!s || !W.payload) return '';
+    const L = qDe(s), ouv = L.filter(q => !q.reponse).length;
+    if (!L.length && !W.peut('poserQuestion')) return '';
+    return `<div class="qblock${enModSeq(s) ? ' enmod' : ''}" id="qBlock"><div class="qhead"><h3>Questions${L.length ? ` · ${ouv} ouverte${ouv > 1 ? 's' : ''} · ${L.length - ouv} répondue${L.length - ouv > 1 ? 's' : ''}` : ''}</h3>
+      ${W.peut('poserQuestion') ? '<button class="btn small" type="button" data-act="webQPoser" id="qPoser">+ Ajouter une question</button>' : ''}</div>
+      ${L.length ? L.map(q => qItem(q, false)).join('') : '<p class="hint" style="margin:0">Aucune question sur cette séquence.</p>'}
+      ${enModSeq(s) ? '<p class="hint" style="margin:6px 0 0">Questions et réponses ne passent pas par les boutons du bas : « + Ajouter » et « Répondre » ouvrent une fenêtre.</p>' : ''}</div>`;
+  };
+  // écran Questions : questions de l'onglet QUESTIONS (filtres), puis les colonnes QUESTIONS du dépouillement telles qu'écrites
+  const QF = { etat: 'ouvertes', pour: '' };
+  W.questionsHTML = function (ancien) {
+    const epSeqs = W.app && W.app.seqsEp ? W.app.seqsEp() : [];
+    const dansEp = q => { const s = seqOf(q.seq); return !s || !epSeqs.length || epSeqs.indexOf(s) >= 0; };
+    const all = questions().filter(dansEp);
+    const pourDe = q => (q.pour || '').split(/[,;\/]+/).map(x => P.fold(x).trim().toUpperCase());
+    const n = f => all.filter(f).length;
+    const L = all.filter(q => (QF.etat === 'toutes' || (QF.etat === 'ouvertes' ? !q.reponse : !!q.reponse)) && (!QF.pour || pourDe(q).indexOf(QF.pour) >= 0));
+    const b = (k, v, lab) => `<button data-act="webQF" data-k="${k}" data-val="${v}" aria-pressed="${QF[k] === v}">${lab}</button>`;
+    let h = `<div class="view-title"><h1>Questions</h1><span class="hint num">${n(q => !q.reponse)} ouverte${n(q => !q.reponse) > 1 ? 's' : ''} · ${n(q => !!q.reponse)} répondue${n(q => !!q.reponse) > 1 ? 's' : ''}</span></div>
+      <div class="filters"><div class="seg" role="group" aria-label="État">${b('etat', 'toutes', 'Toutes · ' + all.length)}${b('etat', 'ouvertes', 'Ouvertes · ' + n(q => !q.reponse))}${b('etat', 'repondues', 'Répondues · ' + n(q => !!q.reponse))}</div>
+      <div class="seg" role="group" aria-label="Pour">${b('pour', '', 'Tout le monde')}${b('pour', 'MES', 'Pour la MES · ' + n(q => pourDe(q).indexOf('MES') >= 0))}${b('pour', 'DECO', 'Pour la DÉCO · ' + n(q => pourDe(q).indexOf('DECO') >= 0))}</div></div>`;
+    h += L.length ? `<div class="qlist" id="qList">${L.map(q => qItem(q, true)).join('')}</div>` : `<div class="empty"><h2>Aucune question ${QF.etat === 'repondues' ? 'répondue' : QF.etat === 'ouvertes' ? 'ouverte' : ''}</h2><p>${W.peut('poserQuestion') ? 'Pour poser une question : ouvre une séquence, « + Ajouter une question ».' : 'Les questions sont posées depuis la page d’une séquence.'}</p></div>`;
+    const d = dep();
+    if (d && d.columns.some(c => /question/i.test(c.name)) && typeof ancien === 'function') {
+      const t = ancien().replace(/<div class="view-title">.*?<\/div>/, '');
+      if (!/Aucune question ouverte|Pas de colonne/.test(t)) h += `<section class="qold"><h2 class="label">Colonnes QUESTIONS du dépouillement (telles qu’écrites)</h2>${t}</section>`;
+    }
+    return h;
+  };
+
+  // fenêtres « Poser une question » et « Répondre » (plein écran sur téléphone)
+  const QM = { mode: '', seq: '', id: '', texte: '', pour: { MES: false, DECO: false }, avant: '', busy: false, err: '' };
+  function modal(html) {
+    let bg = document.getElementById('webModal');
+    if (!bg) { bg = document.createElement('div'); bg.id = 'webModal'; bg.className = 'wmodalbg'; document.body.appendChild(bg); bg.addEventListener('click', e => { if (e.target === bg) fermerModal(); }); }
+    bg.hidden = !html; bg.innerHTML = html ? `<div class="wmodal" role="dialog" aria-modal="true">${html}</div>` : '';
+    document.body.classList.toggle('wmodal-open', !!html);
+  }
+  function fermerModal() { QM.mode = ''; modal(''); }
+  function dessinerModal() {
+    if (!QM.mode) return modal('');
+    const s = seqOf(QM.seq), titre = `Séq. ${esc(QM.seq)}${s && s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}`;
+    const dis = QM.busy ? ' disabled' : '', err = QM.err ? `<p class="log err" id="qmErr">${esc(QM.err)}</p>` : '';
+    if (QM.mode === 'poser') {
+      modal(`<div class="wmhead"><div><b>Poser une question</b><span class="hint">${titre}</span></div><button class="wmx" type="button" data-act="webQClose" aria-label="Fermer">×</button></div>
+        <label class="pl"><span class="label">Question</span><textarea id="qmTexte" rows="4"${dis}>${esc(QM.texte)}</textarea></label>
+        <fieldset class="qmpour"><legend class="label">Question pour</legend><label><input type="checkbox" id="qmMes"${QM.pour.MES ? ' checked' : ''}${dis}> la MES</label><label><input type="checkbox" id="qmDeco"${QM.pour.DECO ? ' checked' : ''}${dis}> la DÉCO</label></fieldset>
+        <p class="hint">Envoyée tout de suite dans le Sheet (onglet QUESTIONS), sans validation. Signée à ton nom.</p>${err}
+        <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la question'}</button></div>`);
+    } else {
+      const q = questions().find(x => x.id === QM.id) || {};
+      modal(`<div class="wmhead"><div><b>Répondre</b><span class="hint">${titre}</span></div><button class="wmx" type="button" data-act="webQClose" aria-label="Fermer">×</button></div>
+        <div class="qmq"><div>${pourTags(q)} <span class="hint">posée par ${esc(q.par || '?')}${q.le ? ' · ' + esc(q.le) : ''}</span></div><p>${esc(q.question || '')}</p></div>
+        ${QM.avant ? `<div class="pl"><span class="label">Réponse actuelle</span>${bloc(QM.avant)}</div>` : ''}
+        <label class="pl"><span class="label">Ta réponse</span><textarea id="qmTexte" rows="4"${dis}>${esc(QM.texte)}</textarea></label>
+        <p class="hint">${estAdmin() ? 'Tu es administrateur : ta réponse est écrite tout de suite dans le Sheet, signée à ton nom.' : 'Tu es contributeur : ta réponse part aux administrateurs et s’affiche ici une fois validée.'}</p>${err}
+        <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la réponse'}</button></div>`);
+    }
+    if (!QM.busy) setTimeout(() => { const t = document.getElementById('qmTexte'); if (t && document.activeElement !== t) t.focus(); }, 30);
+  }
+  async function qEnvoyer() {
+    if (QM.busy) return;
+    const t = QM.texte.trim();
+    if (!t) { QM.err = QM.mode === 'poser' ? 'Écris la question.' : 'Écris la réponse.'; return dessinerModal(); }
+    if (QM.mode === 'poser' && !QM.pour.MES && !QM.pour.DECO) { QM.err = 'Coche à qui s’adresse la question : la MES, la DÉCO ou les deux.'; return dessinerModal(); }
+    QM.busy = true; QM.err = ''; dessinerModal();
+    try {
+      const rep = await enchainer(() => QM.mode === 'poser' ? call('poserQuestion', { seq: QM.seq, question: t, pour: Object.keys(QM.pour).filter(k => QM.pour[k]) })
+        : call('repondreQuestion', { id: QM.id, reponse: t, avant: QM.avant }));
+      if (setWho(rep)) publish();
+      if (W.payload) { if (rep.questions) W.payload.questions = rep.questions; if (rep.attente) W.payload.attente = rep.attente; put('projet', W.payload); }
+      const mode = QM.mode; QM.busy = false; fermerModal(); renderMsg(); rerenderQ();
+      toast(mode === 'poser' ? '✓ <b>Question envoyée</b> · écrite dans l’onglet QUESTIONS' : rep.fait === 'ecrit' ? '✓ <b>Réponse écrite dans le Sheet</b> · notée dans le journal' : '✓ <b>Réponse envoyée</b> · un administrateur va la valider');
+    } catch (e) {
+      QM.busy = false;
+      if (refusal(e)) { fermerModal(); return; }
+      QM.err = e.message;
+      if (e.code === 'CONFLIT' && e.rep) { QM.avant = e.rep.actuel || ''; }
+      dessinerModal();
+    }
+  }
+  const rerenderQ = () => { const A = W.app; if (A && ['seq', 'questions'].indexOf(A.view()) >= 0) quandLibre(() => A.render()); };
+
+  // ---------- onglet Projet : carte « Informations du projet » modifiable par un administrateur ----------
+  const INFO = { edit: false, titre: '', lignes: [], avant: null, busy: false, err: '' };
+  W.info = INFO;
+  W.infoHTML = function () {
+    const pr = params(), admin = W.peut('infosProjet');
+    if (INFO.edit && admin) {
+      const av = INFO.avant, chg = INFO.lignes.filter((l, i) => av.lignes[i] && (l.label !== av.lignes[i].label || l.value !== av.lignes[i].value)).length,
+        aj = Math.max(0, INFO.lignes.length - av.lignes.length), sup = Math.max(0, av.lignes.length - INFO.lignes.length) + INFO.lignes.filter(l => !l.label.trim()).length;
+      const bilan = [INFO.titre !== av.titre ? 'titre modifié' : '', chg ? chg + ' modifiée' + (chg > 1 ? 's' : '') : '', aj ? aj + ' ajoutée' + (aj > 1 ? 's' : '') : '', sup ? sup + ' retirée' + (sup > 1 ? 's' : '') : ''].filter(Boolean).join(', ');
+      const dis = INFO.busy ? ' disabled' : '';
+      return `<section class="panel webpanel infoedit" id="infoCard"><h2>Informations du projet · mode Modifier <span class="chip">Administrateurs seulement</span></h2>
+        <label class="pl"><span class="label">Titre</span><input id="infoTitre" value="${esc(INFO.titre)}"${dis}></label>
+        <div class="infohead"><span class="label">Intitulé</span><span class="label">Valeur</span></div>
+        <div id="infoLignes">${INFO.lignes.map((l, i) => `<div class="inforow"><input data-il="${i}" value="${esc(l.label)}" aria-label="Intitulé"${dis}><input data-iv="${i}" value="${esc(l.value)}" aria-label="Valeur de ${esc(l.label)}"${dis}><button class="btn small" type="button" data-act="webInfoDel" data-i="${i}" aria-label="Retirer la ligne"${dis}>×</button></div>`).join('')}</div>
+        <button class="btn small" type="button" data-act="webInfoAdd"${dis}>+ Ajouter une ligne</button>
+        <p class="hint" style="margin:10px 0 0">Écrit dans l’onglet PARAMETRES du Sheet (colonnes A et B), noté dans le journal. Les réglages techniques (EPISODES, FILIGRANE, LIMITE ENVOIS…) ne sont pas dans cette carte.</p>
+        ${INFO.err ? `<p class="log err" id="infoErr" style="margin:8px 0 0">${esc(INFO.err)}</p>` : ''}
+        <div class="row"><span class="hint" id="infoBilan">${esc(bilan || 'Rien de modifié')}</span><span style="flex:1"></span><button class="btn" type="button" data-act="webInfoCancel"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webInfoSave" id="infoSave"${dis}>${INFO.busy ? 'Enregistrement…' : 'Enregistrer'}</button></div></section>`;
+    }
+    const fl = pr.fields.filter(f => f.value);
+    return `<section class="panel" id="infoCard"><h2>Informations${admin ? `<button class="btn modbtn" type="button" data-act="webInfoEdit" id="infoEdit" aria-label="Modifier les informations du projet" title="Modifier">${crayon}</button>` : ''}</h2>
+      ${pr.title || fl.length ? `<div class="form ro">${pr.title ? `<div class="f"><span class="label">Titre</span><span class="val"><b>${esc(pr.title)}</b></span></div>` : ''}${fl.map(f => `<div class="f"><span class="label">${esc(f.label)}</span><span class="val">${esc(f.value)}</span></div>`).join('')}</div>` : '<p class="hint">Les informations du projet n’ont pas encore été renseignées.</p>'}
+      ${INFO.ok ? `<p class="log" style="margin:8px 0 0">${esc(INFO.ok)}</p>` : ''}</section>`;
+  };
+  function infoOuvrir() {
+    const pr = params();
+    const lignes = pr.fields.map(f => ({ label: f.label, value: f.value }));
+    INFO.avant = { titre: pr.title || '', lignes: lignes.map(l => Object.assign({}, l)) };
+    Object.assign(INFO, { edit: true, titre: pr.title || '', lignes, err: '', ok: '' });
+    rerender();
+  }
+  async function infoEnregistrer() {
+    if (INFO.busy) return;
+    INFO.busy = true; INFO.err = ''; rerender();
+    try {
+      const rep = await enchainer(() => call('modifierInfos', { titre: INFO.titre, lignes: INFO.lignes.filter(l => l.label.trim()), avant: INFO.avant }));
+      if (W.payload && rep.parametres) { W.payload.parametres = rep.parametres; majLocale(); }
+      Object.assign(INFO, { edit: false, ok: '' });
+      toast('✓ <b>Informations du projet écrites dans le Sheet</b> · notées dans le journal');
+    } catch (e) {
+      if (!refusal(e)) {
+        INFO.err = e.message;
+        if (e.code === 'CONFLIT' && e.rep && e.rep.parametres && W.payload) { W.payload.parametres = e.rep.parametres; majLocale(); const t = INFO.err; infoOuvrir(); INFO.err = t; }
+      }
+    } finally { INFO.busy = false; rerender(); }
+  }
+
+  // ---------- services du Drive pour les vues de la v4 : fiches décors, remarques, FDS ----------
+  // Les vues de l'outil (fiche décor, bulle de remarques, onglet FDS) appellent S.srv ; ici, S.srv passe par le script.
+  const FDS = { maj: {}, force: false, dossier: null, depot: '', busy: false };
+  W.fds = FDS;
+  const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  window.__loadPdf = () => loadPdf();
+  window.__server = {
+    available: () => true,
+    async listFDS() {
+      if (!W.jeton) throw new Error('Connecte-toi pour lire les FDS');
+      const rep = await call('listeFds', { force: FDS.force }); FDS.force = false;
+      FDS.dossier = rep.dossier; FDS.nom = rep.nom || 'FDS';
+      const files = (rep.files || []).map(f => { FDS.maj[f.id] = f.maj; return { id: f.id, name: f.name, updated: f.updated, url: f.url }; });
+      // lectures déjà gardées sur le Drive (une seule requête) pour celles que l'appareil n'a pas encore
+      const manque = (rep.files || []).filter(f => f.lu && !lsGet('fds:' + f.id + ':' + f.updated)).map(f => ({ id: f.id, maj: f.maj }));
+      let parsed = {};
+      if (manque.length) { try { parsed = (await call('fdsLues', { ids: manque })).lues || {}; } catch (e) { log('lectures de FDS : ' + e.message); } }
+      return { files, parsed };
+    },
+    async getFDS(id) { return (await call('fdsPdf', { id })).base64; },
+    async saveParsedFDS(id, updated, json) { if (W.peut('enregistrerLecture') && FDS.maj[id]) return call('enregistrerFds', { id, maj: FDS.maj[id], json }); },
+    async getDecors() { return decorInfo(); },
+    async saveDecor(key, fields, author, base) {
+      const info = decorInfo(), avant = info[key] || {};
+      const parts = String(key).split(' | ');
+      const decor = fields._decor || parts[parts.length - 1].toUpperCase(), lieu = fields._ville != null ? fields._ville : parts.length > 1 ? parts[0].toUpperCase() : '';
+      const champs = {}; ['adresse', 'contact', 'acces', 'parking', 'horaires', 'notes'].forEach(k => { if (fields[k] != null) champs[k] = fields[k]; });
+      try {
+        const rep = await enchainer(() => call('ficheDecor', { decor, lieu, champs, avant }));
+        if (W.payload && rep.decors) { W.payload.decors = rep.decors; put('projet', W.payload); }
+        return { ok: true, record: decorInfo()[key] || Object.assign({}, champs) };
+      } catch (e) {
+        if (e.code === 'CONFLIT') {
+          const cur = e.rep && e.rep.actuel ? e.rep.actuel : null;
+          refresh(true);
+          return { conflict: true, current: cur ? Object.assign({}, cur, { updatedBy: 'Quelqu’un' }) : null };
+        }
+        throw e;
+      }
+    },
+    async addRemark(who, about, msg) { return enchainer(() => call('remarque', { nom: who, concerne: about, message: msg })); }
+  };
+  // FDS : relire le Drive après « Actualiser » ; relecture après chaque lecture du Sheet
+  document.addEventListener('click', e => { if (e.target.closest('[data-act=fdsReload]')) FDS.force = true; }, true);
+  let fdsLance = 0;
+  function chargerFds() {
+    const A = W.app; if (!A || !A.loadFDS || !W.jeton) return;
+    if (Date.now() - fdsLance < 60000) return;
+    fdsLance = Date.now(); A.loadFDS();
+  }
+  W.fdsBtns = function () {
+    if (!W.peut('deposerFds')) return '';
+    return `<label class="btn small primary fdsdep" style="margin-left:8px"><input type="file" id="fdsFile" accept="application/pdf,.pdf" multiple hidden>+ Déposer une FDS</label>${FDS.depot ? `<span class="hint" id="fdsDepot" style="margin-left:8px">${esc(FDS.depot)}</span>` : ''}`;
+  };
+  W.fdsInfo = function () {
+    return `<p class="hint" style="margin:0 0 12px">Dossier ${esc(FDS.nom || 'FDS')} du Drive${FDS.dossier === false ? ' : introuvable à côté du Sheet (créé au premier dépôt)' : ''}. Les PDF déposés dans ce dossier apparaissent ici tout seuls, rangés par date.</p>`;
+  };
+  async function deposerFds(files) {
+    for (const f of files) {
+      if (!/\.pdf$/i.test(f.name)) { FDS.depot = f.name + ' : seul un PDF peut être déposé.'; continue; }
+      FDS.depot = 'Envoi de ' + f.name + '…'; rerenderFds();
+      try {
+        const buf = new Uint8Array(await f.arrayBuffer()); let bin = '';
+        for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+        await enchainer(() => call('deposerFds', { nom: f.name, base64: btoa(bin) }));
+        FDS.depot = f.name + ' déposée dans le dossier FDS.';
+        toast('✓ <b>FDS déposée</b> · ' + esc(f.name));
+      } catch (e) { if (!refusal(e)) FDS.depot = f.name + ' : ' + e.message; }
+    }
+    FDS.force = true; fdsLance = 0; chargerFds(); rerenderFds();
+  }
+  const rerenderFds = () => { const A = W.app; if (A && A.view() === 'fds') A.render(); };
+  document.addEventListener('change', e => { if (e.target.id === 'fdsFile' && e.target.files.length) deposerFds([...e.target.files]); });
+
+  // ---------- événements du jalon 4 ----------
+  document.addEventListener('input', e => {
+    const t = e.target;
+    if (t.dataset && t.dataset.mod != null && MOD) { MOD.vals[t.dataset.mod] = t.value; modMaj(t.dataset.mod); }
+    else if (t.id === 'modMotif' && MOD) MOD.motif = t.value;
+    else if (t.id === 'qmTexte') QM.texte = t.value;
+    else if (t.id === 'infoTitre') INFO.titre = t.value;
+    else if (t.dataset && t.dataset.il != null) { INFO.lignes[+t.dataset.il].label = t.value; }
+    else if (t.dataset && t.dataset.iv != null) { INFO.lignes[+t.dataset.iv].value = t.value; }
+  });
+  document.addEventListener('change', e => {
+    if (e.target.id === 'qmMes') QM.pour.MES = e.target.checked;
+    else if (e.target.id === 'qmDeco') QM.pour.DECO = e.target.checked;
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && QM.mode && !QM.busy) fermerModal(); });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-act^="webMod"],[data-act^="webQ"],[data-act^="webInfo"]'); if (!b) return;
+    const a = b.dataset.act;
+    if (a === 'webModOn') modOuvrir(seqCourante());
+    else if (a === 'webModCancel') { MOD = null; PROP.open = null; rerenderSeq(); }
+    else if (a === 'webModSend') modEnvoyer();
+    else if (a === 'webQPoser') { const s = seqCourante(); if (!s) return; Object.assign(QM, { mode: 'poser', seq: seqText(s) || s.label, id: '', texte: '', pour: { MES: false, DECO: false }, avant: '', err: '' }); dessinerModal(); }
+    else if (a === 'webQRep') { const q = questions().find(x => x.id === b.dataset.id); if (!q) return; Object.assign(QM, { mode: 'repondre', seq: q.seq, id: q.id, texte: q.reponse || '', avant: q.reponse || '', err: '' }); dessinerModal(); }
+    else if (a === 'webQClose') { if (!QM.busy) fermerModal(); }
+    else if (a === 'webQEnvoyer') qEnvoyer();
+    else if (a === 'webQF') { QF[b.dataset.k] = b.dataset.val; const A = W.app; if (A) A.render(); }
+    else if (a === 'webInfoEdit') infoOuvrir();
+    else if (a === 'webInfoCancel') { INFO.edit = false; INFO.err = ''; rerender(); }
+    else if (a === 'webInfoAdd') { INFO.lignes.push({ label: '', value: '' }); rerender(); setTimeout(() => { const i = document.querySelector(`[data-il="${INFO.lignes.length - 1}"]`); if (i) i.focus(); }, 0); }
+    else if (a === 'webInfoDel') { INFO.lignes.splice(+b.dataset.i, 1); rerender(); }
+    else if (a === 'webInfoSave') infoEnregistrer();
+  });
+  // une autre séquence ouverte : le mode Modifier se ferme (rien n'a été envoyé)
+  window.addEventListener('hashchange', () => { if (MOD && !(seqCourante() && seqCourante().id === MOD.seq)) MOD = null; });
+
+  // ---------- app installable (icône sur l'écran d'accueil) ----------
+  if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js?v=' + APPV).catch(() => {}); } catch (e) {} }
+
   // ---------- démarrage ----------
   W.getSnapshot = async assetId => {
     if (String(assetId || '').indexOf('photo:') === 0) return photoSnap(assetId.slice(6));
@@ -914,7 +1264,7 @@
       for (const [id, cle] of Object.entries(ids)) { const lu = await get('scen:' + cle); const f = (saved.scenarios && saved.scenarios.fichiers || []).find(x => x.id === id); if (lu && f) W.scen[id] = Object.assign({ cle, id, maj: f.maj }, lu); }
       log('copie de l’appareil affichée (lue le ' + luLabel() + ')');
       publish();
-    }
+    } else W.premiere = true;
     renderMsg();
     refresh(true);
   })();

@@ -4,6 +4,29 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Jalon 4 (4 décembre 2026, version 10, script jalon4-1) : ergonomie validée, questions, fiches décors, FDS, app installable
+
+**La v4 reste l'outil standard des équipes** : le jalon 4 ne touche qu'à la nouvelle app (`docs/`, `src/web/`, `script/Code.gs`, `build/build_web.py`). Les vues partagées `src/app/` ne sont pas modifiées : tout passe par des remplacements exacts dans `build_web.py`.
+
+Ce qui change, d'après les maquettes annotées par Corentin (canvas M1 à M11) :
+
+- **Page séquence : un seul bouton « Modifier »** (petit carré bleu, crayon seul). Tous les champs permis deviennent modifiables d'un coup, y compris ceux du bandeau et les champs vides ; « Avant » s'affiche sous chaque champ changé ; barre du bas avec motif et « Écrire dans le Sheet » (admin) ou « Envoyer » (contributeur, une proposition par champ). Tout part en un appel (`proposerLot`). Conflit : le mode Modifier revient, saisie gardée, état actuel de la cellule affiché. Ajouter / supprimer une séquence : boutons du mode Modifier. Plus de crayon par champ, plus de « Mettre en file d'attente ».
+- **DATE TOURNAGE n'est plus modifiable dans l'app** (elle vient des FDS) : refus côté script (`estTournage_`) même en contournant l'app ; droit `proposerDateTournage` retiré.
+- **Questions : onglet QUESTIONS** (ID, SEQUENCE, QUESTION, POUR, POSEE PAR, POSEE LE, REPONSE, REPONDU PAR, REPONDU LE ; créé au premier usage). Poser : tout le monde, sans validation, cases « pour la MES / la DÉCO ». Répondre : administrateur = direct ; contributeur = proposition validée par un admin (type « réponse à une question » dans SOUMISSIONS, « réponse validée » au journal, REPONDU PAR = l'auteur). Fenêtres « Poser une question » et « Répondre » (plein écran sur téléphone). Bloc Questions sous le dépouillement ; écran Questions avec filtres Ouvertes / Répondues et MES / DÉCO, puis les colonnes QUESTIONS du dépouillement telles qu'écrites.
+- **Chargement plus visible** : première ouverture = barre en % et étapes nommées (Connexion, Lecture du Sheet, Scénarios, Prêt) ; ensuite bandeau avec barre animée et « Dernière mise à jour » ; « Réessayer » si le Sheet ne répond pas ; message bref (4 s) après chaque envoi.
+- **Carte « Informations du projet » modifiable par un administrateur** (onglet PARAMETRES, colonnes A et B ; les réglages techniques restent dans le Sheet ; conflit si PARAMETRES a changé ; journal « informations du projet »).
+- **Fiches décors écrites dans l'onglet DECORS** (`ficheDecor`, lecteurs compris ; NOTES = contributeurs et admins), signées par le compte Google, conflit par champ, journal « fiche décor ».
+- **Remarques écrites dans l'onglet REMARQUES** (DATE, EMAIL, NOM, CONCERNE, MESSAGE ; alerte e-mail si ALERTE A CHAQUE PROPOSITION = OUI).
+- **FDS lues depuis le Drive** : dossier FDS à côté du Sheet (ou lien dans PARAMETRES › DOSSIER FDS). Liste en cache 5 min, lecture d'une FDS gardée dans CACHE (`fds-<id>-<maj>.json`) par un administrateur, relue par tous ; bouton « + Déposer une FDS » pour les administrateurs (PDF seulement, journal « FDS déposée »). Lecteur de FDS inchangé (`src/fds.js`, maintenant inclus dans l'app web).
+- **Écrans** : vue « Par séquence » seule, cellule TELEPHONES recopiée telle quelle. **Chiffres** : « Pages (estimé) », « Personnages (estimé) » et les durées estimées du plan de tournage retirés (l'outil ne devine rien).
+- **App installable** : `manifest.webmanifest`, icônes (`src/web/icons/`, générées une fois avec Barlow Condensed), `sw.js` minimal sans cache (chaque ouverture lit la dernière version).
+
+Droits (script) : lecteur = consulter, ficheDecor, remarque, poserQuestion ; contributeur + journal, proposerCellule, proposerContexte, proposerSequence, repondreQuestion, noteFiche, commenter ; administrateur + valider, colonnes, deposerScenario, deposerFds, personnes, projets, enregistrerLecture, infosProjet.
+
+Gestes de Corentin : coller `script/Code.gs`, lancer `testerDepuisEditeur` (il signale les onglets absents, créés au premier usage, et le dossier FDS), Nouvelle version du déploiement, PUIS fusionner la PR. `installerAutomatismes` n'est à relancer que s'il n'a pas été lancé pour la vitesse. Tests : `tests/test_script.js` (questions, fiches, remarques, informations, FDS, DATE TOURNAGE) et `tests/test_web.py` (mode Modifier, questions, chargement, carte Informations, fiches, remarques, FDS avec `tests/fixtures/fds-test.pdf` inventée par `tests/make_fds_fixture.py`, Écrans, Chiffres, manifeste).
+
+Reporté au jalon 4b (découpage proposé) : télécharger / réimporter le dépouillement en Excel, crayon « Demander une modification » sur le tableau, suggestions et alerte « nom proche » à la saisie, fiche d'intervention (PDF) sur la fiche décor, demande d'accès depuis l'écran de connexion avec e-mail aux administrateurs.
+
 ## Vitesse après une modification (4 décembre 2026, version 9, script jalon3-2)
 
 Choix de Corentin : A + B + C.

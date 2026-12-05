@@ -1,5 +1,5 @@
 {
- "n": 9,
+ "n": 10,
  "date": "2026-12-04",
- "note": "Vitesse : affichage immédiat des modifications, le script renvoie la cellule écrite (plus de relecture complète), script allégé (cache, alertes e-mail en différé)"
+ "note": "Jalon 4 : un seul bouton Modifier par séquence, questions (onglet QUESTIONS), chargement plus visible, carte Informations modifiable, fiches décors et remarques dans le Sheet, FDS lues depuis le Drive, DATE TOURNAGE en lecture seule, app installable"
 }

@@ -664,7 +664,7 @@ function enAttente_() {
   for (var i = 1; i < s.aff.length; i++) {
     if (norm_(s.aff[i][s.idx.STATUT]) !== STATUTS.attente) continue;
     var p = propositionDe_(s, i);
-    out.push({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email });
+    out.push({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email, question: p.donnees.question || '' });
   }
   return out;
 }
