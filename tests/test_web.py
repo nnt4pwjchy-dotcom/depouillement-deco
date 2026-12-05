@@ -133,7 +133,7 @@ class Script:
             i, k = self.ligne(c['seq']), self.col(c['colonne'])
             if i < 0 or k < 0: return ko('CONFLIT', 'introuvable')
             actuel = self.dep()[i][k].strip()
-            if actuel != c.get('avant', '').strip(): return ko('CONFLIT', 'Cette cellule a changé dans le Sheet depuis ta dernière lecture.', actuel=actuel)
+            if actuel != c.get('avant', '').strip(): return ko('CONFLIT', 'Cette cellule a changé dans le dépouillement depuis ta dernière lecture.', actuel=actuel)
             texte = c['texte'].replace('\r', '').rstrip()
             if texte.strip() == actuel: return ko('INCHANGE', 'Le texte proposé est identique au texte actuel.')
             if direct:
@@ -184,7 +184,7 @@ class Script:
             i, k = self.ligne(p['seq']), self.col(p['colonne'])
             actuel = self.dep()[i][k].strip()
             if actuel != p['avant'] and not c.get('force'):
-                return {'ok': False, 'code': 'CONFLIT', 'message': 'La cellule a changé dans le Sheet depuis la proposition. Rien n’a été écrit.', 'actuel': actuel, 'avant': p['avant']}
+                return {'ok': False, 'code': 'CONFLIT', 'message': 'La cellule a changé dans le dépouillement depuis la proposition. Rien n’a été écrit.', 'actuel': actuel, 'avant': p['avant']}
             ecrit = c['texte'] if c.get('texte') is not None else p['texte']
             if ecrit.strip() != p['texte']: statut = 'validée avec correction'
             self.ecrire(i, k, ecrit); vu = {'cellule': {'ligne': i + 1, 'col': k, 'texte': ecrit}}
@@ -210,12 +210,22 @@ class Script:
         annul = {e['soumission'][1:] for e in self.jrnl if e['action'] == 'annulation'}
         out = []
         for e in reversed(self.jrnl):
-            e = dict(e); e['annulable'] = e['action'] in ('réponse à une question', 'modification directe', 'proposition validée', 'proposition validée avec correction', 'fiche décor', 'question posée', 'réponse validée') and str(e['n']) not in annul
+            e = dict(e); e['annulable'] = (e['action'] in ('réponse à une question', 'modification directe', 'proposition validée', 'proposition validée avec correction', 'fiche décor', 'question posée', 'réponse validée', 'séquence ajoutée') or (e['action'] == 'informations du projet' and e['colonne'] == 'TITRE')) and str(e['n']) not in annul
             e['annulePar'] = 'admin@test.fr' if str(e['n']) in annul else ''; out.append(e)
         return {'journal': out}
     def j3_journal(self, base, c): return {**base, **self.lj()}
     def j3_annuler(self, base, c):
         e = next(x for x in self.jrnl if x['n'] == c['n'])
+        if e['action'] == 'séquence ajoutée':   # 4b : la ligne est retirée
+            i = self.ligne(e['seq']); del self.dep()[i]; self.decaler(i, -1)
+            self.jr(email=base['email'], action='annulation', onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne='(ligne entière)', avant=e['apres'], apres='(séquence retirée)', soumission='J%d' % e['n'], propose='', seq=e['seq'])
+            return {**base, 'fait': 'annule', 'ligneRetiree': i + 1, 'ligneSupprimee': i + 1, **self.lj()}
+        if e['onglet'] == 'PARAMETRES':   # 4b : titre du projet
+            p = self.tabs['PARAMETRES']; lt = next(i for i, l in enumerate(p) if l[0] == 'TITRE')
+            if p[lt][1] != e['apres'] and not c.get('force'): return {'ok': False, 'code': 'CONFLIT', 'message': 'Le titre a encore changé depuis.', 'actuel': p[lt][1]}
+            p[lt][1] = e['avant']
+            self.jr(email=base['email'], action='annulation', onglet='PARAMETRES', ligne=e['ligne'], colonne='TITRE', avant=e['apres'], apres=e['avant'], soumission='J%d' % e['n'], propose='', seq='')
+            return {**base, 'fait': 'annule', 'parametres': p, **self.lj()}
         if e['onglet'] in ('DECORS', 'QUESTIONS'):   # jalon 4b
             t = self.tabs[e['onglet']]; n = int(e['ligne']) - 1; x = t[0].index(e['colonne'])
             if e['action'] == 'question posée':
@@ -305,7 +315,7 @@ class Script:
         lt = next(r for r in range(1, len(p)) if p[r][0] == 'TITRE')
         av = c['avant']
         if av['titre'] != p[lt][1] or [(l['label'], l['value']) for l in av['lignes']] != [(p[r][0], p[r][1]) for r in info]:
-            return {'ok': False, 'code': 'CONFLIT', 'message': 'Les informations ont changé dans le Sheet depuis ton ouverture. Elles sont relues : refais ta modification si besoin.', 'parametres': p}
+            return {'ok': False, 'code': 'CONFLIT', 'message': 'Les informations ont changé dans le dépouillement depuis ton ouverture. Elles sont relues : refais ta modification si besoin.', 'parametres': p}
         if c['titre'] != p[lt][1]: self.jr(email=base['email'], action='informations du projet', onglet='PARAMETRES', ligne=str(lt + 1), colonne='TITRE', avant=p[lt][1], apres=c['titre'], soumission='', propose='', seq=''); p[lt][1] = c['titre']
         L = c['lignes']; sup = []
         for m in range(max(len(L), len(info))):
@@ -449,7 +459,7 @@ async def wait_text(pg, sel, pat, timeout=15000):
     return False
 
 # texte des vues, pour comparer l'outil v4 et l'app web (mêmes données)
-NORM = [(r'Calculés sur (la version (publiée|enregistrée)|le Sheet)', 'Calculés'), (r'\n+', '\n')]
+NORM = [(r'Calculés sur (la version (publiée|enregistrée)|le Sheet|le dépouillement)', 'Calculés'), (r'\n+', '\n')]
 async def view_text(pg, base, h):
     await pg.goto(base + '#' + h); await pg.wait_for_timeout(250)
     t = await pg.evaluate("""() => { const m = document.querySelector('#main').cloneNode(true);
@@ -680,7 +690,7 @@ async def main():
         check('admin (téléphone) : entrée Personnes dans Plus', await pg.locator('a.plusrow[href="#personnes"]').count() == 1)
         await pg.click('a.plusrow[href="#personnes"]')
         ok = await wait_text(pg, '#main', r'(?i)Liste · 2 personnes')
-        check('admin : liste lue dans UTILISATEURS (2 personnes, propriétaire signalé)', ok and 'propriétaire du sheet' in (await pg.inner_text('#pList')).lower(), await pg.inner_text('#main'))
+        check('admin : liste lue dans UTILISATEURS (2 personnes, propriétaire signalé)', ok and 'propriétaire du dépouillement' in (await pg.inner_text('#pList')).lower(), await pg.inner_text('#main'))
         check('admin : le propriétaire ne peut être ni rétrogradé ni retiré (contrôles absents)', await pg.locator('.li.pers[data-email="admin@test.fr"] select').is_disabled() and await pg.locator('.li.pers[data-email="admin@test.fr"] [data-act=webPDel]').count() == 0)
         ow = await pg.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
         check('Personnes sur téléphone : pas de défilement horizontal', ow)
@@ -816,7 +826,7 @@ async def main():
         t = await pg.inner_text('#pAtt')
         check('admin : file d’attente avec avant / proposé, motif, commentaire et réponse à une question', ok and all(x in t for x in ['Clé à molette, chiffon.', 'bidon d’huile', 'Vu à la lecture', 'séq. 201 aussi', 'Quel modèle de téléphone', 'vieux modèle à clapet']), t[:400])
         await pg.click('[data-act=webPValider][data-id="P1"]')
-        ok = await wait_text(pg, '.pcard[data-pid="P1"]', r'Validée : écrite dans le Sheet')
+        ok = await wait_text(pg, '.pcard[data-pid="P1"]', r'Validée : écrite dans le dépouillement')
         check('critère jalon 3 : proposition faite sur téléphone, validée sur ordinateur, écrite dans la bonne cellule', ok and cel('1', 'ACCESSOIRES') == 'Clé à molette, chiffon, bidon d’huile.' and S.soum[0]['statut'] == 'validée')
         check('critère jalon 3 : … et notée dans JOURNAL', (lambda j: j['action'] == 'proposition validée' and j['avant'] == 'Clé à molette, chiffon.' and j['apres'] == 'Clé à molette, chiffon, bidon d’huile.' and j['soumission'] == S.soum[0]['id'])(S.jrnl[-1]))
         await pg.click('[data-act=webPValider][data-id="P2"]'); await wait_text(pg, '.pcard[data-pid="P2"]', r'Validée')
@@ -836,7 +846,7 @@ async def main():
         # l'administrateur répond directement (« Modifier la réponse »)
         await pg.click('#qList [data-act=webQRep]'); await pg.wait_for_timeout(150)
         await pg.fill('#qmTexte', 'Un modèle à clapet, gris.'); await notoast(pg); await pg.click('#qmSend')
-        ok = await wait_text(pg, '#webToast', r'Réponse écrite dans le Sheet')
+        ok = await wait_text(pg, '#webToast', r'Réponse écrite dans le dépouillement')
         check('admin : réponse écrite directement, notée dans le journal', ok and qt[1][6] == 'Un modèle à clapet, gris.' and S.jrnl[-1]['action'] == 'réponse à une question')
         # conflit : la cellule change entre la proposition et la validation
         r = S.handle(json.dumps({'action': 'proposer', 'idToken': jwt('contrib@test.fr'), 'type': 'cellule', 'seqColonne': 'SEQUENCE', 'seq': '201', 'colonne': 'ACCESSOIRES', 'avant': 'Pied de biche.', 'texte': 'Pied de biche, lampe torche.'}))
@@ -863,9 +873,9 @@ async def main():
         # mode Modifier de l'administrateur : écriture directe, plus de « file d'attente »
         await pg.goto(base + '#' + hashes['204']); await pg.wait_for_timeout(300)
         await pg.click('#modOn'); await pg.wait_for_timeout(150)
-        check('admin : « Écrire dans le Sheet », plus de « Mettre en file d’attente »', await pg.locator('#modSend').text_content() == 'Écrire dans le Sheet' and await pg.locator('#propQueue').count() == 0 and 'file d’attente' not in (await pg.inner_text('.deppanel')).lower())
+        check('admin : « Écrire dans le Sheet », plus de « Mettre en file d’attente »', await pg.locator('#modSend').text_content() == 'Écrire dans le dépouillement' and await pg.locator('#propQueue').count() == 0 and 'file d’attente' not in (await pg.inner_text('.deppanel')).lower())
         await pg.fill('textarea[aria-label="ACCESSOIRES"]', 'Menottes.'); await notoast(pg); await pg.click('#modSend')
-        ok = await wait_text(pg, '#webToast', r'Écrit dans le Sheet')
+        ok = await wait_text(pg, '#webToast', r'Écrit dans le dépouillement')
         check('admin : modification directe écrite et journalisée', ok and cel('204', 'ACCESSOIRES') == 'Menottes.' and S.jrnl[-1]['action'] == 'modification directe')
         # vitesse : affichage immédiat (A), cellule renvoyée par le script sans relecture complète (B)
         await pg.wait_for_timeout(300)
@@ -873,8 +883,8 @@ async def main():
         await pg.click('#modOn'); await pg.wait_for_timeout(150)
         await pg.fill('textarea[aria-label="ACCESSOIRES"]', 'Menottes, gyrophare.'); await notoast(pg); await pg.click('#modSend'); await pg.wait_for_timeout(400)
         check('vitesse : la modification s’affiche tout de suite, avant la réponse du script', 'gyrophare' in await pg.inner_text('.deppanel') and cel('204', 'ACCESSOIRES') == 'Menottes.' and await pg.locator('#modBar').count() == 0)
-        check('vitesse : bandeau « Enregistrement dans le Sheet… » pendant l’envoi', 'Enregistrement dans le Sheet' in await pg.inner_text('#webMsg'))
-        ok = await wait_text(pg, '#webToast', r'Écrit dans le Sheet', 6000)
+        check('vitesse : bandeau « Enregistrement dans le Sheet… » pendant l’envoi', 'Enregistrement dans le dépouillement' in await pg.inner_text('#webMsg'))
+        ok = await wait_text(pg, '#webToast', r'Écrit dans le dépouillement', 6000)
         await pg.wait_for_timeout(300)
         check('vitesse : écrit dans le Sheet, sans relire tout le Sheet après', ok and cel('204', 'ACCESSOIRES') == 'Menottes, gyrophare.' and S.calls.count('projet') == n_projet and 'gyrophare' in await pg.inner_text('.deppanel'))
         check('vitesse : bandeau effacé une fois écrit', await pg.locator('#webMsg').is_hidden())
@@ -939,7 +949,7 @@ async def main():
         S.delay = 1.2
         await pg.goto(base); await login(pg, 'admin@test.fr'); await pg.wait_for_timeout(500)
         t = await pg.inner_text('#webMsg') if await pg.locator('#webMsg.webload').count() else ''
-        check('chargement (première ouverture) : barre en % et étapes nommées', '%' in t and 'Connexion' in t and 'Lecture du Sheet' in t and 'Scénarios' in t, t)
+        check('chargement (première ouverture) : barre en % et étapes nommées', '%' in t and 'Connexion' in t and 'Lecture du dépouillement' in t and 'Scénarios' in t, t)
         S.delay = 0
         await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1500)
         check('chargement terminé : barre retirée', await pg.locator('#webMsg.webload').count() == 0)
@@ -1094,7 +1104,7 @@ async def main():
         await pg.select_option('#crCol', label='ACCESSOIRES'); await pg.wait_for_timeout(150)
         check('4b · crayon : « Aujourd’hui : » montre le texte actuel', 'aujourd’hui' in (await pg.inner_text('.wmodal')).lower() and 'Pied de biche.' in await pg.inner_text('.wmodal'))
         await pg.fill('#crTexte', '  Pied de biche,   lampe torche.  '); await notoast(pg); await pg.click('#crSend')
-        ok = await wait_text(pg, '#webToast', r'Écrit dans le Sheet')
+        ok = await wait_text(pg, '#webToast', r'Écrit dans le dépouillement')
         check('4b · crayon (admin) : écrit tout de suite, espaces nettoyés', ok and cel('201', 'ACCESSOIRES') == 'Pied de biche, lampe torche.' and S.jrnl[-1]['action'] == 'modification directe', cel('201', 'ACCESSOIRES'))
         # suggestions et alerte « nom proche » (rien n'est corrigé)
         await pg.click('tr[data-h="%s"] .tabpen' % hashes['201']); await pg.wait_for_timeout(150)
@@ -1158,7 +1168,7 @@ async def main():
         check('4b · réimport (admin) : 3 propositions, une seule envoi, rien écrit dans le Sheet', ok and S.calls.count('importer') == 1 and len(S.soum) == 3 and cel('202', 'ACCESSOIRES') == 'Thermos.' and S.ligne('311 BIS') > 0 and S.soum[0]['motif'] == 'Relu en réunion', S.soum[:1])
         await pg.goto(base + '#propositions'); ok = await wait_text(pg, '#pAtt', r'(?i)Import de fichier')
         t = await pg.inner_text('#pAtt')
-        check('4b · Propositions : import regroupé, « Tout valider », « Tout refuser », versions Téléchargée / Importée / Actuelle', ok and await pg.locator('.pimport [data-act=webPLot]').count() == 2 and all(x in t.lower() for x in ['téléchargée', 'importée', 'actuelle dans le sheet']), t[:500])
+        check('4b · Propositions : import regroupé, « Tout valider », « Tout refuser », versions Téléchargée / Importée / Actuelle', ok and await pg.locator('.pimport [data-act=webPLot]').count() == 2 and all(x in t.lower() for x in ['téléchargée', 'importée', 'actuelle dans le dépouillement']), t[:500])
         b1 = '.pimport [data-act=webPLot][data-decision=valider]'
         await pg.click(b1); await pg.wait_for_timeout(100)
         check('4b · Tout valider : demande confirmation', 'confirmer' in (await pg.text_content(b1)).lower() and S.calls.count('deciderLot') == 0)
@@ -1172,6 +1182,24 @@ async def main():
         await pg.click(sel + ' [data-act=webJAnnuler]'); await pg.click(sel + ' [data-act=webJAnnuler]')
         ok = await wait_text(pg, '#jMsg', r'Annulé')
         check('4b · journal : un champ de fiche décor annulé par l’admin', ok and S.tabs['DECORS'][1][5] == 'Cour', S.tabs['DECORS'][1])
+        # réponses de Corentin : séquence ajoutée et informations du projet annulables depuis le journal
+        S.handle(json.dumps({'action': 'proposer', 'idToken': jwt('admin@test.fr'), 'type': 'ajout', 'seqColonne': 'SEQUENCE', 'apres': '4 B', 'valeurs': {'SEQUENCE': '4 C', 'DECOR': 'GARAGE'}}))
+        await pg.goto(base + '#projet'); await pg.click('[data-act=webReload]'); await wait_text(pg, '#projSub', r'15 séquences')   # 311 BIS reste affichée : elle est dans le scénario
+        await pg.goto(base + '#journal'); await pg.click('[data-act=webJList]'); await wait_text(pg, '#jList', r'séquence ajoutée')
+        sel = '.jrow[data-n="%d"]' % S.jrnl[-1]['n']
+        await pg.click(sel + ' [data-act=webJAnnuler]'); await pg.click(sel + ' [data-act=webJAnnuler]')
+        ok = await wait_text(pg, '#jMsg', r'séquence 4 C est retirée du dépouillement')
+        await pg.goto(base + '#sequences'); await pg.wait_for_timeout(400)
+        n4c = await pg.locator('table.dep tr[data-h] td.first', has_text=re.compile(r'^\s*4 C\s*$')).count()
+        check('4b · journal : une séquence ajoutée est retirée par l’annulation (Sheet et tableau de l’app)', ok and S.ligne('4 C') < 0 and n4c == 0 and '4 C' not in [r[0] for r in await pg.evaluate('window.__web.payload.dep.valeurs')], (ok, n4c))
+        await pg.goto(base + '#journal'); await pg.wait_for_timeout(200)
+        par = S.tabs['PARAMETRES']; lt = next(i for i, l in enumerate(par) if l[0] == 'TITRE'); t0 = par[lt][1]; par[lt][1] = 'Titre changé'
+        S.jr(email='admin@test.fr', action='informations du projet', onglet='PARAMETRES', ligne=str(lt + 1), colonne='TITRE', avant=t0, apres='Titre changé', soumission='', propose='', seq='')
+        await pg.click('[data-act=webJList]'); await wait_text(pg, '#jList', r'Titre changé')
+        sel = '.jrow[data-n="%d"]' % S.jrnl[-1]['n']
+        await pg.click(sel + ' [data-act=webJAnnuler]'); await pg.click(sel + ' [data-act=webJAnnuler]')
+        ok = await wait_text(pg, '#jMsg', r'informations du projet reprennent')
+        check('4b · journal : informations du projet annulées (titre remis)', ok and par[lt][1] == t0)
         await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
         check('4b · Plus : entrée Excel', await pg.locator('a.plusrow[href="#excel"]').count() == 1)
         check('4b · admin : aucune erreur JavaScript', not errs, errs[:3])

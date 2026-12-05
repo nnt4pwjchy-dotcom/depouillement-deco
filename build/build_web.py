@@ -22,19 +22,19 @@ rep("  const r = await fetch('/_blob/' + assetId);\n  if (!r.ok) throw new Error
     "  const t = await window.__web.getSnapshot(assetId);\n  S.decorInfo = window.__web.decorInfo();\n  return (snapCache[assetId] = t);")
 # textes
 rep('<title>Dépouillement déco</title>', '<title>Dépouillement déco</title>\n<meta name="robots" content="noindex">\n<meta name="theme-color" content="#ffffff">\n<link rel="manifest" href="manifest.webmanifest">\n<link rel="icon" href="icons/icon-192.png">\n<link rel="apple-touch-icon" href="icons/apple-touch-icon.png">\n<meta name="apple-mobile-web-app-capable" content="yes">\n<meta name="mobile-web-app-capable" content="yes">\n<meta name="apple-mobile-web-app-title" content="Dépouillement">')
-rep("Calculés sur la version publiée", "Calculés sur le Sheet")
+rep("Calculés sur la version publiée", "Calculés sur le dépouillement")
 rep("<h2>Versions publiées</h2>", "<h2>Version lue et photos du dépouillement</h2>")
-rep("'Impossible de charger la version publiée ('", "'Impossible de lire le dépouillement du Sheet ('")
+rep("'Impossible de charger la version publiée ('", "'Impossible de lire le dépouillement ('")
 rep("Séquence absente du scénario publié.", "Séquence absente du scénario (PDF du dossier SCENARIOS).")
 rep("Aucun scénario publié pour l’instant.", "Aucun scénario dans le dossier SCENARIOS pour l’instant.")
 rep("'Pas encore de scénario importé pour l’'", "'Pas encore de PDF dans le dossier SCENARIOS pour l’'")
 rep("<h2>Aucune version publiée</h2>", "<h2>Aucune donnée</h2>")
-rep("'Le dépouillement n’a pas encore été publié. Il apparaîtra ici automatiquement.'", "'Connecte-toi pour lire le dépouillement du Sheet.'")
+rep("'Le dépouillement n’a pas encore été publié. Il apparaîtra ici automatiquement.'", "'Connecte-toi pour lire le dépouillement.'")
 rep("Le même numéro s’affiche en bas de chaque page, ici et sur la page équipe. S’il diffère entre les deux, la page équipe n’a pas reçu le dernier export.",
     "Le même numéro s’affiche en bas de chaque page. Après une mise à jour de l’app, recharge la page si l’ancien numéro reste affiché.")
-rep("'<span class=\"hint\">À remplir depuis la page équipe.</span>'", "'<span class=\"hint\">À remplir dans l’onglet DECORS du Sheet.</span>'")
+rep("'<span class=\"hint\">À remplir depuis la page équipe.</span>'", "'<span class=\"hint\">À remplir dans l’onglet DECORS du dépouillement.</span>'")
 rep("  if (S.current && S.current.createdAt) bits.push('màj ' + new Date(S.current.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }));",
-    "  if (S.current && S.current.createdAt) bits.push('Sheet lu le ' + new Date(S.current.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' à ' + new Date(S.current.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));")
+    "  if (S.current && S.current.createdAt) bits.push('Dépouillement lu le ' + new Date(S.current.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' à ' + new Date(S.current.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));")
 rep("$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée publiée' : '');",
     "$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée' : '');")
 # jalon 2 : écran Personnes (#personnes, administrateurs ; rangé sous Projet / Plus)
@@ -42,7 +42,7 @@ rep("'fds', 'projet', 'plus'].includes(h) ? h : 'recherche');", "'fds', 'projet'
 rep("S.view === 'decor' ? 'decors' : S.view;", "S.view === 'decor' ? 'decors' : ['personnes', 'propositions', 'journal', 'excel'].includes(S.view) ? 'projet' : S.view;")
 rep("function go(v) {", "// app web : accès de src/web/web.js à la vue affichée, au rendu et aux séquences\nwindow.__web.app = { view: () => S.view, render: () => render(), seqs: () => S.all || [], seqsEp: () => S.seqs || [], loadFDS: () => loadFDS() };\nfunction go(v) {")
 rep("  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }", "  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }\n  if (S.view === 'personnes') { m.innerHTML = window.__web.personnesHTML(); return; }\n  if (S.view === 'propositions') { m.innerHTML = window.__web.propositionsHTML(); return; }\n  if (S.view === 'journal') { m.innerHTML = window.__web.journalHTML(); return; }\n  if (S.view === 'excel') { m.innerHTML = window.__web.excelHTML(); return; }")
-rep("    ${row('projet', 'Projet', 'Informations, versions publiées, version de l’outil')}", "    ${row('projet', 'Projet', 'Connexion, source, scénarios, version de l’outil')}\n    ${window.__web.peut('journal') ? row('propositions', 'Propositions', window.__web.peut('valider') ? 'À valider, décidées' : 'En attente, décidées') + row('journal', 'Journal', 'Toutes les écritures dans le Sheet') : ''}\n    ${window.__web.peut('personnes') ? row('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle, demandes d’accès') : ''}\n    ${row('excel', 'Excel', window.__web.peut('proposerCellule') ? 'Télécharger le dépouillement, réimporter un fichier modifié' : 'Télécharger le dépouillement')}")
+rep("    ${row('projet', 'Projet', 'Informations, versions publiées, version de l’outil')}", "    ${row('projet', 'Projet', 'Connexion, source, scénarios, version de l’outil')}\n    ${window.__web.peut('journal') ? row('propositions', 'Propositions', window.__web.peut('valider') ? 'À valider, décidées' : 'En attente, décidées') + row('journal', 'Journal', 'Toutes les écritures dans le dépouillement') : ''}\n    ${window.__web.peut('personnes') ? row('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle, demandes d’accès') : ''}\n    ${row('excel', 'Excel', window.__web.peut('proposerCellule') ? 'Télécharger le dépouillement, réimporter un fichier modifié' : 'Télécharger le dépouillement')}")
 # jalon 4 : un seul bouton « Modifier » (carré bleu) qui rend tous les champs permis modifiables d'un coup ;
 # en mode Modifier, tous les champs sont listés (y compris ceux du bandeau et les vides) ; bloc Questions sous le dépouillement
 rep("  const dd = c => `<dt>${esc(c.name)}</dt>", "  const dd = c => window.__web.modDD(s, c) || `<dt>${esc(c.name)}${window.__web.cellBtn(s, c)}</dt>")
@@ -59,15 +59,15 @@ rep('<span class="hint">Toi seul peux modifier ces informations</span>', '<span 
 # jalon 4 : FDS lues dans le dossier FDS du Drive par le script ; dépôt par un administrateur
 rep('data-act="fdsReload" style="margin-left:8px">Actualiser</button></span></div>`;', 'data-act="fdsReload" style="margin-left:8px">Actualiser</button>${window.__web.fdsBtns()}</span></div>${window.__web.fdsInfo()}`;')
 rep("'Accès refusé par le script Google : réexporte le fichier équipe depuis ton outil, puis remplace-le sur le Drive.'", "'Accès refusé par le script Google : reconnecte-toi (Projet › Connexion).'")
-rep("'Le script Google ne trouve pas le dossier des FDS : vérifie FDS_FOLDER_ID dans Code.gs, puis redéploie une nouvelle version ('", "'Le script Google ne trouve pas le dossier des FDS : crée un dossier FDS à côté du Sheet, ou indique son lien dans PARAMETRES › DOSSIER FDS ('")
+rep("'Le script Google ne trouve pas le dossier des FDS : vérifie FDS_FOLDER_ID dans Code.gs, puis redéploie une nouvelle version ('", "'Le script Google ne trouve pas le dossier des FDS : crée un dossier FDS à côté du dépouillement, ou indique son lien dans PARAMETRES › DOSSIER FDS ('")
 # jalon 4 : fiche décor écrite dans l'onglet DECORS (nom du décor et lieu passés au script, signée par le compte Google)
 rep('<div class="dform" id="decorForm" data-key="${esc(ficheKey(d.name, d.ville))}"', "<div class=\"dform\" id=\"decorForm\" data-key=\"${esc(ficheKey(d.name, d.ville))}\" data-decor=\"${esc(d.name)}\" data-ville=\"${esc(d.ville || '')}\"")
 rep("${k === 'notes' || k === 'acces' ? `<textarea id=\"df-${k}\">", "${k === 'notes' || k === 'acces' ? `<textarea id=\"df-${k}\"${k === 'notes' && !window.__web.peut('noteFiche') ? ' readonly title=\"Notes : contributeurs et administrateurs\"' : ''}>")
-rep('<label><span class="label">Ton prénom (pour l’historique)</span><input id="df-author" value="${esc(me)}" autocomplete="given-name"></label>', '<input id="df-author" type="hidden" value="${esc(window.__web.email || me)}"><p class="hint" style="margin:0">Écrit dans l’onglet DECORS du Sheet, à ton nom, noté dans le journal.</p>')
+rep('<label><span class="label">Ton prénom (pour l’historique)</span><input id="df-author" value="${esc(me)}" autocomplete="given-name"></label>', '<input id="df-author" type="hidden" value="${esc(window.__web.email || me)}"><p class="hint" style="margin:0">Écrit dans l’onglet DECORS du dépouillement, à ton nom, noté dans le journal.</p>')
 rep("  const author = document.getElementById('df-author').value.trim();", "  const author = document.getElementById('df-author').value.trim();\n  fields._decor = f.dataset.decor; fields._ville = f.dataset.ville || '';")
-rep("S.decorMsg = 'Enregistré. Toute l’équipe voit la fiche à jour.';", "S.decorMsg = 'Écrit dans le Sheet (onglet DECORS). Toute l’équipe voit la fiche à jour.';")
+rep("S.decorMsg = 'Enregistré. Toute l’équipe voit la fiche à jour.';", "S.decorMsg = 'Écrit dans le dépouillement (onglet DECORS). Toute l’équipe voit la fiche à jour.';")
 # jalon 4 : remarques écrites dans l'onglet REMARQUES du Sheet
-rep("Ton message s’ajoute au Doc « Remarques équipe » sur le Drive.", "Ton message s’ajoute à l’onglet REMARQUES du Sheet, avec ton adresse Google.")
+rep("Ton message s’ajoute au Doc « Remarques équipe » sur le Drive.", "Ton message s’ajoute à l’onglet REMARQUES du dépouillement, avec ton adresse Google.")
 # jalon 4 : Écrans (option 3 validée) : vue « Par séquence » seule, cellule TELEPHONES recopiée telle quelle
 rep("  const mode = S.ecrMode || store.get('ecrMode') || 'app';", "  const mode = 'seq';")
 rep("${ec.tel ? devs.length + ' entrée' + (devs.length > 1 ? 's' : '') + ' ' + esc(ec.telName) + ' · ' : ''}", "")
@@ -91,6 +91,7 @@ rep("  const pg = !!(S.snap && S.snap.scen);", "  const pg = false;")
 rep("<span class=\"sw\"></span>${esc(s.label)}</td>", "<span class=\"sw\"></span>${esc(s.label)}${window.__web.crayonTab(s)}</td>")
 rep("${rows.length} / ${S.seqs.length} séquences</span></div>", "${rows.length} / ${S.seqs.length} séquences</span>${window.__web.excelLien()}</div>")
 # jalon 4b : questions comptées = onglet QUESTIONS seulement (colonnes du tableau visibles, non comptées)
+rep("(onglet PARAMETRES du Sheet, ou colonne ÉPISODE)", "(onglet PARAMETRES du dépouillement, ou colonne ÉPISODE)")   # 4b : « Sheet » → « dépouillement »
 rep("${hasScen ? '' : ' Les pages seront disponibles après l’import des PDF.'}", "")   # jalon 4b : plus de pages (estimations retirées)
 rep("  const qs = L.reduce((a, s) => a + s.questions.length, 0);", "  const qs = window.__web.qOuvertes(L);")
 rep("${tile(qs, 'questions ouvertes', qs ? 'voir l’onglet Questions →' : 'colonnes Questions vides', '#questions')}", "${tile(qs, 'questions ouvertes', qs ? 'voir l’onglet Questions →' : 'aucune question ouverte', '#questions')}")

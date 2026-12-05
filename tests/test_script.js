@@ -37,7 +37,8 @@ function sheet(n) {
     getDataRange: () => ({ getDisplayValues: () => plein().map(r => r.map(affiche)), getValues: () => plein() }),
     getRange: (r0, c0, nr, nc) => ({
       getDisplayValues: () => Array.from({ length: nr || 1 }, (_, r) => Array.from({ length: nc || 1 }, (_, c) => affiche((v()[r0 - 1 + r] || [])[c0 - 1 + c]))),
-      getBackgrounds: () => Array.from({ length: nr }, (_, r) => Array.from({ length: nc }, (_, c) => BG[r + ':' + c] || '#ffffff')),
+      getBackgrounds: () => Array.from({ length: nr }, (_, r) => Array.from({ length: nc }, (_, c) => BG[(r0 - 1 + r) + ':' + (c0 - 1 + c)] || '#ffffff')),
+      setBackgrounds: m => m.forEach((row, i) => row.forEach((col, j) => { BGDEP[n + ':' + (r0 + i) + ':' + (c0 + j)] = col; })),
       setValue: x => setCell(r0, c0, x),
       setValues: vals => vals.forEach((row, i) => row.forEach((x, j) => setCell(r0 + i, c0 + j, x))),
       setBackground: col => { for (let c = 0; c < (nc || 1); c++) BGDEP[n + ':' + r0 + ':' + (c0 + c)] = col; },
@@ -811,6 +812,56 @@ r = post({ action: 'ficheInterventionPdf', idToken: 'lect', id: FIG.id });
 test('4b · fiche d’intervention : PDF envoyé à un lecteur', r.ok && Buffer.from(r.base64, 'base64').toString() === '%PDF fiche garage');
 r = post({ action: 'ficheInterventionPdf', idToken: 'lect', id: PDFS[0].id });
 test('4b · fiche d’intervention : un PDF hors du dossier est refusé', !r.ok && r.code === 'INTROUVABLE');
+
+// ---------- 4b (réponses de Corentin) : annuler depuis le journal un ajout / une suppression de séquence et les informations du projet ----------
+const jEntree = (action, pred) => post({ action: 'journal', idToken: 'admin' }).journal.find(e => e.action === action && (!pred || pred(e)));
+const nLignes0 = SHEETS.DEPOUILLEMENT.length;
+r = post({ action: 'proposer', idToken: 'admin', type: 'ajout', seqColonne: 'SEQUENCE', apres: '4 B', apresLigne: lig('4 B'), valeurs: { SEQUENCE: '4 C', DECOR: 'GARAGE', ACTION: 'LEA ferme le garage.' } });
+let eJ = jEntree('séquence ajoutée', e => e.seq === '4 C');
+test('4b+ · séquence ajoutée : annulable depuis le journal', r.ok && lig('4 C') === lig('4 B') + 1 && eJ && eJ.annulable);
+r = post({ action: 'annuler', idToken: 'admin', n: eJ.n, seqColonne: 'SEQUENCE' });
+test('4b+ · annuler un ajout : la ligne est retirée, noté dans JOURNAL', r.ok && !lig('4 C') && SHEETS.DEPOUILLEMENT.length === nLignes0 && (j => j.ACTION === 'annulation' && j.SOUMISSION === 'J' + eJ.n && j.APRES === '(séquence retirée)')(jrn()[jrn().length - 1]));
+r = post({ action: 'proposer', idToken: 'admin', type: 'ajout', seqColonne: 'SEQUENCE', apres: '4 B', apresLigne: lig('4 B'), valeurs: { SEQUENCE: '4 D', DECOR: 'GARAGE' } });
+eJ = jEntree('séquence ajoutée', e => e.seq === '4 D');
+SHEETS.DEPOUILLEMENT[lig('4 D') - 1][ci('ACCESSOIRES')] = 'Clés.';
+r = post({ action: 'annuler', idToken: 'admin', n: eJ.n, seqColonne: 'SEQUENCE' });
+test('4b+ · annuler un ajout modifié depuis : conflit, rien retiré', !r.ok && r.code === 'CONFLIT' && lig('4 D') > 0 && /Clés/.test(r.actuel));
+r = post({ action: 'annuler', idToken: 'admin', n: eJ.n, seqColonne: 'SEQUENCE', force: true });
+test('4b+ · « Annuler quand même » : retirée', r.ok && !lig('4 D'));
+// suppression : la ligne revient à sa place, avec ses textes et ses couleurs
+const l302 = lig('302'), avant302 = SHEETS.DEPOUILLEMENT[l302 - 1].map(affiche), dessus302 = affiche(SHEETS.DEPOUILLEMENT[l302 - 2][0]);
+const fonds302 = Array.from({ length: H.length }, (_, c) => BG[(l302 - 1) + ':' + c] || '#ffffff');
+r = post({ action: 'proposer', idToken: 'admin', type: 'suppression', seqColonne: 'SEQUENCE', seq: '302', ligne: l302 });
+eJ = jEntree('séquence supprimée', e => e.seq === '302');
+test('4b+ · séquence supprimée : annulable (ligne et couleurs gardées dans JOURNAL)', r.ok && !lig('302') && eJ && eJ.annulable && eJ.donnees.ligne.length >= 10 && eJ.donnees.fonds.length > 0);
+SHEETS.DEPOUILLEMENT.splice(1, 0, SHEETS.DEPOUILLEMENT[1].map(() => '')); SHEETS.DEPOUILLEMENT[1][0] = '0';   // une ligne ajoutée plus haut entre-temps
+r = post({ action: 'annuler', idToken: 'admin', n: eJ.n, seqColonne: 'SEQUENCE' });
+test('4b+ · annuler une suppression : la ligne revient sous sa voisine d’avant, mêmes textes', r.ok && lig('302') === lig(dessus302) + 1 && JSON.stringify(SHEETS.DEPOUILLEMENT[lig('302') - 1].map(affiche).slice(0, avant302.length)) === JSON.stringify(avant302), [lig('302'), lig(dessus302)]);
+test('4b+ · annuler une suppression : couleurs remises', fonds302.every((c, j) => BGDEP['DEPOUILLEMENT:' + lig('302') + ':' + (j + 1)] === c));
+SHEETS.DEPOUILLEMENT.splice(1, 1);
+r = post({ action: 'proposer', idToken: 'admin', type: 'suppression', seqColonne: 'SEQUENCE', seq: '302', ligne: lig('302') });
+eJ = jEntree('séquence supprimée', e => e.seq === '302' && !e.annulePar);
+r = post({ action: 'proposer', idToken: 'admin', type: 'ajout', seqColonne: 'SEQUENCE', apres: '301', apresLigne: lig('301'), valeurs: { SEQUENCE: '302', DECOR: 'AUTRE' } });
+r = post({ action: 'annuler', idToken: 'admin', n: eJ.n, seqColonne: 'SEQUENCE', force: true });
+test('4b+ · annuler une suppression : refusé si le numéro existe de nouveau (même en forçant)', !r.ok && r.code === 'EXISTE');
+// informations du projet
+const PARAM1 = JSON.stringify(SHEETS.PARAMETRES); delete ctx.MEMO_;
+const INF = () => ({ titre: affiche((SHEETS.PARAMETRES.find(l => affiche(l[0]) === 'TITRE') || [])[1]), lignes: SHEETS.PARAMETRES.slice(1).filter(l => affiche(l[0]) && !['TITRE', 'EPISODES', "NOMBRE D'EPISODES", 'FILIGRANE', 'DOSSIER SCENARIOS', 'DOSSIER FDS', 'LIMITE ENVOIS PAR JOUR', 'ALERTE A CHAQUE PROPOSITION', 'ADRESSE APP', 'DOSSIER FICHES INTERVENTION'].includes(affiche(l[0]).toUpperCase())).map(l => ({ label: affiche(l[0]), value: affiche(l[1]) })) });
+const i0 = INF();
+r = post({ action: 'modifierInfos', idToken: 'admin', titre: 'Titre changé', lignes: [{ label: i0.lignes[0].label, value: 'Valeur changée' }].concat(i0.lignes.slice(2)).concat([{ label: 'Ajoutée', value: 'oui' }]), avant: i0 });
+const jI = post({ action: 'journal', idToken: 'admin' }).journal.filter(e => e.action === 'informations du projet' && !e.annulePar);
+test('4b+ · informations du projet : chaque changement annulable', r.ok && jI.length >= 4 && jI.slice(0, 4).every(e => e.annulable));
+for (const e of jI.slice(0, 4)) { r = post({ action: 'annuler', idToken: 'admin', n: e.n }); if (!r.ok) console.log('annuler infos', e.colonne, r); }
+delete ctx.MEMO_;
+const i1 = INF();
+test('4b+ · informations du projet : titre, ligne modifiée, ligne effacée, ligne ajoutée, tout revient', i1.titre === i0.titre && JSON.stringify(i1.lignes.map(l => l.label + '=' + l.value).sort()) === JSON.stringify(i0.lignes.map(l => l.label + '=' + l.value).sort()) && r.parametres, [i0, i1]);
+SHEETS.PARAMETRES = JSON.parse(PARAM1); delete ctx.MEMO_;
+r = post({ action: 'modifierInfos', idToken: 'admin', titre: i0.titre, lignes: [{ label: i0.lignes[0].label, value: 'V3' }].concat(i0.lignes.slice(1)), avant: i0 });
+const jI2 = jEntree('informations du projet', e => !e.annulePar);
+SHEETS.PARAMETRES.find(l => affiche(l[0]) === i0.lignes[0].label)[1] = 'V4'; delete ctx.MEMO_;
+r = post({ action: 'annuler', idToken: 'admin', n: jI2.n });
+test('4b+ · informations du projet : ligne changée depuis → conflit', !r.ok && r.code === 'CONFLIT');
+SHEETS.PARAMETRES = JSON.parse(PARAM1); delete ctx.MEMO_;
 
 // ---------- jalon 0 gardé ----------
 r = post({ action: 'lignes', idToken: 'admin' });

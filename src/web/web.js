@@ -1,6 +1,6 @@
 /* App web (jalons 1 à 3) : remplace la base de claude.ai par le Google Sheet du projet, lu par le script Google.
    - Connexion Google (bouton, ou redirection pour l'iPhone), jeton vérifié par le script à chaque appel.
-   - Affiche tout de suite la dernière copie gardée sur l'appareil, puis relit le Sheet en arrière-plan.
+   - Affiche tout de suite la dernière copie gardée sur l'appareil, puis relit le dépouillement en arrière-plan.
    - Scénarios : PDF du dossier SCENARIOS, lus une fois (pdf.js) ; le résultat est gardé sur l'appareil et,
      quand un administrateur fait la lecture, dans le dossier CACHE du Drive pour toute l'équipe.
    - Jalon 2 : droits par rôle envoyés par le script (le script les vérifie aussi à chaque appel) ;
@@ -9,12 +9,12 @@
      photos du dépouillement (dossier VERSIONS) comparées avec la version lue.
    - Jalon 4 : un seul bouton « Modifier » par séquence (tous les champs d'un coup, un seul appel au script),
      DATE TOURNAGE non modifiable, questions (onglet QUESTIONS, fenêtres Poser / Répondre), fiches décors et
-     remarques écrites dans le Sheet, FDS du dossier FDS (dépôt par un admin), carte « Informations du projet »
+     remarques écrites dans le dépouillement, FDS du dossier FDS (dépôt par un admin), carte « Informations du projet »
      modifiable (admin), chargement en étapes, app installable.
    - Jalon 4b : Excel (télécharger, réimporter → propositions), crayon du tableau « Demander une modification »,
      suggestions et alerte « nom proche », demande d'accès, « Mes e-mails », fiches d'intervention, annulation des
      fiches décors et des questions depuis le journal, plus aucune estimation.
-   Rien n'est deviné : les cellules arrivent telles qu'affichées dans le Sheet. */
+   Rien n'est deviné : les cellules arrivent telles qu'affichées dans le dépouillement. */
 (function () {
   'use strict';
   const C = window.DEP_CONFIG || {};
@@ -201,7 +201,7 @@
     if (!W.jeton) { if (W.payload) { setMsg('Connecte-toi pour mettre à jour.', 'warn', true); whenGoogle(() => initGoogle(true)); } else showLogin(W.msg); return; }
     if (W.ecritures > 0) { W.relireApres = true; return; }   // écritures en cours : on relira après (sinon l'affichage reviendrait en arrière)
     if (W.fetching || (!force && Date.now() - W.lastFetch < 60000)) return;
-    W.fetching = true; setMsg(W.payload ? 'Mise à jour depuis le Sheet…' : 'Lecture du Sheet…', 'busy');
+    W.fetching = true; setMsg(W.payload ? 'Mise à jour depuis le dépouillement…' : 'Lecture du dépouillement…', 'busy');
     try {
       const rep = await call('projet', { connu: W.payload ? W.payload.empreinte : '' });
       setWho(rep); W.lastFetch = Date.now(); W.refused = null; W.etape.connexion = true;
@@ -214,7 +214,7 @@
       chargerFds();
     } catch (e) {
       log('échec : ' + (e.code || '') + ' ' + e.message);
-      if (!refusal(e)) setMsg(W.payload ? 'Le Sheet ne répond pas (' + e.message + '). Copie de l’appareil du ' + luLabel() + '.' : 'Le script Google ne répond pas (' + e.message + ').', 'ko', true);
+      if (!refusal(e)) setMsg(W.payload ? 'Le dépouillement ne répond pas (' + e.message + '). Copie de l’appareil du ' + luLabel() + '.' : 'Le script Google ne répond pas (' + e.message + ').', 'ko', true);
       if (!W.payload) publish();
     } finally { W.fetching = false; }
   }
@@ -356,7 +356,7 @@
       docs = {
         'meta/project': { title: pr.title || '', fields: pr.fields },
         'meta/current': { versionId: 'sheet', assetId: asset, createdAt: W.payload.lu },
-        'versions/sheet': { assetId: asset, createdAt: W.payload.lu, note: 'Lu dans le Google Sheet', depName: (W.payload.sheet && W.payload.sheet.nom) || '', pdfName: names.join(', ') },
+        'versions/sheet': { assetId: asset, createdAt: W.payload.lu, note: 'Lu dans le dépouillement (Google Sheets)', depName: (W.payload.sheet && W.payload.sheet.nom) || '', pdfName: names.join(', ') },
       };
       // photos du dépouillement (les plus récentes d'abord) : « Comparer » montre ce qui a changé depuis
       for (const ph of (W.payload.photos || [])) docs['versions/photo-' + ph.id] = { assetId: 'photo:' + ph.id, createdAt: ph.date, note: 'Photo du dépouillement (dossier VERSIONS)', depName: ph.nom, pdfName: names.join(', ') };
@@ -392,7 +392,7 @@
       const nSeq = W.payload && W.payload.dep ? Math.max(0, W.payload.dep.valeurs.length - 1) : 0;
       el.className = 'webmsg webload'; el.hidden = false;
       el.innerHTML = `<div class="wlhead"><b>Chargement</b><span class="num" id="webPct">${pct} %</span></div><div class="wlbar"><i style="width:${pct}%"></i></div>
-        <ul class="wlsteps">${st(E.connexion, !E.connexion, 'Connexion')}${st(!!W.payload, E.connexion && !W.payload, 'Lecture du Sheet' + (W.payload ? ' (' + nSeq + ' lignes)' : ''))}${st(false, !!W.payload, 'Scénarios' + (sc.total ? ' : ' + sc.fait + ' PDF sur ' + sc.total : ''))}${st(false, false, 'Prêt')}</ul>`;
+        <ul class="wlsteps">${st(E.connexion, !E.connexion, 'Connexion')}${st(!!W.payload, E.connexion && !W.payload, 'Lecture du dépouillement' + (W.payload ? ' (' + nSeq + ' lignes)' : ''))}${st(false, !!W.payload, 'Scénarios' + (sc.total ? ' : ' + sc.fait + ' PDF sur ' + sc.total : ''))}${st(false, false, 'Prêt')}</ul>`;
     } else {
       el.className = 'webmsg ' + (W.msg ? W.msgKind : 'busy');
       el.hidden = !t;
@@ -417,14 +417,14 @@
     let h = `<section class="panel webpanel"><h2>Connexion</h2><p style="margin:0">${W.email ? `<b>${esc(W.email)}</b>${roleLab ? ` · <span class="chip ink">${esc(roleLab)}</span>` : ''}` : 'Non connecté'}</p>
       ${W.role ? `<p class="hint" style="margin:8px 0 0" id="webRoleTxt">${esc(ROLE_TXT[W.role] || '')}</p>` : ''}
       ${W.peut('personnes') || W.peut('journal') ? `<div class="row">${W.peut('personnes') ? '<a class="btn small primary" href="#personnes" id="webPersLink">Personnes et rôles ›</a>' : ''}${W.peut('journal') ? `<a class="btn small" href="#propositions" id="webPropLink">Propositions${W.payload && W.payload.attente && W.payload.attente.length ? ' · ' + W.payload.attente.length + ' en attente' : ''} ›</a><a class="btn small" href="#journal" id="webJLink">Journal ›</a>` : ''}</div>` : ''}
-      <div class="row"><button class="btn small" type="button" data-act="webReload">Relire le Sheet maintenant</button>${W.payload ? '<a class="btn small" href="#excel" id="webXlLink">Excel : télécharger' + (W.peut('proposerCellule') ? ', réimporter' : '') + ' ›</a>' : ''}${W.email ? '<button class="btn small" type="button" data-act="webLogout">Se déconnecter</button>' : '<button class="btn small primary" type="button" data-act="webLogin">Se connecter</button>'}</div></section>`;
+      <div class="row"><button class="btn small" type="button" data-act="webReload">Relire le dépouillement maintenant</button>${W.payload ? '<a class="btn small" href="#excel" id="webXlLink">Excel : télécharger' + (W.peut('proposerCellule') ? ', réimporter' : '') + ' ›</a>' : ''}${W.email ? '<button class="btn small" type="button" data-act="webLogout">Se déconnecter</button>' : '<button class="btn small primary" type="button" data-act="webLogin">Se connecter</button>'}</div></section>`;
     h += emailsHTML();
     h += `<section class="panel webpanel"><h2>Source : Google Sheets</h2><div class="form ro">
-      <div class="f"><span class="label">Sheet</span><span class="val">${esc((p.sheet && p.sheet.nom) || '?')}</span></div>
+      <div class="f"><span class="label">Dépouillement</span><span class="val">${esc((p.sheet && p.sheet.nom) || '?')}</span></div>
       <div class="f"><span class="label">Lu le</span><span class="val">${esc(luLabel())}</span></div>
       <div class="f"><span class="label">Épisodes</span><span class="val">${esc(rule)}${pr.nbEpisodes ? ' · ' + esc(pr.nbEpisodes) + ' épisodes' : ''}</span></div>
       ${pr.filigrane ? '<div class="f"><span class="label">Filigrane</span><span class="val">retiré des PDF à la lecture</span></div>' : ''}</div>
-      <p class="hint" style="margin:10px 0 0">L’app affiche ce qui est écrit dans le Sheet. Pour mettre à jour toute l’équipe : modifier le Sheet${W.peut('proposerCellule') ? ', ou ouvrir une séquence et appuyer sur Modifier (crayon bleu)' : ''}. L’app relit le Sheet à chaque ouverture et toutes les 5 minutes.</p>
+      <p class="hint" style="margin:10px 0 0">L’app affiche ce qui est écrit dans le dépouillement. Pour mettre à jour toute l’équipe : modifier le dépouillement${W.peut('proposerCellule') ? ', ou ouvrir une séquence et appuyer sur Modifier (crayon bleu)' : ''}. L’app relit le dépouillement à chaque ouverture et toutes les 5 minutes.</p>
       <p class="hint" style="margin:6px 0 0">Photos du dépouillement : ${(p.photos || []).length ? (p.photos || []).length + ' dans le dossier VERSIONS du Drive (section « Version lue et photos du dépouillement » plus haut, bouton Comparer).' : 'aucune pour l’instant (une par nuit quand le dépouillement change).'}</p>
       ${W.peut('valider') ? '<div class="row"><button class="btn small" type="button" data-act="webPhoto" id="webPhotoBtn">Prendre une photo maintenant</button><span class="hint" id="webPhotoMsg"></span></div>' : ''}</section>`;
     const rows = sc.fichiers.map(f => {
@@ -433,7 +433,7 @@
       const dupe = (W.dupes || []).find(d => d.ignore === f.nom);
       return `<div class="li"><span class="label">${s && s.scenes.length ? esc(epName(s)) : '—'}</span><span><b>${esc(f.nom)}</b><br><span class="hint">${esc(st)}</span>${dupe ? `<br><span class="chip warn">Ignoré : même épisode que ${esc(dupe.garde)}</span>` : ''}${s && s.diag ? `<details><summary class="hint">Diagnostic de lecture (texte masqué)</summary><pre class="log" style="max-height:200px;overflow:auto;font-size:11px">${esc(s.diag.join('\n'))}</pre></details>` : ''}</span></div>`;
     }).join('');
-    h += `<section class="panel webpanel"><h2>Scénarios (PDF)</h2>${!sc.dossier ? '<p class="hint" style="margin:0">Dossier SCENARIOS introuvable à côté du Sheet (ou dossier indiqué dans PARAMETRES).</p>' : rows ? `<div class="list">${rows}</div>` : '<p class="hint" style="margin:0">Aucun PDF dans le dossier ' + esc(sc.nom || 'SCENARIOS') + '.</p>'}
+    h += `<section class="panel webpanel"><h2>Scénarios (PDF)</h2>${!sc.dossier ? '<p class="hint" style="margin:0">Dossier SCENARIOS introuvable à côté du dépouillement (ou dossier indiqué dans PARAMETRES).</p>' : rows ? `<div class="list">${rows}</div>` : '<p class="hint" style="margin:0">Aucun PDF dans le dossier ' + esc(sc.nom || 'SCENARIOS') + '.</p>'}
       <p class="hint" style="margin:10px 0 0">Un PDF par épisode dans le dossier SCENARIOS. Chaque PDF est lu une fois${W.role === 'administrateur' ? ' ; ta lecture est gardée sur le Drive pour toute l’équipe' : ''}.</p></section>`;
     h += `<section class="panel webpanel"><h2>Sur cet appareil</h2><p class="hint" style="margin:0 0 10px">Une copie du dépouillement est gardée sur cet appareil pour s’afficher tout de suite. Elle est effacée si ton adresse est retirée de la liste.</p>
       <div class="row"><button class="btn small" type="button" data-act="webWipe">Effacer la copie de cet appareil</button><button class="btn small" type="button" data-act="webDiag">Copier le diagnostic</button><span class="hint" id="webDiagMsg"></span></div></section>`;
@@ -477,14 +477,14 @@
   W.personnesHTML = function () {
     const head = '<div class="view-title"><h1>Personnes</h1></div>';
     if (!W.peut('personnes')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2><p>Seul un administrateur peut ajouter des personnes ou changer les rôles. Demande à un administrateur si ton rôle doit changer.</p></div>';
-    if (!PERS.liste) { setTimeout(() => chargerPersonnes(false), 0); return head + `<div class="empty"><h2>${PERS.err ? 'Liste indisponible' : 'Lecture de la liste…'}</h2><p>${esc(PERS.err || 'Onglet UTILISATEURS du Sheet.')}</p>${PERS.err ? '<div class="tips"><button class="btn" type="button" data-act="webPReload">Réessayer</button></div>' : ''}</div>`; }
+    if (!PERS.liste) { setTimeout(() => chargerPersonnes(false), 0); return head + `<div class="empty"><h2>${PERS.err ? 'Liste indisponible' : 'Lecture de la liste…'}</h2><p>${esc(PERS.err || 'Onglet UTILISATEURS du dépouillement.')}</p>${PERS.err ? '<div class="tips"><button class="btn" type="button" data-act="webPReload">Réessayer</button></div>' : ''}</div>`; }
     const L = PERS.liste, F = PERS.form, dis = PERS.busy ? ' disabled' : '';
     const n = r => L.filter(p => p.role === r).length;
     const rows = L.map(p => {
       const moi = p.email === W.email, proprio = p.email === PERS.proprio;
       const val = PERS.edits[p.email] != null ? PERS.edits[p.email] : p.role;
       const lock = proprio || PERS.busy;
-      const lab = [moi ? '<span class="chip ink">toi</span>' : '', proprio ? '<span class="chip">propriétaire du Sheet</span>' : '', !p.role ? `<span class="chip warn">rôle illisible : « ${esc(p.roleEcrit || 'vide')} »</span>` : ''].join(' ');
+      const lab = [moi ? '<span class="chip ink">toi</span>' : '', proprio ? '<span class="chip">propriétaire du dépouillement</span>' : '', !p.role ? `<span class="chip warn">rôle illisible : « ${esc(p.roleEcrit || 'vide')} »</span>` : ''].join(' ');
       return `<div class="li pers" data-email="${esc(p.email)}"><span class="pwho"><b>${esc(p.nom || p.email)}</b>${p.nom ? `<br><span class="hint">${esc(p.email)}</span>` : ''}${lab.trim() ? '<br>' + lab : ''}</span>
         <span class="pact">${roleSelect('pr-' + p.ligne, val, `data-pemail="${esc(p.email)}" aria-label="Rôle de ${esc(p.email)}"${lock ? ' disabled' : ''}`)}
         ${!proprio && val && val !== p.role ? `<button class="btn small primary" type="button" data-act="webPSave" data-email="${esc(p.email)}"${dis}>Enregistrer</button>` : ''}
@@ -495,7 +495,7 @@
         <div class="pform"><label><span class="label">Adresse e-mail Google</span><input id="pEmail" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(F.email)}" placeholder="prenom.nom@gmail.com"></label>
         <label><span class="label">Prénom (facultatif, utilisé dans les e-mails)</span><input id="pNom" autocomplete="off" value="${esc(F.nom)}"></label>
         <label><span class="label">Rôle</span>${roleSelect('pRole', F.role)}</label></div>
-        <div class="row"><button class="btn primary" type="button" data-act="webPAdd" id="pAdd"${dis}>Ajouter</button>${PERS.busy ? '<span class="hint">Écriture dans le Sheet…</span>' : ''}</div>
+        <div class="row"><button class="btn primary" type="button" data-act="webPAdd" id="pAdd"${dis}>Ajouter</button>${PERS.busy ? '<span class="hint">Écriture dans le dépouillement…</span>' : ''}</div>
         ${PERS.err ? `<p class="log err" id="pErr" style="margin:10px 0 0">${esc(PERS.err)}</p>` : ''}${PERS.ok ? `<p class="log" id="pOk" style="margin:10px 0 0">${esc(PERS.ok)}</p>` : ''}
         <p class="hint" style="margin:10px 0 0">Un e-mail d’invitation lui est envoyé avec le lien de l’app (PARAMETRES › ADRESSE APP). Elle se connecte ensuite avec ce compte Google.</p></section>
       ${demandesHTML()}
@@ -503,7 +503,7 @@
         <p class="hint" style="margin:0 0 10px">${n('administrateur')} administrateur${n('administrateur') > 1 ? 's' : ''} · ${n('contributeur')} contributeur${n('contributeur') > 1 ? 's' : ''} · ${n('lecteur')} lecteur${n('lecteur') > 1 ? 's' : ''}</p>
         <div class="list" id="pList">${rows}</div>
         <div class="row"><button class="btn small" type="button" data-act="webPReload"${dis}>Relire la liste</button></div>
-        <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du Sheet ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne. Le propriétaire du Sheet reste toujours administrateur, et il reste toujours au moins un administrateur.</p></section>
+        <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du dépouillement ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne. Le propriétaire du dépouillement reste toujours administrateur, et il reste toujours au moins un administrateur.</p></section>
       <section class="panel webpanel"><h2>Les trois rôles</h2><div class="form ro">
         <div class="f"><span class="label">Lecteur</span><span class="val">Consulte tout, pose des questions, complète les fiches décors (sauf les notes), envoie des remarques.</span></div>
         <div class="f"><span class="label">Contributeur</span><span class="val">Comme lecteur, plus : proposer des modifications (cellules déco, contexte, ajout ou suppression de séquence) et des réponses aux questions, validées par un administrateur ; notes des fiches décors ; commenter les propositions ; voir le journal. La date de tournage vient des FDS : personne ne la modifie dans l’app.</span></div>
@@ -520,7 +520,7 @@
         ${roleSelect('dr-' + d.ligne, PERS.demRole[d.email] || '', `data-demrole="${esc(d.email)}" aria-label="Rôle à donner à ${esc(d.email)}"${dis}`)}
         <button class="btn small primary" type="button" data-act="webDAccepter" data-email="${esc(d.email)}"${dis}>Accepter</button>
         <button class="btn small" type="button" data-act="webDRefuser" data-email="${esc(d.email)}"${dis}>Refuser</button></span></div>`).join('')}</div>
-      <p class="hint" style="margin:10px 0 0">Accepter ajoute la personne avec le rôle choisi et lui envoie l’e-mail d’invitation. Refuser n’envoie rien. Demandes notées dans l’onglet DEMANDES du Sheet.</p></section>`;
+      <p class="hint" style="margin:10px 0 0">Accepter ajoute la personne avec le rôle choisi et lui envoie l’e-mail d’invitation. Refuser n’envoie rien. Demandes notées dans l’onglet DEMANDES du dépouillement.</p></section>`;
   }
   document.addEventListener('input', e => {
     const t = e.target;
@@ -585,17 +585,17 @@
     const dis = PROP.busy ? ' disabled' : '';
     const err = PROP.err ? `<p class="log err" id="propErr" style="margin:8px 0 0">${esc(PROP.err)}</p>` : '';
     const motif = `<label class="pl"><span class="label">Motif (facultatif)</span><input id="propMotif" value="${esc(PROP.motif)}" placeholder="Pourquoi ce changement ?" autocomplete="off"></label>`;
-    const envoi = lab1 => `<div class="row"><button class="btn primary" type="button" data-act="webPropSend" id="propSend"${dis}>${lab1}</button><button class="btn" type="button" data-act="webPropClose"${dis}>Annuler</button>${PROP.busy ? '<span class="hint">Envoi au Sheet…</span>' : ''}</div>`;
+    const envoi = lab1 => `<div class="row"><button class="btn primary" type="button" data-act="webPropSend" id="propSend"${dis}>${lab1}</button><button class="btn" type="button" data-act="webPropClose"${dis}>Annuler</button>${PROP.busy ? '<span class="hint">Envoi au dépouillement…</span>' : ''}</div>`;
     if (o.mode === 'ajout') {
       h += `<div class="propform"><h3>${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après la séq. ${esc(seq || s.label)}</h3>
-        <p class="hint" style="margin:0">Remplis ce qui est connu ; le reste se complète ensuite. La ligne est insérée sans couleur de fond (à colorer dans le Sheet). La date de tournage vient des FDS.</p>
+        <p class="hint" style="margin:0">Remplis ce qui est connu ; le reste se complète ensuite. La ligne est insérée sans couleur de fond (à colorer dans le dépouillement). La date de tournage vient des FDS.</p>
         <div class="pgrid">${d.columns.filter(c => c.role !== 'tournage').map(c => `<label class="pl"><span class="label">${esc(c.name)}${c.key === d.roles.seq ? ' *' : ''}</span>${estSugg(c) ? `<input data-pv="${esc(c.key)}" list="sg-${esc(c.key)}" value="${esc(PROP.vals[c.key] || '')}" autocomplete="off"${dis}>${datalist(c)}${alerteHTML(c, PROP.vals[c.key] || '', `data-pvwarn="${esc(c.key)}"`)}` : `<textarea rows="1" data-pv="${esc(c.key)}"${dis}>${esc(PROP.vals[c.key] || '')}</textarea>`}</label>`).join('')}</div>
-        ${motif}${err}${estAdmin() ? envoi('Ajouter dans le Sheet') : envoi('Envoyer la proposition')}</div>`;
+        ${motif}${err}${estAdmin() ? envoi('Ajouter dans le dépouillement') : envoi('Envoyer la proposition')}</div>`;
     } else {
       const resume = d.columns.filter(c => s.cells[c.key]).map(c => c.name + ' : ' + s.cells[c.key]).join('\n');
       h += `<div class="propform"><h3>${estAdmin() ? 'Supprimer' : 'Proposer la suppression de'} la séq. ${esc(seq || s.label)}</h3>
-        <div class="pl"><span class="label">Ligne ${s.row || ''} du Sheet</span>${bloc(resume)}</div>${motif}${err}
-        ${estAdmin() ? envoi('Supprimer la ligne du Sheet') : envoi('Envoyer la proposition')}</div>`;
+        <div class="pl"><span class="label">Ligne ${s.row || ''} du dépouillement</span>${bloc(resume)}</div>${motif}${err}
+        ${estAdmin() ? envoi('Supprimer la ligne du dépouillement') : envoi('Envoyer la proposition')}</div>`;
     }
     return h + '</div>';
   };
@@ -614,7 +614,7 @@
     return p;
   }
   function majEcritures() {
-    if (W.ecritures > 0) setMsg('Enregistrement dans le Sheet…' + (W.ecritures > 1 ? ' (' + W.ecritures + ')' : ''), 'busy');
+    if (W.ecritures > 0) setMsg('Enregistrement dans le dépouillement…' + (W.ecritures > 1 ? ' (' + W.ecritures + ')' : ''), 'busy');
     else if (W.msgKind === 'busy' && /^Enregistrement/.test(W.msg)) setMsg('', '');
   }
   const grille = () => W.payload && W.payload.dep && W.payload.dep.valeurs;
@@ -702,7 +702,7 @@
       const rep = await enchainer(() => call('proposer', extra));
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      PROP.ok = rep.fait === 'ecrit' ? (o.mode === 'ajout' ? 'Séquence ajoutée dans le Sheet.' : 'Séquence supprimée du Sheet.')
+      PROP.ok = rep.fait === 'ecrit' ? (o.mode === 'ajout' ? 'Séquence ajoutée dans le dépouillement.' : 'Séquence supprimée du dépouillement.')
         : 'Proposition envoyée : un administrateur va la valider. Suivi dans Propositions.';
       PROP.okSeq = s.id; PROP.open = null; PROP.liste = null; MOD = null;
       if (rep.fait === 'ecrit' && !appliquer(rep)) refresh(true);   // ancien script : relecture complète
@@ -736,13 +736,13 @@
       ancien = p.statut; p.statut = 'validée';
       if (W.payload && W.payload.attente) { W.payload.attente = W.payload.attente.filter(a => a.id !== id); renderMsg(); }
     }
-    PROP.enCours[id] = 1; PROP.msg[id] = ess || ancien ? 'Validée ; enregistrement dans le Sheet…' : ''; rerenderSeq();
+    PROP.enCours[id] = 1; PROP.msg[id] = ess || ancien ? 'Validée ; enregistrement dans le dépouillement…' : ''; rerenderSeq();
     try {
       const rep = await enchainer(() => call(action, extra));
       if (rep.propositions) { PROP.liste = rep.propositions; PROP.lu = Date.now(); majAttente(); }
       if (rep.questions && W.payload) { W.payload.questions = rep.questions; put('projet', W.payload); }
       delete PROP.conflits[id]; delete PROP.armed[id];
-      PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le Sheet.' : 'Validée : écrite dans le Sheet.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
+      PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le dépouillement.' : 'Validée : écrite dans le dépouillement.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
       if (rep.fait === 'commentee') PROP.comments[id] = '';
       if (rep.fait === 'validee' && !appliquer(rep) && !ess) refresh(true);
     } catch (e) {
@@ -767,12 +767,12 @@
     const imp = p.donnees && p.donnees.import;
     if (cel && imp && att && admin) {
       // jalon 4b : réimport Excel, trois versions ; la version importée se corrige avant validation
-      h += `<div class="pcols p3"><div><span class="label">Téléchargée</span>${bloc(p.avant)}</div><div><span class="label">Importée</span>${bloc(p.texte, 'new')}</div><div><span class="label">Actuelle dans le Sheet</span>${p.actuel != null ? bloc(p.actuel) : '<span class="hint">?</span>'}</div></div>`;
+      h += `<div class="pcols p3"><div><span class="label">Téléchargée</span>${bloc(p.avant)}</div><div><span class="label">Importée</span>${bloc(p.texte, 'new')}</div><div><span class="label">Actuelle dans le dépouillement</span>${p.actuel != null ? bloc(p.actuel) : '<span class="hint">?</span>'}</div></div>`;
     } else if (cel) {
       h += `<div class="pcols"><div><span class="label">${rq ? 'Réponse actuelle' : imp ? 'Téléchargée' : 'Avant (au moment de la proposition)'}</span>${bloc(p.avant)}</div><div><span class="label">${rq ? 'Réponse proposée' : imp ? 'Importée' : 'Proposé'}</span>${bloc(p.texte, 'new')}</div></div>`;
       if (p.ecrit && p.ecrit !== p.texte) h += `<div><span class="label">Écrit après correction</span>${bloc(p.ecrit, 'new')}</div>`;
     } else h += `<div><span class="label">${p.type === 'ajout de séquence' ? esc(p.avant) : 'Ligne à supprimer'}</span>${bloc(p.type === 'ajout de séquence' ? p.texte : p.avant, p.type === 'ajout de séquence' ? 'new' : '')}</div>`;
-    if (att && conf != null) h += `<div class="ecartbox pconf" role="note"><b>⚠ Conflit</b> <span>${esc(p.conflit || 'Le Sheet a changé depuis la proposition.')}</span>${conf !== true ? `<span class="label" style="display:block;margin-top:6px">État actuel de la cellule</span>${bloc(conf)}` : ''}</div>`;
+    if (att && conf != null) h += `<div class="ecartbox pconf" role="note"><b>⚠ Conflit</b> <span>${esc(p.conflit || 'Le dépouillement a changé depuis la proposition.')}</span>${conf !== true ? `<span class="label" style="display:block;margin-top:6px">État actuel de la cellule</span>${bloc(conf)}` : ''}</div>`;
     if (p.commentaires) h += `<div class="pcom">${p.commentaires.split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>`;
     if (PROP.msg[p.id]) h += `<p class="log${/^⚠/.test(PROP.msg[p.id]) ? ' err' : ''}" style="margin:8px 0 0">${esc(PROP.msg[p.id])}</p>`;
     if (att && admin) {
@@ -804,7 +804,7 @@
     return `<div class="pimport" data-imp="${esc(g.imp)}"><div class="phead"><span><b>Import de fichier</b>${d.fichier ? ' · ' + esc(d.fichier) : ''}</span><span class="chip warn">${g.liste.length} changement${g.liste.length > 1 ? 's' : ''}</span></div>
       <p class="hint" style="margin:4px 0 0">${esc(nomCourt(p0.email))} · ${esc(quand(p0.date))}${d.telecharge ? ' · fichier téléchargé le ' + esc(quand(d.telecharge)) : ''}${p0.motif ? ' · motif : ' + esc(p0.motif) : ''}${nConf ? ` · <b>${nConf} conflit${nConf > 1 ? 's' : ''}</b>` : ''}</p>
       ${lot.msg ? `<p class="log${/^⚠/.test(lot.msg) ? ' err' : ''}" style="margin:8px 0 0">${esc(lot.msg)}</p>` : ''}
-      ${admin ? `<div class="row"><button class="btn primary" type="button" data-act="webPLot" data-imp="${esc(g.imp)}" data-decision="valider"${dis}>Tout valider${nConf ? ' (sauf conflits)' : ''}</button><button class="btn" type="button" data-act="webPLot" data-imp="${esc(g.imp)}" data-decision="refuser"${dis}>Tout refuser</button>${lot.busy ? '<span class="hint">Écriture dans le Sheet…</span>' : ''}</div>` : ''}
+      ${admin ? `<div class="row"><button class="btn primary" type="button" data-act="webPLot" data-imp="${esc(g.imp)}" data-decision="valider"${dis}>Tout valider${nConf ? ' (sauf conflits)' : ''}</button><button class="btn" type="button" data-act="webPLot" data-imp="${esc(g.imp)}" data-decision="refuser"${dis}>Tout refuser</button>${lot.busy ? '<span class="hint">Écriture dans le dépouillement…</span>' : ''}</div>` : ''}
       <details${g.liste.length <= 6 ? ' open' : ''}><summary class="hint">Voir ${g.liste.length > 1 ? 'les ' + g.liste.length + ' changements' : 'le changement'} (validables un par un)</summary><div class="plist">${g.liste.map(carte).join('')}</div></details></div>`;
   }
   const nomCourt = e => e || '?';
@@ -825,7 +825,7 @@
         if (rep.questions && W.payload) W.payload.questions = rep.questions;
       }
       const reste = L.length - ids.length + ko;
-      lot.msg = (decision === 'valider' ? ok + ' validée' + (ok > 1 ? 's' : '') + ' et écrite' + (ok > 1 ? 's' : '') + ' dans le Sheet' : ok + ' refusée' + (ok > 1 ? 's' : '')) + (reste ? ' · ' + reste + ' en attente (conflit ou erreur : à voir une par une)' : '') + '.';
+      lot.msg = (decision === 'valider' ? ok + ' validée' + (ok > 1 ? 's' : '') + ' et écrite' + (ok > 1 ? 's' : '') + ' dans le dépouillement' : ok + ' refusée' + (ok > 1 ? 's' : '')) + (reste ? ' · ' + reste + ' en attente (conflit ou erreur : à voir une par une)' : '') + '.';
       if (decision === 'valider' && ok) refresh(true);
     } catch (e) { if (!refusal(e)) lot.msg = '⚠ ' + e.message; }
     finally { lot.busy = false; PROP.lotMsg = lot.msg; renderMsg(); quandLibre(rerenderSeq); }
@@ -833,14 +833,14 @@
   W.propositionsHTML = function () {
     const head = '<div class="view-title"><h1>Propositions</h1><a class="btn small" href="#journal">Journal ›</a></div>';
     if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux contributeurs et administrateurs</h2><p>Les lecteurs consultent le dépouillement ; demande à un administrateur si tu dois proposer des modifications.</p></div>';
-    if (!PROP.liste) { setTimeout(() => chargerPropositions(false), 0); return head + `<div class="empty"><h2>${PROP.lerr ? 'Liste indisponible' : 'Lecture des propositions…'}</h2><p>${esc(PROP.lerr || 'Onglet SOUMISSIONS du Sheet.')}</p>${PROP.lerr ? '<div class="tips"><button class="btn" type="button" data-act="webPList">Réessayer</button></div>' : ''}</div>`; }
+    if (!PROP.liste) { setTimeout(() => chargerPropositions(false), 0); return head + `<div class="empty"><h2>${PROP.lerr ? 'Liste indisponible' : 'Lecture des propositions…'}</h2><p>${esc(PROP.lerr || 'Onglet SOUMISSIONS du dépouillement.')}</p>${PROP.lerr ? '<div class="tips"><button class="btn" type="button" data-act="webPList">Réessayer</button></div>' : ''}</div>`; }
     const L = PROP.liste, att = L.filter(p => p.statut === 'en attente'), faites = L.filter(p => p.statut !== 'en attente');
     const admin = estAdmin();
     return head + `<div class="grid2" style="grid-template-columns:1fr">
       <section class="panel webpanel"><h2>${admin ? 'À valider' : 'En attente'} · ${att.length}</h2>
         ${PROP.lotMsg ? `<p class="log${/^⚠/.test(PROP.lotMsg) ? ' err' : ''}" id="pLotMsg" style="margin:0 0 10px">${esc(PROP.lotMsg)}</p>` : ''}
         ${att.length ? `<div class="plist" id="pAtt">${groupes(att).map(g => g.imp ? groupeImport(g) : carte(g.p)).join('')}</div>` : '<p class="hint" style="margin:0">Aucune proposition en attente.</p>'}
-        <div class="row"><button class="btn small" type="button" data-act="webPList"${PROP.busy ? ' disabled' : ''}>Relire</button><span class="hint">${admin ? 'Valider écrit le texte tel quel dans la cellule du Sheet et le note dans JOURNAL. Si la cellule a changé depuis la proposition, rien n’est écrit : un conflit s’affiche.' : 'Pour proposer : ouvre une séquence, bouton Modifier (crayon bleu).' + (PROP.limite != null ? ' Limite : ' + PROP.limite + ' envois par jour.' : '')}</span></div></section>
+        <div class="row"><button class="btn small" type="button" data-act="webPList"${PROP.busy ? ' disabled' : ''}>Relire</button><span class="hint">${admin ? 'Valider écrit le texte tel quel dans la cellule du dépouillement et le note dans JOURNAL. Si la cellule a changé depuis la proposition, rien n’est écrit : un conflit s’affiche.' : 'Pour proposer : ouvre une séquence, bouton Modifier (crayon bleu).' + (PROP.limite != null ? ' Limite : ' + PROP.limite + ' envois par jour.' : '')}</span></div></section>
       <section class="panel webpanel"><h2>Décidées récemment</h2>${faites.length ? `<details${faites.length < 6 ? ' open' : ''}><summary class="hint">${faites.length} proposition${faites.length > 1 ? 's' : ''}</summary><div class="plist">${faites.slice(0, 60).map(carte).join('')}</div></details>` : '<p class="hint" style="margin:0">Rien pour l’instant.</p>'}</section></div>`;
   };
 
@@ -863,14 +863,21 @@
       const ligne = d && (d.rows.find(r => String(r.cells[d.roles.seq] || '').trim() === String(e0.seq || '').trim()) || {}).row;
       if (c && ligne) ess = essayer(ligne, colIdx(c.key), e0.avant || '');
     }
-    PROP.jEnCours[n] = 1; PROP.jmsg = ess ? 'Texte d’avant affiché ; enregistrement dans le Sheet…' : ''; rerenderSeq();
+    PROP.jEnCours[n] = 1; PROP.jmsg = ess ? 'Texte d’avant affiché ; enregistrement dans le dépouillement…' : ''; rerenderSeq();
     try {
       const rep = await enchainer(() => call('annuler', { n, seqColonne: seqColName(), force: !!force }));
       PROP.journal = rep.journal; PROP.jlu = Date.now(); delete PROP.jconf[n];
-      PROP.jmsg = !surDep && e0 && e0.action === 'question posée' ? 'Annulé : la question est retirée de l’onglet QUESTIONS.' : 'Annulé : le texte d’avant est remis dans le Sheet' + (e0 && e0.onglet && !surDep ? ' (onglet ' + e0.onglet + ')' : '') + '.';
+      const act = e0 ? e0.action : '';
+      PROP.jmsg = act === 'question posée' ? 'Annulé : la question est retirée de l’onglet QUESTIONS.'
+        : act === 'séquence ajoutée' ? `Annulé : la séquence ${e0.seq} est retirée du dépouillement.`
+        : act === 'séquence supprimée' ? `Annulé : la séquence ${e0.seq} est remise dans le dépouillement, à sa place.`
+        : act === 'informations du projet' ? 'Annulé : les informations du projet reprennent leur texte d’avant.'
+        : 'Annulé : le texte d’avant est remis dans le dépouillement' + (e0 && e0.onglet && !surDep ? ' (onglet ' + e0.onglet + ')' : '') + '.';
       // jalon 4b : fiches décors (onglet DECORS) et questions (onglet QUESTIONS) annulables aussi
       if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
       else if (rep.questions && W.payload) { W.payload.questions = rep.questions; majLocale(); }
+      else if (rep.parametres && W.payload) { W.payload.parametres = rep.parametres; majLocale(); }
+      else if (rep.ligneRetiree || rep.ligneRemise) { appliquer(rep); if (rep.ligneRemise) refresh(true); }   // séquence retirée ou remise tout de suite ; relecture pour les couleurs
       else if (surDep && !appliquer(rep) && !ess) refresh(true);
     }
     catch (e) {
@@ -883,7 +890,7 @@
   W.journalHTML = function () {
     const head = '<div class="view-title"><h1>Journal</h1><a class="btn small" href="#propositions">Propositions ›</a></div>';
     if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux contributeurs et administrateurs</h2></div>';
-    if (!PROP.journal) { setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Journal indisponible' : 'Lecture du journal…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du Sheet.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
+    if (!PROP.journal) { setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Journal indisponible' : 'Lecture du journal…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du dépouillement.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
     const rows = PROP.journal.map(e => {
       const conf = PROP.jconf[e.n], dis = PROP.jEnCours[e.n] ? ' disabled' : '';
       return `<div class="li jrow" data-n="${e.n}"><span class="label">${esc(quand(e.date))}</span><span><b>${esc(e.action)}</b>${e.seq ? ' · séq. ' + seqLink(e.seq) : ''}${e.colonne && e.colonne[0] !== '(' ? ' · ' + esc(e.colonne) : ''} · <span class="hint">${esc(e.email)}</span>
@@ -896,7 +903,7 @@
       ${PROP.jmsg ? `<p class="log${/^⚠/.test(PROP.jmsg) ? ' err' : ''}" id="jMsg" style="margin:0 0 10px">${esc(PROP.jmsg)}</p>` : ''}
       ${rows ? `<div class="list" id="jList">${rows}</div>` : '<p class="hint">Aucune écriture pour l’instant.</p>'}
       <div class="row"><button class="btn small" type="button" data-act="webJList"${PROP.jbusy ? " disabled" : ""}>Relire</button></div>
-      <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du Sheet. ${estAdmin() ? 'Annuler remet le texte d’avant (cellule du dépouillement, champ d’une fiche décor, réponse à une question) si personne ne l’a modifié depuis ; une question sans réponse est retirée. L’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture : cellule, fiche décor, question ou réponse.'}</p></section>`;
+      <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du dépouillement. ${estAdmin() ? 'Annuler remet le texte d’avant (cellule du dépouillement, champ d’une fiche décor, réponse à une question, informations du projet) si personne ne l’a modifié depuis ; une question sans réponse est retirée ; une séquence ajoutée est retirée, une séquence supprimée revient à sa place avec ses couleurs. L’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture : cellule, séquence ajoutée ou supprimée, fiche décor, question, réponse ou informations du projet.'}</p></section>`;
   };
 
   document.addEventListener('input', e => {
@@ -1044,14 +1051,14 @@
   }
   W.modHead = function (s) {
     if (!enModSeq(s)) return '';
-    return `<div class="modhead" role="note"><b>Mode Modifier · Séq. ${esc(seqText(s) || s.label)}</b> <span>${estAdmin() ? 'Tous les champs sont modifiables. Rien n’est écrit avant d’appuyer sur « Écrire dans le Sheet ».' : 'Rien n’est envoyé avant « Envoyer ». Chaque champ modifié devient une proposition, validée par un administrateur.'}</span></div>
+    return `<div class="modhead" role="note"><b>Mode Modifier · Séq. ${esc(seqText(s) || s.label)}</b> <span>${estAdmin() ? 'Tous les champs sont modifiables. Rien n’est écrit avant d’appuyer sur « Écrire dans le dépouillement ».' : 'Rien n’est envoyé avant « Envoyer ». Chaque champ modifié devient une proposition, validée par un administrateur.'}</span></div>
       ${MOD.err ? `<p class="log err" id="modErr" style="margin:8px 0 0">${esc(MOD.err)}</p>` : ''}`;
   };
   W.modBar = function (s) {
     if (!enModSeq(s)) return '';
     return `<div class="modbar" id="modBar"><span class="modcount" id="modCount">${esc(modBarTxt())}</span>
       <input id="modMotif" value="${esc(MOD.motif)}" placeholder="Motif (facultatif)" autocomplete="off" aria-label="Motif">
-      <span class="modbtns"><button class="btn" type="button" data-act="webModCancel">Annuler</button><button class="btn primary" type="button" data-act="webModSend" id="modSend">${estAdmin() ? 'Écrire dans le Sheet' : 'Envoyer'}</button></span></div>`;
+      <span class="modbtns"><button class="btn" type="button" data-act="webModCancel">Annuler</button><button class="btn primary" type="button" data-act="webModSend" id="modSend">${estAdmin() ? 'Écrire dans le dépouillement' : 'Envoyer'}</button></span></div>`;
   };
   function modMaj(key) {
     const ch = nettoyer(MOD.vals[key]) !== nettoyer(MOD.avant[key]);
@@ -1073,7 +1080,7 @@
     const tmp = admin ? [] : cols.map((c, i) => ({ id: 'envoi-' + Date.now() + '-' + i, type: 'cellule', seq, colonne: c.name, email: W.email }));
     if (tmp.length && W.payload) { W.payload.attente = (W.payload.attente || []).concat(tmp); }
     MOD = null; PROP.ok = ''; rerenderSeq();
-    setMsg('Enregistrement dans le Sheet… ' + cols.length + ' modification' + (cols.length > 1 ? 's' : '') + ' · Séq. ' + seq, 'busy');
+    setMsg('Enregistrement dans le dépouillement… ' + cols.length + ' modification' + (cols.length > 1 ? 's' : '') + ' · Séq. ' + seq, 'busy');
     let rep;
     try {
       rep = await enchainer(() => call('proposerLot', { lot }));
@@ -1081,7 +1088,7 @@
       if (W.payload) W.payload.attente = (W.payload.attente || []).filter(x => tmp.indexOf(x) < 0);
       ess.forEach(x => revenir(x, null));
       if (refusal(e)) return;
-      MOD = Object.assign(m, { err: 'Le Sheet ne répond pas (' + e.message + '). Ta modification n’a pas été écrite ; ta saisie est gardée. Réessaie.' });
+      MOD = Object.assign(m, { err: 'Le dépouillement ne répond pas (' + e.message + '). Ta modification n’a pas été écrite ; ta saisie est gardée. Réessaie.' });
       renderMsg(); quandLibre(rerenderSeq); return;
     }
     if (setWho(rep)) publish();
@@ -1102,7 +1109,7 @@
     }
     PROP.okSeq = s.id; PROP.liste = null;
     renderMsg(); quandLibre(rerenderSeq);
-    if (ok.length) toast(admin ? `✓ <b>Écrit dans le Sheet</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · noté dans le journal` : `✓ <b>Proposition${ok.length > 1 ? 's' : ''} envoyée${ok.length > 1 ? 's' : ''}</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · un administrateur va valider`, 'ok');
+    if (ok.length) toast(admin ? `✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · noté dans le journal` : `✓ <b>Proposition${ok.length > 1 ? 's' : ''} envoyée${ok.length > 1 ? 's' : ''}</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · un administrateur va valider`, 'ok');
   }
 
   // ---------- questions : onglet QUESTIONS (une ligne par question) ----------
@@ -1177,7 +1184,7 @@
       modal(`<div class="wmhead"><div><b>Poser une question</b><span class="hint">${titre}</span></div><button class="wmx" type="button" data-act="webQClose" aria-label="Fermer">×</button></div>
         <label class="pl"><span class="label">Question</span><textarea id="qmTexte" rows="4"${dis}>${esc(QM.texte)}</textarea></label>
         <fieldset class="qmpour"><legend class="label">Question pour</legend><label><input type="checkbox" id="qmMes"${QM.pour.MES ? ' checked' : ''}${dis}> la MES</label><label><input type="checkbox" id="qmDeco"${QM.pour.DECO ? ' checked' : ''}${dis}> la DÉCO</label></fieldset>
-        <p class="hint">Envoyée tout de suite dans le Sheet (onglet QUESTIONS), sans validation. Signée à ton nom.</p>${err}
+        <p class="hint">Envoyée tout de suite dans le dépouillement (onglet QUESTIONS), sans validation. Signée à ton nom.</p>${err}
         <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la question'}</button></div>`);
     } else {
       const q = questions().find(x => x.id === QM.id) || {};
@@ -1185,7 +1192,7 @@
         <div class="qmq"><div>${pourTags(q)} <span class="hint">posée par ${esc(q.par || '?')}${q.le ? ' · ' + esc(q.le) : ''}</span></div><p>${esc(q.question || '')}</p></div>
         ${QM.avant ? `<div class="pl"><span class="label">Réponse actuelle</span>${bloc(QM.avant)}</div>` : ''}
         <label class="pl"><span class="label">Ta réponse</span><textarea id="qmTexte" rows="4"${dis}>${esc(QM.texte)}</textarea></label>
-        <p class="hint">${estAdmin() ? 'Tu es administrateur : ta réponse est écrite tout de suite dans le Sheet, signée à ton nom.' : 'Tu es contributeur : ta réponse part aux administrateurs et s’affiche ici une fois validée.'}</p>${err}
+        <p class="hint">${estAdmin() ? 'Tu es administrateur : ta réponse est écrite tout de suite dans le dépouillement, signée à ton nom.' : 'Tu es contributeur : ta réponse part aux administrateurs et s’affiche ici une fois validée.'}</p>${err}
         <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la réponse'}</button></div>`);
     }
     if (!QM.busy) setTimeout(() => { const t = document.getElementById('qmTexte'); if (t && document.activeElement !== t) t.focus(); }, 30);
@@ -1202,7 +1209,7 @@
       if (setWho(rep)) publish();
       if (W.payload) { if (rep.questions) W.payload.questions = rep.questions; if (rep.attente) W.payload.attente = rep.attente; put('projet', W.payload); }
       const mode = QM.mode; QM.busy = false; fermerModal(); renderMsg(); rerenderQ();
-      toast(mode === 'poser' ? '✓ <b>Question envoyée</b> · écrite dans l’onglet QUESTIONS' : rep.fait === 'ecrit' ? '✓ <b>Réponse écrite dans le Sheet</b> · notée dans le journal' : '✓ <b>Réponse envoyée</b> · un administrateur va la valider');
+      toast(mode === 'poser' ? '✓ <b>Question envoyée</b> · écrite dans l’onglet QUESTIONS' : rep.fait === 'ecrit' ? '✓ <b>Réponse écrite dans le dépouillement</b> · notée dans le journal' : '✓ <b>Réponse envoyée</b> · un administrateur va la valider');
     } catch (e) {
       QM.busy = false;
       if (refusal(e)) { fermerModal(); return; }
@@ -1228,7 +1235,7 @@
         <div class="infohead"><span class="label">Intitulé</span><span class="label">Valeur</span></div>
         <div id="infoLignes">${INFO.lignes.map((l, i) => `<div class="inforow"><input data-il="${i}" value="${esc(l.label)}" aria-label="Intitulé"${dis}><input data-iv="${i}" value="${esc(l.value)}" aria-label="Valeur de ${esc(l.label)}"${dis}><button class="btn small" type="button" data-act="webInfoDel" data-i="${i}" aria-label="Retirer la ligne"${dis}>×</button></div>`).join('')}</div>
         <button class="btn small" type="button" data-act="webInfoAdd"${dis}>+ Ajouter une ligne</button>
-        <p class="hint" style="margin:10px 0 0">Écrit dans l’onglet PARAMETRES du Sheet (colonnes A et B), noté dans le journal. Les réglages techniques (EPISODES, FILIGRANE, LIMITE ENVOIS…) ne sont pas dans cette carte.</p>
+        <p class="hint" style="margin:10px 0 0">Écrit dans l’onglet PARAMETRES du dépouillement (colonnes A et B), noté dans le journal. Les réglages techniques (EPISODES, FILIGRANE, LIMITE ENVOIS…) ne sont pas dans cette carte.</p>
         ${INFO.err ? `<p class="log err" id="infoErr" style="margin:8px 0 0">${esc(INFO.err)}</p>` : ''}
         <div class="row"><span class="hint" id="infoBilan">${esc(bilan || 'Rien de modifié')}</span><span style="flex:1"></span><button class="btn" type="button" data-act="webInfoCancel"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webInfoSave" id="infoSave"${dis}>${INFO.busy ? 'Enregistrement…' : 'Enregistrer'}</button></div></section>`;
     }
@@ -1251,7 +1258,7 @@
       const rep = await enchainer(() => call('modifierInfos', { titre: INFO.titre, lignes: INFO.lignes.filter(l => l.label.trim()), avant: INFO.avant }));
       if (W.payload && rep.parametres) { W.payload.parametres = rep.parametres; majLocale(); }
       Object.assign(INFO, { edit: false, ok: '' });
-      toast('✓ <b>Informations du projet écrites dans le Sheet</b> · notées dans le journal');
+      toast('✓ <b>Informations du projet écrites dans le dépouillement</b> · notées dans le journal');
     } catch (e) {
       if (!refusal(e)) {
         INFO.err = e.message;
@@ -1306,7 +1313,7 @@
     return `<label class="btn small primary fdsdep" style="margin-left:8px"><input type="file" id="fdsFile" accept="application/pdf,.pdf" multiple hidden>+ Déposer une FDS</label>${FDS.depot ? `<span class="hint" id="fdsDepot" style="margin-left:8px">${esc(FDS.depot)}</span>` : ''}`;
   };
   W.fdsInfo = function () {
-    return `<p class="hint" style="margin:0 0 12px">Dossier ${esc(FDS.nom || 'FDS')} du Drive${FDS.dossier === false ? ' : introuvable à côté du Sheet (créé au premier dépôt)' : ''}. Les PDF déposés dans ce dossier apparaissent ici tout seuls, rangés par date.</p>`;
+    return `<p class="hint" style="margin:0 0 12px">Dossier ${esc(FDS.nom || 'FDS')} du Drive${FDS.dossier === false ? ' : introuvable à côté du dépouillement (créé au premier dépôt)' : ''}. Les PDF déposés dans ce dossier apparaissent ici tout seuls, rangés par date.</p>`;
   };
   async function deposerFds(files) {
     for (const f of files) {
@@ -1435,7 +1442,7 @@
   W.interventionHTML = function (d) {
     const r = W.fichesDe(d); if (!r) return '';
     return `<div class="dfiche dinter"><span class="lt">Fiche d’intervention</span>${r.liste.length ? r.liste.map(f => `<button class="btn small" type="button" data-act="webFicheInt" data-id="${esc(f.id)}">${esc(f.nom)}</button>`).join('')
-      : `<span class="hint">Aucune fiche d’intervention${r.dossier ? '' : ' (pas de dossier FICHES INTERVENTION à côté du Sheet)'}</span>`}</div>`;
+      : `<span class="hint">Aucune fiche d’intervention${r.dossier ? '' : ' (pas de dossier FICHES INTERVENTION à côté du dépouillement)'}</span>`}</div>`;
   };
   async function ouvrirFiche(id) {
     const w = window.open('', '_blank');
@@ -1472,9 +1479,9 @@
       ${c ? `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>
       <label class="pl"><span class="label">Nouveau texte</span>${saisie}</label>${alerteHTML(c, CM.texte, 'id="crWarn"')}` : ''}
       <label class="pl"><span class="label">Motif (facultatif)</span><input id="crMotif" value="${esc(CM.motif)}" placeholder="Pourquoi ce changement ?" autocomplete="off"${dis}></label>
-      <p class="hint">${admin ? 'Tu es administrateur : le texte est écrit tout de suite dans le Sheet, noté dans le journal.' : 'Ta demande part aux administrateurs : elle est écrite dans le Sheet une fois validée. La date de tournage vient des FDS : elle ne se modifie pas.'}</p>
+      <p class="hint">${admin ? 'Tu es administrateur : le texte est écrit tout de suite dans le dépouillement, noté dans le journal.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS : elle ne se modifie pas.'}</p>
       ${CM.err ? `<p class="log err" id="crErr">${esc(CM.err)}</p>` : ''}
-      <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le Sheet' : 'Envoyer la demande'}</button></div>`);
+      <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`);
   }
   async function crayonEnvoyer() {
     const s = CM.s, c = modCols().find(x => x.key === CM.col);
@@ -1490,7 +1497,7 @@
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
       CM.busy = false; CM.s = null; modal(''); renderMsg();
-      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Écrit dans le Sheet</b> · Séq. ${esc(seq)} · ${esc(c.name)} · noté dans le journal`); }
+      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(c.name)} · noté dans le journal`); }
       else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
     } catch (e) {
       revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
@@ -1539,7 +1546,7 @@
         ${radio('concerne', 'Seulement ce qui me concerne', 'Les réponses à tes questions, tes propositions validées ou refusées.')}
         ${radio('aucune', 'Aucune', 'Pas d’alerte.')}</fieldset>
       <p class="hint" style="margin:8px 0 0">Les alertes sont groupées : un e-mail part 10 minutes après la dernière nouveauté, au plus tard 30 minutes après la première. L’e-mail d’invitation (quand on t’ajoute à la liste) part toujours.${EM.prefs.defaut ? ' Tu as les choix par défaut de ton rôle.' : ''}</p>
-      ${W.peut('personnes') ? `<p class="hint" style="margin:6px 0 0">Pour changer les choix de quelqu’un d’autre : colonnes RECAP (OUI / NON) et ALERTES (TOUTES / ME CONCERNE / AUCUNE) de l’onglet UTILISATEURS du Sheet ; case vide = choix par défaut du rôle.${EM.quota != null ? ` Quota Gmail : encore ${EM.quota} e-mail${EM.quota > 1 ? 's' : ''} possible${EM.quota > 1 ? 's' : ''} aujourd’hui.` : ''}${EM.perdus ? ` ⚠ ${EM.perdus} e-mail${EM.perdus > 1 ? 's' : ''} non envoyé${EM.perdus > 1 ? 's' : ''} aujourd’hui (quota atteint).` : ''}</p>` : ''}
+      ${W.peut('personnes') ? `<p class="hint" style="margin:6px 0 0">Pour changer les choix de quelqu’un d’autre : colonnes RECAP (OUI / NON) et ALERTES (TOUTES / ME CONCERNE / AUCUNE) de l’onglet UTILISATEURS du dépouillement ; case vide = choix par défaut du rôle.${EM.quota != null ? ` Quota Gmail : encore ${EM.quota} e-mail${EM.quota > 1 ? 's' : ''} possible${EM.quota > 1 ? 's' : ''} aujourd’hui.` : ''}${EM.perdus ? ` ⚠ ${EM.perdus} e-mail${EM.perdus > 1 ? 's' : ''} non envoyé${EM.perdus > 1 ? 's' : ''} aujourd’hui (quota atteint).` : ''}</p>` : ''}
       ${EM.err ? `<p class="log err" id="emErr" style="margin:8px 0 0">${esc(EM.err)}</p>` : ''}${EM.ok ? `<p class="log" id="emOk" style="margin:8px 0 0">${esc(EM.ok)}</p>` : ''}
       ${change ? `<div class="row"><button class="btn primary" type="button" data-act="webEmSave" id="emSave"${dis}>${EM.busy ? 'Enregistrement…' : 'Enregistrer mes choix'}</button><button class="btn" type="button" data-act="webEmCancel"${dis}>Annuler</button></div>` : ''}</section>`;
   }
@@ -1547,7 +1554,7 @@
   async function emailsEnregistrer() {
     if (EM.busy || !EM.form) return;
     EM.busy = true; EM.err = ''; EM.ok = ''; rerender();
-    try { const rep = await call('mesEmails', { recap: EM.form.recap, alertes: EM.form.alertes }); EM.prefs = rep.emails; EM.form = null; EM.lu = Date.now(); EM.ok = 'Choix enregistrés (onglet UTILISATEURS du Sheet).'; }
+    try { const rep = await call('mesEmails', { recap: EM.form.recap, alertes: EM.form.alertes }); EM.prefs = rep.emails; EM.form = null; EM.lu = Date.now(); EM.ok = 'Choix enregistrés (onglet UTILISATEURS du dépouillement).'; }
     catch (e) { if (!refusal(e)) EM.err = e.message; }
     finally { EM.busy = false; rerender(); }
   }
@@ -1744,10 +1751,10 @@
   W.excelLien = () => W.payload ? '<a class="btn small" href="#excel" id="xlLien">Excel</a>' : '';
   W.excelHTML = function () {
     const head = '<div class="view-title"><h1>Excel</h1></div>';
-    if (!W.payload || !W.payload.dep) return head + '<div class="empty"><h2>Aucune donnée</h2><p>Connecte-toi pour lire le dépouillement du Sheet.</p></div>';
+    if (!W.payload || !W.payload.dep) return head + '<div class="empty"><h2>Aucune donnée</h2><p>Connecte-toi pour lire le dépouillement.</p></div>';
     const peutImp = W.peut('proposerCellule'), dis = XL.busy ? ' disabled' : '';
     let h = head + `<div class="grid2" style="grid-template-columns:1fr"><section class="panel webpanel"><h2>Télécharger le dépouillement</h2>
-      <p class="hint" style="margin:0">L’onglet DEPOUILLEMENT du Sheet, avec ses couleurs, en fichier Excel (.xlsx) · Sheet lu le ${esc(luLabel())}.</p>
+      <p class="hint" style="margin:0">L’onglet DEPOUILLEMENT, avec ses couleurs, en fichier Excel (.xlsx) · lu le ${esc(luLabel())}.</p>
       <div class="row"><button class="btn primary" type="button" data-act="webXlDown" id="xlDown">Télécharger (.xlsx)</button></div></section>`;
     if (!peutImp) return h + `<section class="panel webpanel"><h2>Réimporter un fichier modifié</h2><p class="hint" style="margin:0">Réservé aux contributeurs et aux administrateurs.</p></section></div>`;
     h += `<section class="panel webpanel" id="xlImp"><h2>Réimporter un fichier modifié</h2>
@@ -1765,7 +1772,7 @@
         return `<label class="xlch">${cb}<span><b>Séq. ${esc(c.seq)} · séquence supprimée</b>${bloc(Object.keys(c.contenu).filter(k => c.contenu[k]).map(k => k + ' : ' + c.contenu[k]).join('\n'))}</span></label>`;
       };
       h += `<div class="xlres"><h3>${esc(XL.fichier)} · ${a.changements.length} changement${a.changements.length > 1 ? 's' : ''}</h3>
-        ${a.sansOrigine ? '<p class="log err" style="margin:0 0 8px">Ce fichier ne vient pas de l’app (ou sa feuille cachée APP_ORIGINE a été supprimée) : il est comparé au Sheet tel qu’il est maintenant. Vérifie chaque ligne.</p>' : `<p class="hint" style="margin:0 0 8px">Comparé à la version téléchargée le ${esc(quand(a.telecharge))}.</p>`}
+        ${a.sansOrigine ? '<p class="log err" style="margin:0 0 8px">Ce fichier ne vient pas de l’app (ou sa feuille cachée APP_ORIGINE a été supprimée) : il est comparé au dépouillement tel qu’il est maintenant. Vérifie chaque ligne.</p>' : `<p class="hint" style="margin:0 0 8px">Comparé à la version téléchargée le ${esc(quand(a.telecharge))}.</p>`}
         ${a.ignores.length ? `<details class="xlign"${a.ignores.length < 5 ? ' open' : ''}><summary class="hint">${a.ignores.length} élément${a.ignores.length > 1 ? 's' : ''} ignoré${a.ignores.length > 1 ? 's' : ''}</summary><ul>${a.ignores.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>` : ''}
         ${a.changements.length ? `<div class="xllist" id="xlList">${a.changements.slice(0, 400).map(lig).join('')}</div>${a.changements.length > 400 ? `<p class="hint">… et ${a.changements.length - 400} autres (tous envoyés s’ils restent cochés).</p>` : ''}
           <label class="pl"><span class="label">Motif (facultatif)</span><input id="xlMotif" value="${esc(XL.motif)}" placeholder="Ex. : relu en réunion de prépa" autocomplete="off"${dis}></label>

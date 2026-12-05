@@ -4,7 +4,7 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
-## Jalon 4b (5 décembre 2026, version 11, script jalon4b-1) : Excel, crayon du tableau, saisie sans doublons, demandes d'accès, e-mails, fiches d'intervention
+## Jalon 4b (5 décembre 2026, version 11, script jalon4b-2) : Excel, crayon du tableau, saisie sans doublons, demandes d'accès, e-mails, fiches d'intervention
 
 **La v4 reste l'outil standard des équipes** : le jalon 4b ne touche qu'à la nouvelle app (`docs/`, `src/web/`, `script/Code.gs`, `build/build_web.py`, plus `src/vendor/xlsx.full.min.js` copié dans `docs/vendor/`). `src/app/` n'est toujours modifié que par des remplacements exacts dans `build_web.py`.
 
@@ -18,7 +18,7 @@ Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans
 
 Gestes de Corentin : coller `script/Code.gs`, lancer `testerDepuisEditeur` (quota, ADRESSE APP, dossier des fiches, demandes en attente), relancer `installerAutomatismes` (déclencheur des alertes toutes les 5 min), remplir PARAMETRES › ADRESSE APP, supprimer la ligne ALERTE A CHAQUE PROPOSITION, créer le dossier FICHES INTERVENTION, Nouvelle version du déploiement, PUIS fusionner la PR. Tests : `tests/test_script.js` (section « jalon 4b ») et `tests/test_web.py` (section 4b, fichier Excel relu par openpyxl).
 
-Points laissés à décider : région déduite ; journal limité aux 300 dernières lignes ; ajout / suppression de séquence et carte Informations non annulables ; vocabulaire « Sheet » dans l'app ; colonne QUESTIONS JACKY ; les demandes d'accès respectent le choix « Aucune » des admins.
+Réponses de Corentin (5 décembre 2026, version 12) : région jamais déduite (affichée telle qu'écrite) ; journal limité aux 300 dernières lignes (suffisant) ; **ajout et suppression de séquence, informations du projet annulables depuis le journal** (une séquence ajoutée est retirée si elle n'a pas changé ; une séquence supprimée revient sous sa voisine d'avant, avec ses textes et ses couleurs, gardés dans la colonne DONNEES du JOURNAL, et seulement si son numéro n'a pas été réutilisé ; chaque ligne des informations reprend son texte d'avant) ; **« Sheet » remplacé par « dépouillement »** dans tous les textes de l'app, des e-mails et des messages du script (les messages de l'éditeur Apps Script gardent « Sheet ») ; colonne QUESTIONS JACKY renommée QUESTIONS DECO dans le Sheet (geste de Corentin ; l'app reconnaît toute colonne dont le titre contient QUESTION, rien à changer dans le code) ; les demandes d'accès respectent le choix « Aucune » des admins.
 
 ## Jalon 4 (4 décembre 2026, version 10, script jalon4-1) : ergonomie validée, questions, fiches décors, FDS, app installable
 
