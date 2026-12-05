@@ -1,5 +1,6 @@
 /**
- * Dépouillement déco · Jalon 3 (propositions et validation ; connexion et rôles depuis le jalon 2)
+ * Dépouillement déco · Jalon 4 (mode Modifier, questions, fiches décors, FDS, informations du projet ;
+ * propositions et validation depuis le jalon 3, connexion et rôles depuis le jalon 2)
  * Porte d'accès aux données : ce script est attaché au Sheet du projet
  * (Extensions > Apps Script) et s'exécute sous le compte propriétaire.
  *
@@ -14,13 +15,17 @@
  *
  * Ce que le script écrit :
  *   - DEPOUILLEMENT : seulement le texte validé par un administrateur (proposition validée,
- *     modification d'un administrateur, ajout / suppression de séquence validé), ou la réponse
- *     d'un contributeur dans une colonne QUESTIONS. Le texte est écrit tel quel (jamais une formule,
+ *     modification d'un administrateur, ajout / suppression de séquence validé). La DATE TOURNAGE
+ *     ne s'écrit jamais depuis l'app (elle vient des FDS). Le texte est écrit tel quel (jamais une formule,
  *     jamais converti en date ou en nombre). Si la cellule a changé depuis que la personne l'a lue :
  *     conflit, rien n'est écrit.
  *   - SOUMISSIONS : les propositions (en attente, validées, refusées, retirées) et leurs commentaires ;
  *   - JOURNAL : une ligne par changement (annulable par un administrateur pour les cellules) ;
  *   - UTILISATEURS : écran « Personnes » (administrateurs) ;
+ *   - QUESTIONS : une ligne par question (posée sans validation ; réponse d'un contributeur validée par un admin) ;
+ *   - DECORS : fiches décors (tout le monde, notes : contributeurs) ; REMARQUES : remarques de l'équipe ;
+ *   - PARAMETRES : informations du projet (administrateurs ; jamais les réglages techniques) ;
+ *   - dossier FDS : feuilles de service déposées par un administrateur ;
  *   - dossiers CACHE (lecture des PDF) et VERSIONS (photo quotidienne du dépouillement).
  *
  * Automatismes (à installer une fois : exécuter installerAutomatismes depuis l'éditeur) :
@@ -32,23 +37,26 @@
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'jalon3-1';
-var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL', soum: 'SOUMISSIONS' };
+var VERSION = 'jalon4-1';
+var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL', soum: 'SOUMISSIONS',
+  questions: 'QUESTIONS', remarques: 'REMARQUES' };
 var ROLES = ['administrateur', 'contributeur', 'lecteur'];
 
 /**
  * Droits par rôle (grille validée le 4 décembre 2026). Chaque rôle a les droits du rôle du dessous.
- * Jalon 3 : propositions (proposerCellule, proposerContexte, proposerDateTournage, proposerSequence),
- * réponses directes aux QUESTIONS (repondreQuestion), commentaires (commenter), journal, validation (valider).
- * ficheDecor, noteFiche, remarque, colonnes, deposerScenario, deposerFds, projets : jalon 4 et suivants.
+ * Jalon 3 : propositions (proposerCellule, proposerContexte, proposerSequence), commentaires (commenter), journal,
+ * validation (valider). Jalon 4 : poser une question (tout le monde, sans validation), répondre (contributeur : validé
+ * par un admin ; admin : direct), fiches décors (ficheDecor ; NOTES : noteFiche), remarques, FDS (deposerFds),
+ * informations du projet (infosProjet). Plus de droit sur la DATE TOURNAGE : elle vient des FDS (décision du 04/12/2026).
+ * colonnes, deposerScenario, projets : plus tard.
  */
-var DROITS_LECTEUR = ['consulter', 'ficheDecor', 'remarque'];
-var DROITS_CONTRIBUTEUR = DROITS_LECTEUR.concat(['journal', 'proposerCellule', 'proposerContexte', 'proposerDateTournage',
+var DROITS_LECTEUR = ['consulter', 'ficheDecor', 'remarque', 'poserQuestion'];
+var DROITS_CONTRIBUTEUR = DROITS_LECTEUR.concat(['journal', 'proposerCellule', 'proposerContexte',
   'proposerSequence', 'repondreQuestion', 'noteFiche', 'commenter']);
 var DROITS = {
   lecteur: DROITS_LECTEUR,
   contributeur: DROITS_CONTRIBUTEUR,
-  administrateur: DROITS_CONTRIBUTEUR.concat(['valider', 'colonnes', 'deposerScenario', 'deposerFds', 'personnes', 'projets', 'enregistrerLecture'])
+  administrateur: DROITS_CONTRIBUTEUR.concat(['valider', 'colonnes', 'deposerScenario', 'deposerFds', 'personnes', 'projets', 'enregistrerLecture', 'infosProjet'])
 };
 /** Droit demandé par chaque action. Une action absente de ce tableau est refusée. */
 var ACTIONS = {
@@ -57,11 +65,17 @@ var ACTIONS = {
   personnes: 'personnes', ajouterPersonne: 'personnes', modifierPersonne: 'personnes', retirerPersonne: 'personnes',
   // jalon 3 (« proposer » vérifie ensuite le droit précis : colonne QUESTIONS, contexte, date, séquence)
   proposer: 'proposerCellule', retirerProposition: 'proposerCellule', propositions: 'journal', commenterProposition: 'commenter',
-  journal: 'journal', decider: 'valider', annuler: 'valider', photo: 'consulter', prendrePhoto: 'valider'
+  journal: 'journal', decider: 'valider', annuler: 'valider', photo: 'consulter', prendrePhoto: 'valider',
+  // jalon 4
+  proposerLot: 'proposerCellule', poserQuestion: 'poserQuestion', repondreQuestion: 'repondreQuestion',
+  ficheDecor: 'ficheDecor', remarque: 'remarque', modifierInfos: 'infosProjet',
+  listeFds: 'consulter', fdsPdf: 'consulter', fdsLues: 'consulter', enregistrerFds: 'enregistrerLecture', deposerFds: 'deposerFds'
 };
 var DOSSIER_SCENARIOS = 'SCENARIOS';
 var DOSSIER_CACHE = 'CACHE';
 var DOSSIER_VERSIONS = 'VERSIONS';
+var DOSSIER_FDS = 'FDS';
+var MAX_FDS = 15 * 1024 * 1024;        // taille maximale d'une FDS déposée depuis l'app
 var LIMITE_PAR_DEFAUT = 30;            // envois par jour et par personne (PARAMETRES › LIMITE ENVOIS PAR JOUR)
 var MAX_TEXTE = 5000;                  // longueur maximale d'un texte proposé
 var MAX_LECTURE = 5 * 1024 * 1024;     // taille maximale d'un résultat de lecture de PDF (JSON)
@@ -87,7 +101,15 @@ function doPost(e) {
   return json_(rep);
 }
 
+/**
+ * Lectures gardées pendant un seul appel (vitesse) : chaque onglet n'est lu qu'une fois par appel,
+ * et relu après une écriture. Remis à zéro au début de chaque appel et de chaque automatisme.
+ */
+var MEMO_ = {};
+function depChange_() { delete MEMO_.dep; }
+
 function traiter_(corps) {
+  MEMO_ = {};
   var id = verifierJeton_(corps.idToken);
   if (!id.ok) return id;
 
@@ -128,6 +150,17 @@ function traiter_(corps) {
     case 'annuler': return annuler_(base, corps);
     case 'photo': return extend_(base, lirePhoto_(corps.id));
     case 'prendrePhoto': return extend_(base, { photo: prendrePhoto_(true), photos: listerPhotos_() });
+    case 'proposerLot': return proposerLot_(base, corps);
+    case 'poserQuestion': return poserQuestion_(base, corps);
+    case 'repondreQuestion': return repondreQuestion_(base, corps);
+    case 'ficheDecor': return ficheDecor_(base, corps);
+    case 'remarque': return remarque_(base, corps);
+    case 'modifierInfos': return modifierInfos_(base, corps);
+    case 'listeFds': return extend_(base, listeFds_(corps.force));
+    case 'fdsPdf': return extend_(base, fdsPdf_(corps.id));
+    case 'fdsLues': return extend_(base, fdsLues_(corps.ids));
+    case 'enregistrerFds': return extend_(base, enregistrerFds_(corps.id, corps.maj, corps.json));
+    case 'deposerFds': return deposerFds_(base, corps);
   }
   return { ok: false, code: 'ACTION_INCONNUE', message: 'Action inconnue : ' + corps.action };
 }
@@ -318,6 +351,7 @@ function dateCourte_(d) { return Utilities.formatDate(d, fuseau_(), 'dd/MM HH:mm
 
 /** Onglet à colonnes nommées : créé s'il manque, colonnes manquantes ajoutées à droite de l'en-tête. */
 function table_(nom, cols) {
+  if (MEMO_['t:' + nom]) return MEMO_['t:' + nom];
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   var f = ss.getSheetByName(nom);
   if (!f) { f = ss.insertSheet(nom); f.getRange(1, 1, 1, cols.length).setValues([cols]); }
@@ -332,7 +366,7 @@ function table_(nom, cols) {
   }
   var idx = {};
   tete.forEach(function (h, i) { if (h && idx[h] == null) idx[h] = i; });
-  return { f: f, idx: idx, largeur: tete.length, aff: aff, val: val };
+  return (MEMO_['t:' + nom] = { nom: nom, f: f, idx: idx, largeur: tete.length, aff: aff, val: val });
 }
 /** Ajoute une ligne {NOM DE COLONNE: valeur} à un onglet à colonnes nommées. Renvoie son numéro. */
 function ajouterLigne_(t, o) {
@@ -340,6 +374,7 @@ function ajouterLigne_(t, o) {
   for (var i = 0; i < t.largeur; i++) row.push('');
   for (var k in o) if (t.idx[k] != null) row[t.idx[k]] = o[k] instanceof Date ? o[k] : brut_(o[k]);
   t.f.appendRow(row);
+  delete MEMO_['t:' + t.nom];
   return t.f.getLastRow();
 }
 function ecrireJournal_(o) {
@@ -351,9 +386,10 @@ function ecrireJournal_(o) {
 /* ---------- le dépouillement : retrouver une cellule ---------- */
 
 function grilleDep_() {
+  if (MEMO_.dep) return MEMO_.dep;
   var f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLETS.dep);
   if (!f) return null;
-  return { f: f, v: f.getDataRange().getDisplayValues() };
+  return (MEMO_.dep = { f: f, v: f.getDataRange().getDisplayValues() });
 }
 /** Ligne d'en-tête (0 = première ligne) : parmi les 10 premières, celle qui contient les deux noms de colonnes. */
 function enTete_(v, noms) {
@@ -420,8 +456,24 @@ function limite_() {
   var n = parseInt(p, 10);
   return isNaN(n) || n < 0 ? LIMITE_PAR_DEFAUT : n;
 }
-/** Envois du jour d'une personne : propositions + réponses directes aux QUESTIONS. */
+/**
+ * Envois du jour d'une personne : propositions + réponses directes aux QUESTIONS.
+ * Compteur gardé 6 h dans le cache du script (évite de relire SOUMISSIONS et JOURNAL à chaque envoi) ;
+ * recompté depuis les onglets quand le cache a expiré.
+ */
+function cleEnvois_(email) { return 'envois_' + jour_(new Date()) + '_' + email; }
 function envoisDuJour_(email) {
+  var c = CacheService.getScriptCache().get(cleEnvois_(email));
+  if (c != null && c !== '') return Number(c);
+  var n = compterEnvoisDansOnglets_(email);
+  CacheService.getScriptCache().put(cleEnvois_(email), String(n), 21600);
+  return n;
+}
+function compterEnvoi_(base, deja) {
+  if (base.role === 'administrateur') return;
+  CacheService.getScriptCache().put(cleEnvois_(base.email), String(deja + 1), 21600);
+}
+function compterEnvoisDansOnglets_(email) {
   var auj = jour_(new Date()), n = 0;
   var s = table_(ONGLETS.soum, SOUM_COLS);
   for (var i = 1; i < s.val.length; i++) {
@@ -438,7 +490,10 @@ function envoisDuJour_(email) {
 
 /* ---------- proposer ---------- */
 
-var DROIT_CHAMP = { cellule: 'proposerCellule', contexte: 'proposerContexte', tournage: 'proposerDateTournage' };
+var DROIT_CHAMP = { cellule: 'proposerCellule', contexte: 'proposerContexte' };
+/** Colonne de date de tournage (mêmes noms que l'app) : elle vient des FDS et ne s'écrit jamais depuis l'app. */
+function estTournage_(nom) { return /^(DATE (DE )?TOURNAGE|JOUR (DE )?TOURNAGE|TOURNAGE|DATE TOURN|DATE$|DATES$)/.test(plier_(nom)); }
+var REFUS_TOURNAGE = 'La date de tournage vient des feuilles de service : elle ne se modifie pas dans l’app.';
 function refus_(code, message, extra) { return extend_({ ok: false, code: code, message: message }, extra || {}); }
 function texteSaisi_(t) { return String(t == null ? '' : t).replace(/\r/g, '').replace(/\s+$/, '').replace(/^\s*\n/, ''); }
 /** Identifiant de proposition : P + date et heure + suffixe, jamais déjà présent dans SOUMISSIONS. */
@@ -455,22 +510,47 @@ function nouvelId_(s) {
  *   - 'cellule' : {seqColonne, seq, ligne, colonne, champ (cellule | contexte | tournage), avant, texte, motif, file}
  *   - 'ajout' : {seqColonne, apres, apresLigne, valeurs: {colonne: texte}, motif, file}
  *   - 'suppression' : {seqColonne, seq, ligne, motif, file}
- * Colonne QUESTIONS : la réponse est écrite tout de suite (droit repondreQuestion), notée dans JOURNAL.
- * Administrateur : écrit tout de suite, sauf s'il demande la file d'attente (file = true).
+ * Jalon 4 : un administrateur écrit toujours directement (la « file d'attente » est retirée) ; un contributeur propose.
+ * Les colonnes QUESTIONS du dépouillement sont des cellules comme les autres (réponse d'un contributeur = proposition).
+ * La DATE TOURNAGE est refusée (elle vient des FDS).
  */
 function proposer_(base, corps) {
-  var type = corps.type || 'cellule';
-  var admin = base.role === 'administrateur';
-  var droit = type === 'cellule' ? (/question/i.test(plier_(corps.colonne)) ? 'repondreQuestion' : DROIT_CHAMP[corps.champ] || 'proposerCellule') : 'proposerSequence';
-  if (base.droits.indexOf(droit) < 0) return refus_('REFUSE', 'Ton rôle (' + base.role + ') ne permet pas cette action.');
-  if (['cellule', 'ajout', 'suppression'].indexOf(type) < 0) return refus_('INVALIDE', 'Type de proposition inconnu.');
-  var motif = texteSaisi_(corps.motif).slice(0, 500);
   var verrou = LockService.getScriptLock();
   verrou.waitLock(20000);
+  try { return proposerDedans_(base, corps); } finally { verrou.releaseLock(); }
+}
+/**
+ * Mode Modifier : plusieurs champs d'une séquence en un seul appel (plus rapide). corps.lot = [{…comme proposer…}].
+ * Chaque champ est traité comme une proposition seule (conflit, limite, droits) ; renvoie un résultat par champ.
+ */
+function proposerLot_(base, corps) {
+  var lot = corps.lot || [];
+  if (!lot.length || lot.length > 60) return refus_('INVALIDE', 'Rien à envoyer.');
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(25000);
+  var out = [];
   try {
-    var direct = (admin && !corps.file) || droit === 'repondreQuestion';
+    for (var i = 0; i < lot.length; i++) {
+      var r = proposerDedans_(base, lot[i]);
+      out.push(r.ok ? { ok: true, fait: r.fait, id: r.id, cellule: r.cellule, journal: r.journal }
+        : { ok: false, code: r.code, message: r.message, actuel: r.actuel });
+    }
+  } finally { verrou.releaseLock(); }
+  return extend_(base, { resultats: out, attente: enAttente_() });
+}
+function proposerDedans_(base, corps) {
+  var type = corps.type || 'cellule';
+  var admin = base.role === 'administrateur';
+  var droit = type === 'cellule' ? DROIT_CHAMP[corps.champ] || 'proposerCellule' : 'proposerSequence';
+  if (base.droits.indexOf(droit) < 0) return refus_('REFUSE', 'Ton rôle (' + base.role + ') ne permet pas cette action.');
+  if (['cellule', 'ajout', 'suppression'].indexOf(type) < 0) return refus_('INVALIDE', 'Type de proposition inconnu.');
+  if (type === 'cellule' && estTournage_(corps.colonne)) return refus_('REFUSE', REFUS_TOURNAGE);
+  var motif = texteSaisi_(corps.motif).slice(0, 500);
+  {
+    var direct = admin;
+    var deja = 0;
     if (!admin) {
-      var lim = limite_(), deja = envoisDuJour_(base.email);
+      var lim = limite_(); deja = envoisDuJour_(base.email);
       if (deja >= lim) return refus_('LIMITE', 'Limite atteinte : ' + lim + ' envois par jour et par personne. Réessaie demain ou demande à un administrateur.');
     }
     var s = table_(ONGLETS.soum, SOUM_COLS);
@@ -488,13 +568,11 @@ function proposer_(base, corps) {
       }
       if (norm_(texte) === cel.actuel) return refus_('INCHANGE', 'Le texte proposé est identique au texte actuel.');
       if (direct) {
-        var action = droit === 'repondreQuestion' && !admin ? 'réponse à une question' : 'modification directe';
-        cel.g.f.getRange(cel.n, cel.c + 1).setValue(brut_(texte));
-        var nj = ecrireJournal_({ EMAIL: base.email, ACTION: action, ONGLET: ONGLETS.dep, LIGNE: cel.n, COLONNE: norm_(corps.colonne).replace(/\s+/g, ' '),
+        cel.g.f.getRange(cel.n, cel.c + 1).setValue(brut_(texte)); depChange_();
+        var nj = ecrireJournal_({ EMAIL: base.email, ACTION: 'modification directe', ONGLET: ONGLETS.dep, LIGNE: cel.n, COLONNE: norm_(corps.colonne).replace(/\s+/g, ' '),
                                  AVANT: cel.actuel, APRES: texte, SEQUENCE: norm_(corps.seq) });
         SpreadsheetApp.flush();
-        if (!admin) alerter_(base.email, 'Réponse à une question · séq. ' + norm_(corps.seq) + ' · ' + norm_(corps.colonne), 'Avant : ' + (cel.actuel || '(vide)') + '\nAprès : ' + texte);
-        return extend_(base, { fait: 'ecrit', journal: nj, attente: enAttente_() });
+        return extend_(base, { fait: 'ecrit', journal: nj, cellule: { ligne: cel.n, col: cel.c, texte: texte }, attente: enAttente_() });
       }
       extend_(ligneSoum, { TYPE: 'cellule', SEQUENCE: norm_(corps.seq), LIGNE: cel.n, COLONNE: norm_(corps.colonne).replace(/\s+/g, ' '),
         'TEXTE ACTUEL': cel.actuel, 'NOUVEAU TEXTE': texte, DONNEES: JSON.stringify({ seqColonne: corps.seqColonne, champ: corps.champ || 'cellule' }) });
@@ -505,6 +583,7 @@ function proposer_(base, corps) {
       for (var k in src) { var t = texteSaisi_(src[k]); if (t.length > MAX_TEXTE) return refus_('INVALIDE', 'Texte trop long.'); if (norm_(t)) vals[norm_(k).replace(/\s+/g, ' ')] = t; }
       var nouv = norm_(vals[norm_(corps.seqColonne).replace(/\s+/g, ' ')]);
       if (!nouv) return refus_('INVALIDE', 'Indique le numéro de la nouvelle séquence.');
+      for (var kt in vals) if (estTournage_(kt)) return refus_('REFUSE', REFUS_TOURNAGE);
       var h = enTete_(g.v, [corps.seqColonne].concat(Object.keys(vals)));
       if (h < 0) return refus_('CONFLIT', 'Une des colonnes indiquées n’existe plus dans le Sheet.');
       var iSeq = colonne_(g.v, h, corps.seqColonne); if (iSeq.err) return refus_('CONFLIT', iSeq.err);
@@ -513,7 +592,7 @@ function proposer_(base, corps) {
       if (ap.err) return refus_('CONFLIT', ap.err);
       if (direct) {
         var r = ajouterSequence_(base, g, h, ap.n, vals, nouv, '', '');
-        return extend_(base, { fait: 'ecrit', ligne: r, attente: enAttente_() });
+        return extend_(base, { fait: 'ecrit', ligneAjoutee: r, attente: enAttente_() });
       }
       extend_(ligneSoum, { TYPE: 'ajout de séquence', SEQUENCE: nouv, LIGNE: ap.n + 1, COLONNE: '(ligne entière)',
         'TEXTE ACTUEL': norm_(corps.apres) ? 'Après la séquence ' + norm_(corps.apres) : 'En tête du dépouillement',
@@ -529,17 +608,18 @@ function proposer_(base, corps) {
       var contenu = ligneTexte_(gs, hs, ls.n);
       if (direct) {
         supprimerSequence_(base, gs, ls.n, contenu, norm_(corps.seq), '', '');
-        return extend_(base, { fait: 'ecrit', attente: enAttente_() });
+        return extend_(base, { fait: 'ecrit', ligneSupprimee: ls.n, attente: enAttente_() });
       }
       extend_(ligneSoum, { TYPE: 'suppression de séquence', SEQUENCE: norm_(corps.seq), LIGNE: ls.n, COLONNE: '(ligne entière)',
         'TEXTE ACTUEL': resumeLigne_(contenu), 'NOUVEAU TEXTE': '(ligne supprimée)', DONNEES: JSON.stringify({ seqColonne: corps.seqColonne, contenu: contenu }) });
     }
     ajouterLigne_(s, ligneSoum);
     SpreadsheetApp.flush();
+    compterEnvoi_(base, deja);
     alerter_(base.email, 'Nouvelle proposition · séq. ' + ligneSoum.SEQUENCE + ' · ' + (type === 'cellule' ? ligneSoum.COLONNE : ligneSoum.TYPE),
       'Texte actuel : ' + (ligneSoum['TEXTE ACTUEL'] || '(vide)') + '\nProposé : ' + ligneSoum['NOUVEAU TEXTE'] + (motif ? '\nMotif : ' + motif : ''));
     return extend_(base, { fait: 'propose', id: id, attente: enAttente_() });
-  } finally { verrou.releaseLock(); }
+  }
 }
 
 function ajouterSequence_(base, g, h, apres, vals, seq, idSoum, propose) {
@@ -551,13 +631,16 @@ function ajouterSequence_(base, g, h, apres, vals, seq, idSoum, propose) {
   var plage = f.getRange(apres + 1, 1, 1, largeur);
   plage.setValues([row]);
   plage.setBackground(null);       // pas de couleur devinée : l'administrateur colore la ligne dans le Sheet
+  depChange_();
   ecrireJournal_({ EMAIL: base.email, ACTION: 'séquence ajoutée', ONGLET: ONGLETS.dep, LIGNE: apres + 1, COLONNE: '(ligne entière)',
                    AVANT: '', APRES: resumeLigne_(vals), SOUMISSION: idSoum, 'TEXTE PROPOSE': propose, SEQUENCE: seq });
   SpreadsheetApp.flush();
-  return apres + 1;
+  // ligne telle qu'elle s'affiche, pour que l'app la montre sans relire tout le Sheet
+  var affichee = row.map(function (x) { return String(x).charAt(0) === "'" ? String(x).slice(1) : String(x); });
+  return { apres: apres, valeurs: affichee };
 }
 function supprimerSequence_(base, g, n, contenu, seq, idSoum, propose) {
-  g.f.deleteRow(n);
+  g.f.deleteRow(n); depChange_();
   ecrireJournal_({ EMAIL: base.email, ACTION: 'séquence supprimée', ONGLET: ONGLETS.dep, LIGNE: n, COLONNE: '(ligne entière)',
                    AVANT: resumeLigne_(contenu), APRES: '', SOUMISSION: idSoum, 'TEXTE PROPOSE': propose, SEQUENCE: seq });
   SpreadsheetApp.flush();
@@ -581,7 +664,7 @@ function enAttente_() {
   for (var i = 1; i < s.aff.length; i++) {
     if (norm_(s.aff[i][s.idx.STATUT]) !== STATUTS.attente) continue;
     var p = propositionDe_(s, i);
-    out.push({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email });
+    out.push({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email, question: p.donnees.question || '' });
   }
   return out;
 }
@@ -599,6 +682,14 @@ function listePropositions_() {
 /** Pour une proposition en attente : où elle s'écrirait aujourd'hui et si le Sheet a changé depuis. */
 function etatActuel_(p) {
   var sc = p.donnees.seqColonne;
+  if (p.type === 'réponse à une question') {
+    var q = trouverQuestion_(p.donnees.question);
+    if (!q) { p.conflit = 'La question n’est plus dans l’onglet QUESTIONS.'; return; }
+    p.actuel = norm_(q.a[q.t.idx.REPONSE]);
+    p.question = norm_(q.a[q.t.idx.QUESTION]);
+    if (p.actuel !== p.avant) p.conflit = 'La réponse a changé depuis la proposition.';
+    return;
+  }
   if (p.type === 'cellule') {
     var c = cellule_(sc, p.seq, p.ligne, p.colonne);
     if (c.err) { p.conflit = c.err; return; }
@@ -627,6 +718,7 @@ function trouverProposition_(id) {
   return null;
 }
 function majProposition_(s, i, o) {
+  delete MEMO_['t:' + s.nom];
   for (var k in o) if (s.idx[k] != null) s.f.getRange(i + 1, s.idx[k] + 1).setValue(o[k] instanceof Date ? o[k] : brut_(o[k]));
 }
 
@@ -655,7 +747,23 @@ function decider_(base, corps) {
       return extend_(base, extend_({ fait: 'refusee' }, listePropositions_()));
     }
     if (corps.decision !== 'valider') return refus_('INVALIDE', 'Décision inconnue.');
-    var sc = p.donnees.seqColonne, ecrit, statut = STATUTS.validee;
+    if (p.type === 'réponse à une question') {
+      var q = trouverQuestion_(p.donnees.question);
+      if (!q) return refus_('CONFLIT', 'La question n’est plus dans l’onglet QUESTIONS. Rien n’a été écrit.');
+      var qa = norm_(q.a[q.t.idx.REPONSE]);
+      if (qa !== p.avant && !corps.force) return refus_('CONFLIT', 'La réponse a changé depuis la proposition. Rien n’a été écrit.', { actuel: qa, avant: p.avant });
+      var er = corps.texte != null ? texteSaisi_(corps.texte) : p.texte;
+      if (!norm_(er) || er.length > MAX_TEXTE) return refus_('INVALIDE', 'Réponse vide ou trop longue.');
+      var st = norm_(er) !== p.texte ? STATUTS.corrigee : STATUTS.validee;
+      ecrireReponse_(q, er, nomDe_(p.email));
+      ecrireJournal_({ EMAIL: base.email, ACTION: st === STATUTS.corrigee ? 'réponse validée avec correction' : 'réponse validée', ONGLET: ONGLETS.questions, LIGNE: q.i + 1,
+        COLONNE: 'REPONSE', AVANT: qa, APRES: er, SOUMISSION: p.id, 'TEXTE PROPOSE': p.texte, SEQUENCE: p.seq });
+      majProposition_(t.s, t.i, { STATUT: st, 'DECIDE PAR': base.email, 'DECIDE LE': new Date(), 'TEXTE ECRIT': er,
+        COMMENTAIRES: raison ? ajoutComment_(p.commentaires, base.email, raison) : p.commentaires });
+      SpreadsheetApp.flush();
+      return extend_(base, extend_(extend_({ fait: 'validee', statut: st }, listePropositions_()), questionsListe_()));
+    }
+    var sc = p.donnees.seqColonne, ecrit, statut = STATUTS.validee, cellEcrite = null, ajout = null, supprimee = 0;
     if (p.type === 'cellule') {
       var c = cellule_(sc, p.seq, p.ligne, p.colonne);
       if (c.err) return refus_('CONFLIT', c.err);
@@ -665,7 +773,8 @@ function decider_(base, corps) {
       ecrit = corps.texte != null ? texteSaisi_(corps.texte) : p.texte;
       if (ecrit.length > MAX_TEXTE) return refus_('INVALIDE', 'Texte trop long.');
       if (norm_(ecrit) !== p.texte) statut = STATUTS.corrigee;
-      c.g.f.getRange(c.n, c.c + 1).setValue(brut_(ecrit));
+      c.g.f.getRange(c.n, c.c + 1).setValue(brut_(ecrit)); depChange_();
+      cellEcrite = { ligne: c.n, col: c.c, texte: ecrit };
       ecrireJournal_({ EMAIL: base.email, ACTION: statut === STATUTS.corrigee ? 'proposition validée avec correction' : 'proposition validée',
         ONGLET: ONGLETS.dep, LIGNE: c.n, COLONNE: p.colonne, AVANT: c.actuel, APRES: ecrit, SOUMISSION: p.id, 'TEXTE PROPOSE': p.texte, SEQUENCE: p.seq });
     } else {
@@ -685,7 +794,7 @@ function decider_(base, corps) {
         if (ap.err) return refus_('CONFLIT', ap.err + ' Rien n’a été écrit.');
         ecrit = resumeLigne_(vals);
         if (ecrit !== p.texte) statut = STATUTS.corrigee;
-        ajouterSequence_(base, g, h, ap.n, vals, nouv, p.id, statut === STATUTS.corrigee ? p.texte : '');
+        ajout = ajouterSequence_(base, g, h, ap.n, vals, nouv, p.id, statut === STATUTS.corrigee ? p.texte : '');
       } else {
         var l = ligneSeq_(g.v, h, cs.i, p.seq, p.ligne);
         if (l.err) return refus_('CONFLIT', l.err + ' Rien n’a été supprimé.');
@@ -694,13 +803,13 @@ function decider_(base, corps) {
           return refus_('CONFLIT', 'La ligne a changé dans le Sheet depuis la proposition. Rien n’a été supprimé.', { actuel: resumeLigne_(now), avant: p.avant });
         }
         supprimerSequence_(base, g, l.n, now, p.seq, p.id, '');
-        ecrit = '(ligne supprimée)';
+        ecrit = '(ligne supprimée)'; supprimee = l.n;
       }
     }
     majProposition_(t.s, t.i, { STATUT: statut, 'DECIDE PAR': base.email, 'DECIDE LE': new Date(), 'TEXTE ECRIT': ecrit,
       COMMENTAIRES: raison ? ajoutComment_(p.commentaires, base.email, raison) : p.commentaires });
     SpreadsheetApp.flush();
-    return extend_(base, extend_({ fait: 'validee', statut: statut }, listePropositions_()));
+    return extend_(base, extend_({ fait: 'validee', statut: statut, cellule: cellEcrite, ligneAjoutee: ajout, ligneSupprimee: supprimee }, listePropositions_()));
   } finally { verrou.releaseLock(); }
 }
 function ajoutComment_(avant, email, texte) {
@@ -753,6 +862,7 @@ function lireJournal_() {
 }
 /** Annuler une écriture de cellule notée dans JOURNAL (ligne n) : le texte d'avant est remis si la cellule n'a pas bougé depuis. */
 function annuler_(base, corps) {
+  var cellEcrite = null;
   var verrou = LockService.getScriptLock();
   verrou.waitLock(20000);
   try {
@@ -767,12 +877,343 @@ function annuler_(base, corps) {
     if (c.actuel !== e.apres && !corps.force) {
       return refus_('CONFLIT', 'La cellule a encore changé depuis. Rien n’a été annulé.', { actuel: c.actuel });
     }
-    c.g.f.getRange(c.n, c.c + 1).setValue(brut_(e.avant));
+    c.g.f.getRange(c.n, c.c + 1).setValue(brut_(e.avant)); depChange_();
+    cellEcrite = { ligne: c.n, col: c.c, texte: e.avant };
     ecrireJournal_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: ONGLETS.dep, LIGNE: c.n, COLONNE: e.colonne, AVANT: c.actuel, APRES: e.avant,
                      SOUMISSION: 'J' + e.n, SEQUENCE: e.seq });
     SpreadsheetApp.flush();
   } finally { verrou.releaseLock(); }
-  return extend_(base, extend_({ fait: 'annule' }, lireJournal_()));
+  return extend_(base, extend_({ fait: 'annule', cellule: cellEcrite }, lireJournal_()));
+}
+
+/* =====================================================================================
+ * Jalon 4 : questions (onglet QUESTIONS), fiches décors, remarques, informations du projet, FDS
+ * ===================================================================================== */
+
+/** Nom affiché d'une personne : colonne NOM de UTILISATEURS, sinon son adresse. */
+function nomDe_(email) {
+  var p = lirePersonnes_().filter(function (x) { return x.email === email; })[0];
+  return p && p.nom ? p.nom : email;
+}
+
+/* ---------- questions : une ligne par question dans l'onglet QUESTIONS ---------- */
+
+var QUESTIONS_COLS = ['ID', 'SEQUENCE', 'QUESTION', 'POUR', 'POSEE PAR', 'POSEE LE', 'REPONSE', 'REPONDU PAR', 'REPONDU LE'];
+var POUR_VALEURS = ['MES', 'DECO'];
+function questionsListe_() {
+  var t = table_(ONGLETS.questions, QUESTIONS_COLS);
+  return { questions: t.aff, colonnes: QUESTIONS_COLS };
+}
+function trouverQuestion_(id) {
+  var t = table_(ONGLETS.questions, QUESTIONS_COLS);
+  for (var i = 1; i < t.aff.length; i++) if (norm_(t.aff[i][t.idx.ID]) === String(id || '')) return { t: t, i: i, a: t.aff[i] };
+  return null;
+}
+/** Poser une question : tout le monde, sans validation. corps : {seq, question, pour: ['MES', 'DECO']} */
+function poserQuestion_(base, corps) {
+  var q = texteSaisi_(corps.question);
+  if (!norm_(q)) return refus_('INVALIDE', 'Écris la question.');
+  if (q.length > 2000) return refus_('INVALIDE', 'Question trop longue (2000 caractères au plus).');
+  var seq = norm_(corps.seq);
+  if (!seq) return refus_('INVALIDE', 'Séquence manquante.');
+  var pour = (corps.pour || []).map(plier_).filter(function (x) { return POUR_VALEURS.indexOf(x) >= 0; });
+  if (!pour.length) return refus_('INVALIDE', 'Coche à qui s’adresse la question : la MES, la DÉCO ou les deux.');
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  try {
+    var deja = 0;
+    if (base.role !== 'administrateur') {
+      var lim = limite_(); deja = envoisDuJour_(base.email);
+      if (deja >= lim) return refus_('LIMITE', 'Limite atteinte : ' + lim + ' envois par jour et par personne.');
+    }
+    var t = table_(ONGLETS.questions, QUESTIONS_COLS);
+    var id = 'Q' + Utilities.formatDate(new Date(), fuseau_(), 'yyMMddHHmmss') + ('00' + Math.floor(Math.random() * 1296).toString(36).toUpperCase()).slice(-2);
+    var pourTxt = pour.map(function (x) { return x === 'DECO' ? 'DÉCO' : x; }).join(', ');
+    var n = ajouterLigne_(t, { ID: id, SEQUENCE: seq, QUESTION: q, POUR: pourTxt, 'POSEE PAR': nomDe_(base.email), 'POSEE LE': dateCourte_(new Date()) });
+    ecrireJournal_({ EMAIL: base.email, ACTION: 'question posée', ONGLET: ONGLETS.questions, LIGNE: n, COLONNE: 'QUESTION', AVANT: '', APRES: q, SEQUENCE: seq });
+    SpreadsheetApp.flush();
+    compterEnvoi_(base, deja);
+    alerter_(base.email, 'Question · séq. ' + seq + ' · pour ' + pourTxt, q);
+  } finally { verrou.releaseLock(); }
+  return extend_(base, extend_({ fait: 'posee', id: id }, questionsListe_()));
+}
+/**
+ * Répondre : un administrateur écrit tout de suite ; un contributeur envoie une proposition (validée par un admin).
+ * corps : {id, reponse, avant (réponse vue par la personne)}. Réponse changée entre-temps : conflit, rien n'est écrit.
+ */
+function repondreQuestion_(base, corps) {
+  var rep = texteSaisi_(corps.reponse);
+  if (!norm_(rep)) return refus_('INVALIDE', 'Écris la réponse.');
+  if (rep.length > MAX_TEXTE) return refus_('INVALIDE', 'Réponse trop longue.');
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  try {
+    var q = trouverQuestion_(corps.id);
+    if (!q) return refus_('INTROUVABLE', 'Question introuvable dans l’onglet QUESTIONS.');
+    var x = q.t.idx, actuel = norm_(q.a[x.REPONSE]), seq = norm_(q.a[x.SEQUENCE]);
+    if (actuel !== norm_(corps.avant)) return refus_('CONFLIT', 'Quelqu’un a répondu entre-temps. Lis sa réponse avant d’envoyer la tienne.', { actuel: actuel });
+    if (base.role === 'administrateur') {
+      ecrireReponse_(q, rep, nomDe_(base.email));
+      ecrireJournal_({ EMAIL: base.email, ACTION: 'réponse à une question', ONGLET: ONGLETS.questions, LIGNE: q.i + 1, COLONNE: 'REPONSE', AVANT: actuel, APRES: rep, SEQUENCE: seq });
+      SpreadsheetApp.flush();
+      return extend_(base, extend_({ fait: 'ecrit' }, questionsListe_()));
+    }
+    var lim = limite_(), deja = envoisDuJour_(base.email);
+    if (deja >= lim) return refus_('LIMITE', 'Limite atteinte : ' + lim + ' envois par jour et par personne.');
+    var s = table_(ONGLETS.soum, SOUM_COLS), id = nouvelId_(s);
+    ajouterLigne_(s, { ID: id, DATE: new Date(), EMAIL: base.email, TYPE: 'réponse à une question', SEQUENCE: seq, LIGNE: q.i + 1,
+      COLONNE: 'Question : ' + norm_(q.a[x.QUESTION]).slice(0, 200), 'TEXTE ACTUEL': actuel, 'NOUVEAU TEXTE': rep, STATUT: STATUTS.attente,
+      DONNEES: JSON.stringify({ question: norm_(q.a[x.ID]) }) });
+    SpreadsheetApp.flush();
+    compterEnvoi_(base, deja);
+    alerter_(base.email, 'Réponse à valider · séq. ' + seq, 'Question : ' + norm_(q.a[x.QUESTION]) + '\nRéponse proposée : ' + rep);
+    return extend_(base, extend_({ fait: 'propose', id: id, attente: enAttente_() }, questionsListe_()));
+  } finally { verrou.releaseLock(); }
+}
+function ecrireReponse_(q, rep, qui) {
+  var x = q.t.idx, f = q.t.f;
+  f.getRange(q.i + 1, x.REPONSE + 1).setValue(brut_(rep));
+  f.getRange(q.i + 1, x['REPONDU PAR'] + 1).setValue(brut_(qui));
+  f.getRange(q.i + 1, x['REPONDU LE'] + 1).setValue(brut_(dateCourte_(new Date())));
+  delete MEMO_['t:' + q.t.nom];
+}
+
+/* ---------- fiches décors : onglet DECORS, écrites tout de suite, avec contrôle de conflit ---------- */
+
+var DECORS_COLS = ['LIEU', 'DECOR', 'ADRESSE', 'CONTACT', 'ACCES', 'PARKING', 'HORAIRES', 'NOTES', 'MODIFIE LE', 'PAR'];
+var CHAMPS_DECOR = { adresse: 'ADRESSE', contact: 'CONTACT', acces: 'ACCES', parking: 'PARKING', horaires: 'HORAIRES', notes: 'NOTES' };
+/**
+ * corps : {decor, lieu, champs: {adresse, contact, acces, parking, horaires, notes}, avant: {mêmes champs, tels que vus}}.
+ * Si un champ a changé dans le Sheet depuis que la personne a ouvert la fiche : conflit, rien n'est écrit.
+ * NOTES : contributeurs et administrateurs seulement (droit noteFiche).
+ */
+function ficheDecor_(base, corps) {
+  var decor = norm_(corps.decor), lieu = norm_(corps.lieu);
+  if (!decor) return refus_('INVALIDE', 'Décor manquant.');
+  var champs = corps.champs || {}, avant = corps.avant || {};
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  try {
+    var t = table_(ONGLETS.decors, DECORS_COLS), x = t.idx, n = -1;
+    for (var i = 1; i < t.aff.length; i++) {
+      if (plier_(t.aff[i][x.DECOR]) !== plier_(decor)) continue;
+      if (plier_(t.aff[i][x.LIEU]) === plier_(lieu)) { n = i; break; }
+      if (!lieu && n < 0) n = i;
+    }
+    var actuel = {};
+    for (var k in CHAMPS_DECOR) actuel[k] = n > 0 ? norm_(t.aff[n][x[CHAMPS_DECOR[k]]]) : '';
+    var change = [];
+    for (var c in CHAMPS_DECOR) {
+      if (champs[c] == null) continue;
+      var v = texteSaisi_(champs[c]);
+      if (v.length > MAX_TEXTE) return refus_('INVALIDE', 'Texte trop long.');
+      if (norm_(v) === actuel[c]) continue;
+      if (norm_(avant[c]) !== actuel[c]) return refus_('CONFLIT', 'Quelqu’un a modifié cette fiche entre-temps. Voici sa version : refais ta modification si besoin.', { actuel: actuel });
+      if (c === 'notes' && base.droits.indexOf('noteFiche') < 0) return refus_('REFUSE', 'Les notes de la fiche sont réservées aux contributeurs et administrateurs.');
+      change.push({ c: c, v: v });
+    }
+    if (!change.length) return extend_(base, { fait: 'inchange', decors: lireOnglet_(ONGLETS.decors, false).valeurs });
+    var qui = nomDe_(base.email);
+    if (n < 0) {
+      var o = { LIEU: lieu, DECOR: decor, 'MODIFIE LE': Utilities.formatDate(new Date(), fuseau_(), 'dd/MM/yyyy HH:mm'), PAR: qui };
+      change.forEach(function (ch) { o[CHAMPS_DECOR[ch.c]] = ch.v; });
+      n = ajouterLigne_(t, o) - 1;
+    } else {
+      change.forEach(function (ch) { t.f.getRange(n + 1, x[CHAMPS_DECOR[ch.c]] + 1).setValue(brut_(ch.v)); });
+      t.f.getRange(n + 1, x['MODIFIE LE'] + 1).setValue(brut_(Utilities.formatDate(new Date(), fuseau_(), 'dd/MM/yyyy HH:mm')));
+      t.f.getRange(n + 1, x.PAR + 1).setValue(brut_(qui));
+      delete MEMO_['t:' + t.nom];
+    }
+    change.forEach(function (ch) {
+      ecrireJournal_({ EMAIL: base.email, ACTION: 'fiche décor', ONGLET: ONGLETS.decors, LIGNE: n + 1, COLONNE: CHAMPS_DECOR[ch.c], AVANT: actuel[ch.c], APRES: ch.v,
+                       SEQUENCE: (lieu ? lieu + ' · ' : '') + decor });
+    });
+    SpreadsheetApp.flush();
+  } finally { verrou.releaseLock(); }
+  return extend_(base, { fait: 'ecrit', decors: lireOnglet_(ONGLETS.decors, false).valeurs });
+}
+
+/* ---------- remarques de l'équipe : onglet REMARQUES ---------- */
+
+var REMARQUES_COLS = ['DATE', 'EMAIL', 'NOM', 'CONCERNE', 'MESSAGE'];
+function remarque_(base, corps) {
+  var m = texteSaisi_(corps.message);
+  if (!norm_(m)) return refus_('INVALIDE', 'Message vide.');
+  if (m.length > 3000) return refus_('INVALIDE', 'Message trop long.');
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  try {
+    var t = table_(ONGLETS.remarques, REMARQUES_COLS);
+    ajouterLigne_(t, { DATE: new Date(), EMAIL: base.email, NOM: texteSaisi_(corps.nom).slice(0, 100) || nomDe_(base.email), CONCERNE: texteSaisi_(corps.concerne).slice(0, 200), MESSAGE: m });
+    SpreadsheetApp.flush();
+    alerter_(base.email, 'Remarque · ' + (norm_(corps.concerne) || 'général'), m);
+  } finally { verrou.releaseLock(); }
+  return extend_(base, { fait: 'envoyee' });
+}
+
+/* ---------- informations du projet (carte Projet) : onglet PARAMETRES, colonnes A et B ---------- */
+
+/** Réglages techniques : jamais modifiables depuis la carte « Informations du projet ». */
+var PARAMS_RESERVES = ['EPISODES', "NOMBRE D'EPISODES", 'FILIGRANE', 'DOSSIER SCENARIOS', 'DOSSIER FDS', 'LIMITE ENVOIS PAR JOUR', 'ALERTE A CHAQUE PROPOSITION', 'ADRESSE APP'];
+/**
+ * corps : {titre, lignes: [{label, value}], avant: {titre, lignes}} (avant = ce que l'admin a vu).
+ * Les lignes d'informations (toutes sauf TITRE et les réglages) sont réécrites dans l'ordre, à leur place ;
+ * lignes en plus ajoutées en fin d'onglet, lignes en moins effacées. Chaque changement est noté dans JOURNAL.
+ */
+function modifierInfos_(base, corps) {
+  var lignes = (corps.lignes || []).map(function (l) { return { label: texteSaisi_(l.label).replace(/\n/g, ' ').trim(), value: texteSaisi_(l.value) }; })
+    .filter(function (l) { return l.label; });
+  for (var i = 0; i < lignes.length; i++) {
+    var p = plier_(lignes[i].label);
+    if (p === 'TITRE' || PARAMS_RESERVES.indexOf(p) >= 0) return refus_('INVALIDE', '« ' + lignes[i].label + ' » est un réglage : il se change dans l’onglet PARAMETRES du Sheet.');
+    if (lignes[i].label.length > 200 || lignes[i].value.length > 2000) return refus_('INVALIDE', 'Texte trop long.');
+  }
+  var titre = texteSaisi_(corps.titre).replace(/\n/g, ' ').trim();
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  try {
+    var ss = SpreadsheetApp.getActiveSpreadsheet();
+    var f = ss.getSheetByName(ONGLETS.params) || ss.insertSheet(ONGLETS.params);
+    var v = f.getDataRange().getDisplayValues();
+    if (!v.length || !norm_(v[0][0])) { f.getRange(1, 1, 1, 2).setValues([['PARAMETRE', 'VALEUR']]); v = f.getDataRange().getDisplayValues(); }
+    var info = [], lTitre = -1;
+    for (var r = 1; r < v.length; r++) {
+      var k = plier_(v[r][0]);
+      if (!k) continue;
+      if (k === 'TITRE') { if (lTitre < 0) lTitre = r; continue; }
+      if (PARAMS_RESERVES.indexOf(k) >= 0) continue;
+      info.push({ r: r, label: norm_(v[r][0]), value: norm_(v[r][1]) });
+    }
+    var av = corps.avant || {}, avL = (av.lignes || []).filter(function (l) { return norm_(l.label); });
+    var titreActuel = lTitre >= 0 ? norm_(v[lTitre][1]) : '';
+    var pareil = norm_(av.titre) === titreActuel && avL.length === info.length && info.every(function (l, j) { return plier_(avL[j].label) === plier_(l.label) && norm_(avL[j].value) === l.value; });
+    if (!pareil) return refus_('CONFLIT', 'Les informations ont changé dans le Sheet depuis ton ouverture. Elles sont relues : refais ta modification si besoin.',
+      { parametres: lireOnglet_(ONGLETS.params, false).valeurs });
+    var j = function (col, a, b, ligne) { ecrireJournal_({ EMAIL: base.email, ACTION: 'informations du projet', ONGLET: ONGLETS.params, LIGNE: ligne, COLONNE: col, AVANT: a, APRES: b }); };
+    if (titre !== titreActuel) {
+      if (lTitre >= 0) f.getRange(lTitre + 1, 2).setValue(brut_(titre));
+      else { f.appendRow(['TITRE', brut_(titre)]); lTitre = f.getLastRow() - 1; }
+      j('TITRE', titreActuel, titre, lTitre + 1);
+    }
+    var aSupprimer = [];
+    for (var m = 0; m < Math.max(lignes.length, info.length); m++) {
+      var a = info[m], b = lignes[m];
+      if (a && b) {
+        if (a.label !== b.label || a.value !== norm_(b.value)) { f.getRange(a.r + 1, 1, 1, 2).setValues([[brut_(b.label), brut_(b.value)]]); j(b.label, a.label + ' : ' + a.value, b.label + ' : ' + b.value, a.r + 1); }
+      } else if (b) { f.appendRow([brut_(b.label), brut_(b.value)]); j(b.label, '', b.label + ' : ' + b.value, f.getLastRow()); }
+      else { aSupprimer.push(a.r + 1); j(a.label, a.label + ' : ' + a.value, '', a.r + 1); }
+    }
+    aSupprimer.sort(function (x, y) { return y - x; }).forEach(function (n) { f.deleteRow(n); });
+    delete MEMO_.params;
+    SpreadsheetApp.flush();
+  } finally { verrou.releaseLock(); }
+  return extend_(base, { fait: 'ecrit', parametres: lireOnglet_(ONGLETS.params, false).valeurs });
+}
+
+/* ---------- feuilles de service : dossier FDS à côté du Sheet (ou PARAMETRES › DOSSIER FDS) ---------- */
+
+function dossierFds_(creer) {
+  var p = parametre_('DOSSIER FDS');
+  if (p) {
+    var m = /[-\w]{20,}/.exec(p.replace(/^.*folders\//, ''));
+    if (m) { try { return DriveApp.getFolderById(m[0]); } catch (e) { return null; } }
+  }
+  var ss = SpreadsheetApp.getActiveSpreadsheet();
+  var parents = DriveApp.getFileById(ss.getId()).getParents();
+  if (!parents.hasNext()) return null;
+  var parent = parents.next();
+  var it = parent.getFoldersByName(DOSSIER_FDS);
+  if (it.hasNext()) return it.next();
+  return creer ? parent.createFolder(DOSSIER_FDS) : null;
+}
+/** PDF du dossier FDS (gardé 5 min dans le cache du script ; force = relire le Drive) et lectures gardées dans CACHE. */
+function listeFds_(force) {
+  var cache = CacheService.getScriptCache(), cle = 'liste_fds_' + plier_(parametre_('DOSSIER FDS')).slice(0, 120);
+  if (!force) { var c = cache.get(cle); if (c) { try { return JSON.parse(c); } catch (e) {} } }
+  var d = dossierFds_(false);
+  if (!d) return { dossier: false, files: [] };
+  var lus = {}, cc = dossierCache_(d, false);
+  if (cc) { var it0 = cc.getFiles(); while (it0.hasNext()) { var nm = it0.next().getName(), mm = /^fds-(.+)\.json$/.exec(nm); if (mm) lus[mm[1]] = true; } }
+  var out = [], it = d.getFiles();
+  while (it.hasNext()) {
+    var f = it.next();
+    if (f.getMimeType() !== MimeType.PDF) continue;
+    var maj = f.getLastUpdated().getTime();
+    out.push({ id: f.getId(), name: f.getName(), updated: new Date(maj).toISOString(), maj: maj, url: f.getUrl ? f.getUrl() : '', lu: !!lus[f.getId() + '-' + maj] });
+  }
+  out.sort(function (a, b) { return a.name < b.name ? -1 : a.name > b.name ? 1 : 0; });
+  var r = { dossier: true, nom: d.getName(), files: out };
+  try { cache.put(cle, JSON.stringify(r), CACHE_LISTES); } catch (e) {}
+  return r;
+}
+function fichierFds_(id) {
+  var d = dossierFds_(false);
+  if (!d || !id) return null;
+  var f;
+  try { f = DriveApp.getFileById(String(id)); } catch (e) { return null; }
+  var p = f.getParents(), dedans = false;
+  while (p.hasNext()) if (p.next().getId() === d.getId()) dedans = true;
+  return dedans && f.getMimeType() === MimeType.PDF && !f.isTrashed() ? { fichier: f, dossier: d } : null;
+}
+function fdsPdf_(id) {
+  var s = fichierFds_(id);
+  if (!s) return refus_('INTROUVABLE', 'Cette FDS n’est pas dans le dossier FDS.');
+  if (s.fichier.getSize() > MAX_PDF) return refus_('TROP_GROS', 'PDF trop volumineux.');
+  return { id: id, base64: Utilities.base64Encode(s.fichier.getBlob().getBytes()) };
+}
+/** Lectures de FDS déjà gardées (une seule requête pour toutes) : {id: json}. */
+function fdsLues_(ids) {
+  var d = dossierFds_(false), out = {};
+  if (!d) return { lues: out };
+  var cc = dossierCache_(d, false);
+  if (!cc) return { lues: out };
+  var total = 0;
+  (ids || []).slice(0, 200).forEach(function (o) {
+    if (!o || !/^[-\w]+$/.test(String(o.id)) || !/^\d+$/.test(String(o.maj))) return;
+    var it = cc.getFilesByName('fds-' + o.id + '-' + o.maj + '.json');
+    if (!it.hasNext()) return;
+    var t = it.next().getBlob().getDataAsString('UTF-8');
+    total += t.length;
+    if (total < MAX_LECTURE) out[o.id] = t;
+  });
+  return { lues: out };
+}
+/** Garde la lecture d'une FDS pour toute l'équipe (administrateur ; efface les anciennes lectures de ce PDF). */
+function enregistrerFds_(id, maj, json) {
+  var s = fichierFds_(id);
+  if (!s || String(s.fichier.getLastUpdated().getTime()) !== String(maj)) return refus_('INTROUVABLE', 'Cette FDS a changé ou a quitté le dossier.');
+  if (typeof json !== 'string' || json.length > 200000) return refus_('TROP_GROS', 'Lecture trop volumineuse.');
+  try { JSON.parse(json); } catch (e) { return refus_('ERREUR', 'Lecture illisible.'); }
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  try {
+    var cc = dossierCache_(s.dossier, true), it = cc.getFiles();
+    while (it.hasNext()) { var f = it.next(); if (f.getName().indexOf('fds-' + id + '-') === 0) f.setTrashed(true); }
+    cc.createFile('fds-' + id + '-' + maj + '.json', json, 'application/json');
+    CacheService.getScriptCache().remove('liste_fds_' + plier_(parametre_('DOSSIER FDS')).slice(0, 120));
+  } finally { verrou.releaseLock(); }
+  return { enregistre: true };
+}
+/** Déposer une FDS (administrateur) : un PDF envoyé par l'app, rangé dans le dossier FDS (créé s'il manque). */
+function deposerFds_(base, corps) {
+  var nom = norm_(corps.nom).replace(/[\\\/:*?"<>|]+/g, '-').slice(0, 150);
+  if (!/\.pdf$/i.test(nom)) return refus_('INVALIDE', 'Seul un PDF peut être déposé.');
+  var octets;
+  try { octets = Utilities.base64Decode(String(corps.base64 || '')); } catch (e) { return refus_('INVALIDE', 'Fichier illisible.'); }
+  if (!octets.length || octets.length > MAX_FDS) return refus_('TROP_GROS', 'Fichier vide ou trop volumineux (15 Mo au plus).');
+  if (String.fromCharCode(octets[0], octets[1], octets[2], octets[3]) !== '%PDF') return refus_('INVALIDE', 'Ce fichier n’est pas un PDF.');
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  var f;
+  try {
+    var d = dossierFds_(true);
+    if (!d) return refus_('INTROUVABLE', 'Dossier FDS introuvable (le Sheet doit être rangé dans un dossier).');
+    f = d.createFile(Utilities.newBlob(octets, 'application/pdf', nom));
+    ecrireJournal_({ EMAIL: base.email, ACTION: 'FDS déposée', ONGLET: DOSSIER_FDS, COLONNE: '(fichier)', AVANT: '', APRES: nom });
+    CacheService.getScriptCache().remove('liste_fds_' + plier_(parametre_('DOSSIER FDS')).slice(0, 120));
+    SpreadsheetApp.flush();
+  } finally { verrou.releaseLock(); }
+  return extend_(base, extend_({ fait: 'deposee', id: f.getId() }, listeFds_(true)));
 }
 
 /* ---------- photos du dépouillement (dossier VERSIONS à côté du Sheet) ---------- */
@@ -787,6 +1228,13 @@ function dossierVersions_(creer) {
   return creer ? parent.createFolder(DOSSIER_VERSIONS) : null;
 }
 function listerPhotos_() {
+  var cache = CacheService.getScriptCache(), c = cache.get('liste_photos');
+  if (c) { try { return JSON.parse(c); } catch (e) {} }
+  var out = listerPhotosDrive_();
+  try { cache.put('liste_photos', JSON.stringify(out), CACHE_LISTES); } catch (e) {}
+  return out;
+}
+function listerPhotosDrive_() {
   var d;
   try { d = dossierVersions_(false); } catch (e) { return []; }
   if (!d) return [];
@@ -803,11 +1251,12 @@ function prendrePhoto_(toujours) {
   var dep = lireOnglet_(ONGLETS.dep, true);
   var emp = Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, JSON.stringify(dep), Utilities.Charset.UTF_8))
     .replace(/=+$/, '').replace(/[^-\w]/g, '').slice(0, 12);
-  var derniere = listerPhotos_()[0];
+  var derniere = listerPhotosDrive_()[0];
   if (!toujours && derniere && derniere.empreinte === emp) return { prise: false, raison: 'inchangé depuis le ' + derniere.date };
   var d = dossierVersions_(true);
   var nom = 'depouillement-' + Utilities.formatDate(new Date(), fuseau_(), 'yyyy-MM-dd-HHmm') + '-' + emp + '.json';
   d.createFile(nom, JSON.stringify({ date: new Date().toISOString(), sheet: SpreadsheetApp.getActiveSpreadsheet().getName(), dep: dep }), 'application/json');
+  CacheService.getScriptCache().remove('liste_photos');
   return { prise: true, nom: nom };
 }
 function lirePhoto_(id) {
@@ -824,10 +1273,11 @@ function lirePhoto_(id) {
 /* ---------- automatismes (déclencheurs quotidiens) ---------- */
 
 /** Déclencheur de 3 h : photo du dépouillement s'il a changé. */
-function photoQuotidienne() { Logger.log(JSON.stringify(prendrePhoto_(false))); }
+function photoQuotidienne() { MEMO_ = {}; Logger.log(JSON.stringify(prendrePhoto_(false))); }
 
 /** Déclencheur de 8 h : e-mail aux administrateurs, seulement s'il y a quelque chose à dire. */
 function recapQuotidien() {
+  MEMO_ = {};
   var admins = lirePersonnes_().filter(function (p) { return p.role === 'administrateur'; }).map(function (p) { return p.email; });
   if (!admins.length) return;
   var attente = listePropositions_().propositions.filter(function (p) { return p.statut === STATUTS.attente; });
@@ -858,6 +1308,30 @@ function recapQuotidien() {
  */
 function alerter_(auteur, sujet, corps) {
   if (!/^(OUI|O|YES|1|VRAI|TRUE)$/.test(plier_(parametre_('ALERTE A CHAQUE PROPOSITION')))) return false;
+  // automatismes installés : l'alerte part dans la minute (déclencheur envoyerAlertes), l'app n'attend pas l'envoi
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('ALERTES_DIFFEREES') === '1') {
+    var file = [];
+    try { file = JSON.parse(props.getProperty('ALERTES') || '[]'); } catch (e) {}
+    file.push({ auteur: auteur, sujet: sujet, corps: String(corps).slice(0, 1500) });
+    var t = JSON.stringify(file);
+    if (file.length <= 30 && t.length < 8500) { props.setProperty('ALERTES', t); return 'differee'; }
+  }
+  return envoyerAlerte_(auteur, sujet, corps);
+}
+/** Déclencheur toutes les minutes : envoie les alertes en attente (ne fait rien s'il n'y en a pas). */
+function envoyerAlertes() {
+  MEMO_ = {};
+  var props = PropertiesService.getScriptProperties();
+  if (!props.getProperty('ALERTES')) return;
+  var verrou = LockService.getScriptLock();
+  verrou.waitLock(20000);
+  var file = [];
+  try { file = JSON.parse(props.getProperty('ALERTES') || '[]'); props.deleteProperty('ALERTES'); } catch (e) { props.deleteProperty('ALERTES'); }
+  finally { verrou.releaseLock(); }
+  file.forEach(function (a) { envoyerAlerte_(a.auteur, a.sujet, a.corps); });
+}
+function envoyerAlerte_(auteur, sujet, corps) {
   var admins = lirePersonnes_().filter(function (p) { return p.role === 'administrateur' && p.email !== auteur; }).map(function (p) { return p.email; });
   if (!admins.length) return false;
   var app = parametre_('ADRESSE APP');
@@ -869,11 +1343,14 @@ function alerter_(auteur, sujet, corps) {
 
 /** À exécuter une fois depuis l'éditeur : installe (ou réinstalle) le récap de 8 h et la photo de 3 h. */
 function installerAutomatismes() {
-  var noms = ['recapQuotidien', 'photoQuotidienne'];
+  MEMO_ = {};
+  var noms = ['recapQuotidien', 'photoQuotidienne', 'envoyerAlertes'];
   ScriptApp.getProjectTriggers().forEach(function (t) { if (noms.indexOf(t.getHandlerFunction()) >= 0) ScriptApp.deleteTrigger(t); });
   ScriptApp.newTrigger('photoQuotidienne').timeBased().everyDays(1).atHour(3).create();
   ScriptApp.newTrigger('recapQuotidien').timeBased().everyDays(1).atHour(8).create();
-  Logger.log('Automatismes installés : photo du dépouillement vers 3 h, récap e-mail vers 8 h (fuseau du script : ' + Session.getScriptTimeZone() + ').');
+  ScriptApp.newTrigger('envoyerAlertes').timeBased().everyMinutes(1).create();
+  PropertiesService.getScriptProperties().setProperty('ALERTES_DIFFEREES', '1');
+  Logger.log('Automatismes installés : alertes e-mail dans la minute, photo du dépouillement vers 3 h, récap e-mail vers 8 h (fuseau du script : ' + Session.getScriptTimeZone() + ').');
   Logger.log('Première photo : ' + JSON.stringify(prendrePhoto_(false)));
 }
 
@@ -907,6 +1384,7 @@ function projet_(connu) {
     dep: lireOnglet_(ONGLETS.dep, true),
     parametres: lireOnglet_(ONGLETS.params, false).valeurs,
     decors: lireOnglet_(ONGLETS.decors, false).valeurs,
+    questions: lireOnglet_(ONGLETS.questions, false).valeurs,
     scenarios: listerScenarios_(ss)
   };
   var empreinte = Utilities.base64EncodeWebSafe(Utilities.computeDigest(
@@ -919,7 +1397,7 @@ function projet_(connu) {
 
 /** Valeur d'un paramètre (colonne A = nom, B = valeur), en ignorant majuscules et accents. */
 function parametre_(nom) {
-  var v = lireOnglet_(ONGLETS.params, false).valeurs;
+  var v = MEMO_.params || (MEMO_.params = lireOnglet_(ONGLETS.params, false).valeurs);
   var cle = plier_(nom);
   for (var i = 1; i < v.length; i++) if (plier_(v[i][0]) === cle) return String(v[i][1] || '').trim();
   return '';
@@ -953,7 +1431,22 @@ function dossierCache_(scen, creer) {
 }
 
 /** PDF du dossier SCENARIOS (nom, date de modification) et lectures déjà gardées dans CACHE. */
+/** Liste des scénarios gardée 5 minutes dans le cache du script (la lecture du Drive est lente). */
+var CACHE_LISTES = 300;
 function listerScenarios_(ss) {
+  var cache = CacheService.getScriptCache(), cle = 'liste_scenarios_' + plier_(parametre_('DOSSIER SCENARIOS')).slice(0, 120);
+  var c = cache.get(cle);
+  if (c) { try { return JSON.parse(c); } catch (e) {} }
+  var out = listerScenariosDrive_(ss);
+  if (out.dossier) try { cache.put(cle, JSON.stringify(out), CACHE_LISTES); } catch (e) {}   // dossier absent : on relira
+  return out;
+}
+function oublierListes_() {
+  var cache = CacheService.getScriptCache();
+  cache.remove('liste_scenarios_' + plier_(parametre_('DOSSIER SCENARIOS')).slice(0, 120));
+  cache.remove('liste_photos');
+}
+function listerScenariosDrive_(ss) {
   var d = dossierScenarios_(ss);
   if (!d) return { dossier: false, fichiers: [] };
   var lus = {};
@@ -1022,6 +1515,7 @@ function enregistrerLecture_(id, cle, json) {
       if (f.getName().indexOf('scenario-' + id + '-') === 0) f.setTrashed(true);
     }
     cache.createFile('scenario-' + cle + '.json', json, 'application/json');
+    oublierListes_();
   } finally { verrou.releaseLock(); }
   return { enregistre: true, cle: cle };
 }
@@ -1036,11 +1530,16 @@ function json_(o) {
  * donne les autorisations (Sheet, Drive, vérification des jetons) et affiche ce que le script lit.
  */
 function testerDepuisEditeur() {
+  MEMO_ = {};
   var ss = SpreadsheetApp.getActiveSpreadsheet();
   if (!ss) { Logger.log("ERREUR : ce script n'est attaché à aucun Sheet. Ouvre le Sheet, puis Extensions > Apps Script."); return; }
+  oublierListes_();   // diagnostic : relire le Drive, pas le cache
   Logger.log('Script ' + VERSION + ' · Sheet attaché : ' + ss.getName());
   Logger.log('Onglets : ' + ss.getSheets().map(function (f) { return '[' + f.getName() + ']'; }).join(' '));
-  for (var k in ONGLETS) if (!ss.getSheetByName(ONGLETS[k])) Logger.log('ATTENTION : aucun onglet nommé exactement ' + ONGLETS[k]);
+  for (var k in ONGLETS) if (!ss.getSheetByName(ONGLETS[k])) Logger.log(['questions', 'remarques', 'soum', 'journal'].indexOf(k) >= 0
+    ? 'Onglet ' + ONGLETS[k] + ' absent : il sera créé par le script à la première utilisation.' : 'ATTENTION : aucun onglet nommé exactement ' + ONGLETS[k]);
+  var fds = listeFds_(true);
+  Logger.log('FDS : ' + (fds.dossier ? fds.files.length + ' PDF dans le dossier ' + fds.nom : 'dossier FDS absent à côté du Sheet (créé au premier dépôt depuis l’app, ou crée-le toi-même)'));
   var p = projet_('');
   Logger.log('DEPOUILLEMENT : ' + Math.max(0, p.dep.valeurs.length - 1) + ' lignes sous l\'en-tête, ' + Object.keys(p.dep.fonds).length + ' cellules colorées');
   Logger.log('Colonnes : ' + (p.dep.valeurs[0] || []).join(' | '));
@@ -1058,7 +1557,7 @@ function testerDepuisEditeur() {
   var ph = listerPhotos_();
   Logger.log('Photos du dépouillement (dossier VERSIONS) : ' + (ph.length ? ph.length + ', dernière ' + ph[0].date : 'aucune pour l’instant'));
   var auto = ScriptApp.getProjectTriggers().map(function (t) { return t.getHandlerFunction(); });
-  Logger.log(auto.indexOf('recapQuotidien') >= 0 && auto.indexOf('photoQuotidienne') >= 0 ? 'Automatismes : installés' : 'ATTENTION : automatismes pas installés : exécute installerAutomatismes (une fois)');
+  Logger.log(auto.indexOf('recapQuotidien') >= 0 && auto.indexOf('photoQuotidienne') >= 0 && auto.indexOf('envoyerAlertes') >= 0 ? 'Automatismes : installés' : 'ATTENTION : automatismes pas installés : exécute installerAutomatismes (une fois)');
   UrlFetchApp.fetch('https://oauth2.googleapis.com/tokeninfo?id_token=x', { muteHttpExceptions: true });
   Logger.log('Accès à Google pour vérifier les jetons : OK');
   Logger.log('Empreinte de la version actuelle : ' + p.empreinte);
