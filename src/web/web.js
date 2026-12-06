@@ -1,13 +1,20 @@
 /* App web (jalons 1 à 3) : remplace la base de claude.ai par le Google Sheet du projet, lu par le script Google.
    - Connexion Google (bouton, ou redirection pour l'iPhone), jeton vérifié par le script à chaque appel.
-   - Affiche tout de suite la dernière copie gardée sur l'appareil, puis relit le Sheet en arrière-plan.
+   - Affiche tout de suite la dernière copie gardée sur l'appareil, puis relit le dépouillement en arrière-plan.
    - Scénarios : PDF du dossier SCENARIOS, lus une fois (pdf.js) ; le résultat est gardé sur l'appareil et,
      quand un administrateur fait la lecture, dans le dossier CACHE du Drive pour toute l'équipe.
    - Jalon 2 : droits par rôle envoyés par le script (le script les vérifie aussi à chaque appel) ;
      écran « Personnes » (#personnes) pour les administrateurs : ajouter, changer de rôle, retirer.
    - Jalon 3 : propositions depuis la page séquence (✎), écrans Propositions (#propositions) et Journal (#journal),
      photos du dépouillement (dossier VERSIONS) comparées avec la version lue.
-   Rien n'est deviné : les cellules arrivent telles qu'affichées dans le Sheet. */
+   - Jalon 4 : un seul bouton « Modifier » par séquence (tous les champs d'un coup, un seul appel au script),
+     DATE TOURNAGE non modifiable, questions (onglet QUESTIONS, fenêtres Poser / Répondre), fiches décors et
+     remarques écrites dans le dépouillement, FDS du dossier FDS (dépôt par un admin), carte « Informations du projet »
+     modifiable (admin), chargement en étapes, app installable.
+   - Jalon 4b : Excel (télécharger, réimporter → propositions), crayon du tableau « Demander une modification »,
+     suggestions et alerte « nom proche », demande d'accès, « Mes e-mails », fiches d'intervention, annulation des
+     fiches décors et des questions depuis le journal, plus aucune estimation.
+   Rien n'est deviné : les cellules arrivent telles qu'affichées dans le dépouillement. */
 (function () {
   'use strict';
   const C = window.DEP_CONFIG || {};
@@ -17,11 +24,13 @@
   const P = window.DepParser;
   const RESERVED = { 'TITRE': 'title', 'EPISODES': 'episodes', "NOMBRE D'EPISODES": 'nbEpisodes', 'FILIGRANE': 'filigrane', 'DOSSIER SCENARIOS': 'dossier',
     // réglages du script (jalon 3) : pas des informations du projet
-    'LIMITE ENVOIS PAR JOUR': 'limite', 'ALERTE A CHAQUE PROPOSITION': 'alerte', 'ADRESSE APP': 'adresse' };
+    'LIMITE ENVOIS PAR JOUR': 'limite', 'ALERTE A CHAQUE PROPOSITION': 'alerte', 'ADRESSE APP': 'adresse', 'DOSSIER FDS': 'dossierFds',
+    'DOSSIER FICHES INTERVENTION': 'dossierFiches' };
   const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ls = { get(k) { try { return localStorage.getItem('dep-web:' + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem('dep-web:' + k, v); } catch (e) {} }, del(k) { try { localStorage.removeItem('dep-web:' + k); } catch (e) {} } };
   const W = { jeton: null, email: '', role: '', droits: [], payload: null, scen: {}, scenErr: {}, scenBusy: '', lastFetch: 0, fetching: false, msg: '', msgKind: '', refused: null,
+    premiere: false, etape: { connexion: false, pret: false }, etapeScen: null,
     diag: { app: 'v' + APPV, navigateur: navigator.userAgent, evenements: [] } };
   const log = t => { W.diag.evenements.push(new Date().toLocaleTimeString('fr-FR') + ' ' + t); if (W.diag.evenements.length > 60) W.diag.evenements.shift(); };
   window.__web = W;
@@ -116,15 +125,44 @@
       box = document.createElement('div'); box.id = 'webLogin'; box.className = 'lock';
       box.innerHTML = '<form onsubmit="return false"><h2 id="wlTitle">Dépouillement déco</h2><p class="hint" style="margin:0">Connecte-toi avec ton compte Google. L’app ne demande que ton adresse e-mail.</p>'
         + '<div id="gbtn" style="min-height:44px"></div><p class="hint" style="margin:4px 0 0">Si le bouton ne réagit pas (iPhone notamment) :</p>'
-        + '<button class="btn" type="button" id="wlRedir">Connexion par redirection Google</button><p class="err" id="wlErr"></p></form>';
+        + '<button class="btn" type="button" id="wlRedir">Connexion par redirection Google</button><p class="err" id="wlErr"></p><div id="wlDemande"></div></form>';
       document.body.appendChild(box);
       box.querySelector('#wlRedir').addEventListener('click', redirection);
     }
     box.hidden = false;
     box.querySelector('#wlErr').textContent = msg || '';
+    dessinerDemande();
     whenGoogle(() => {});
   }
-  function hideLogin() { const b = document.getElementById('webLogin'); if (b) b.hidden = true; }
+  function hideLogin() { const b = document.getElementById('webLogin'); if (b) b.hidden = true; DEM.jeton = null; }
+
+  // ---------- jalon 4b : demande d'accès (compte Google absent de la liste) ----------
+  const DEM = { jeton: null, email: '', date: '', message: '', busy: false, err: '', ouvert: false };
+  W.dem = DEM;
+  const dateLongue = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
+  function dessinerDemande() {
+    const el = document.getElementById('wlDemande'); if (!el) return;
+    if (!DEM.jeton && !DEM.date) { el.innerHTML = ''; return; }
+    if (DEM.date) { el.innerHTML = `<p class="log" id="wlDemOk" style="margin:0">Demande envoyée le ${esc(dateLongue(DEM.date))}. Tu recevras un e-mail quand l’accès sera ouvert.</p>`; return; }
+    const dis = DEM.busy ? ' disabled' : '';
+    el.innerHTML = `<div class="wldem"><p class="hint" style="margin:0">Tu peux demander l’accès aux administrateurs du projet (compte ${esc(DEM.email)}).</p>
+      <label class="pl"><span class="label">Message (facultatif)</span><textarea id="wlDemMsg" rows="2" maxlength="500" placeholder="Ex. : je suis la nouvelle accessoiriste"${dis}>${esc(DEM.message)}</textarea></label>
+      <button class="btn primary" type="button" id="wlDemSend"${dis}>${DEM.busy ? 'Envoi…' : 'Envoyer une demande d’accès'}</button>${DEM.err ? `<p class="err" id="wlDemErr">${esc(DEM.err)}</p>` : ''}</div>`;
+  }
+  async function envoyerDemande() {
+    if (DEM.busy || !DEM.jeton) return;
+    DEM.busy = true; DEM.err = ''; dessinerDemande();
+    try {
+      const r = await fetch(C.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'demanderAcces', idToken: DEM.jeton, message: DEM.message }), redirect: 'follow' });
+      const rep = await r.json();
+      log('demanderAcces : ' + (rep.ok ? 'OK' : rep.code));
+      if (rep.ok || rep.demande) DEM.date = rep.demande || new Date().toISOString();
+      else DEM.err = rep.message || rep.code;
+    } catch (e) { DEM.err = 'Le script Google ne répond pas (' + e.message + ').'; }
+    finally { DEM.busy = false; dessinerDemande(); }
+  }
+  document.addEventListener('input', e => { if (e.target.id === 'wlDemMsg') DEM.message = e.target.value; });
+  document.addEventListener('click', e => { if (e.target.closest('#wlDemSend')) envoyerDemande(); });
 
   // ---------- appels au script ----------
   async function call(action, extra) {
@@ -141,9 +179,11 @@
   function refusal(e) {
     if (e.code === 'NON_AUTORISE') {
       // personne retirée de la liste : la copie de l'appareil est effacée
-      W.refused = W.email; dropJeton(); wipeLocal();
+      // jalon 4b : le jeton est gardé à part, seulement pour envoyer une demande d'accès
+      W.refused = W.email; DEM.jeton = W.jeton; DEM.email = W.email; DEM.date = (e.rep && e.rep.demande) || ''; DEM.err = ''; DEM.ouvert = false;
+      dropJeton(); wipeLocal();
       W.payload = null; W.scen = {}; publish();
-      showLogin((W.email || 'Cette adresse') + ' n’est pas dans la liste des personnes autorisées. Demande à un administrateur de t’ajouter.');
+      showLogin((W.email || 'Cette adresse') + ' n’est pas dans la liste des personnes autorisées.');
       return true;
     }
     if (e.code === 'JETON_EXPIRE' || e.code === 'JETON_INVALIDE' || e.code === 'NON_CONNECTE') {
@@ -159,19 +199,22 @@
   async function refresh(force) {
     if (!C.SCRIPT_URL || !C.CLIENT_ID) { setMsg('Réglages manquants : CLIENT_ID et SCRIPT_URL dans config.js.', 'ko'); return; }
     if (!W.jeton) { if (W.payload) { setMsg('Connecte-toi pour mettre à jour.', 'warn', true); whenGoogle(() => initGoogle(true)); } else showLogin(W.msg); return; }
+    if (W.ecritures > 0) { W.relireApres = true; return; }   // écritures en cours : on relira après (sinon l'affichage reviendrait en arrière)
     if (W.fetching || (!force && Date.now() - W.lastFetch < 60000)) return;
-    W.fetching = true; setMsg(W.payload ? 'Mise à jour depuis le Sheet…' : 'Lecture du Sheet…', 'busy');
+    W.fetching = true; setMsg(W.payload ? 'Mise à jour depuis le dépouillement…' : 'Lecture du dépouillement…', 'busy');
     try {
       const rep = await call('projet', { connu: W.payload ? W.payload.empreinte : '' });
-      setWho(rep); W.lastFetch = Date.now(); W.refused = null;
+      setWho(rep); W.lastFetch = Date.now(); W.refused = null; W.etape.connexion = true;
       if (rep.inchange && W.payload) { W.payload.lu = rep.lu; W.payload.attente = rep.attente || []; W.payload.photos = rep.photos || []; await put('projet', W.payload); }
       else { W.payload = rep; await put('projet', rep); }
       setMsg('', '');
       publish();
       await scenarios();
+      W.etape.pret = true; renderMsg();
+      chargerFds();
     } catch (e) {
       log('échec : ' + (e.code || '') + ' ' + e.message);
-      if (!refusal(e)) setMsg(W.payload ? 'Le Sheet ne répond pas (' + e.message + '). Copie de l’appareil du ' + luLabel() + '.' : 'Le script Google ne répond pas (' + e.message + ').', 'ko', true);
+      if (!refusal(e)) setMsg(W.payload ? 'Le dépouillement ne répond pas (' + e.message + '). Copie de l’appareil du ' + luLabel() + '.' : 'Le script Google ne répond pas (' + e.message + ').', 'ko', true);
       if (!W.payload) publish();
     } finally { W.fetching = false; }
   }
@@ -240,7 +283,9 @@
     const pr = params();
     let changed = false;
     const keep = {};
+    W.etapeScen = { fait: 0, total: list.length }; renderMsg();
     for (const f of list) {
+      W.etapeScen.fait++;
       const cle = cleOf(f, pr); keep[f.id] = cle;
       if (W.scen[f.id] && W.scen[f.id].cle === cle) continue;
       try {
@@ -291,7 +336,8 @@
       if (seen[ep]) { W.dupes.push({ ep, garde: seen[ep], ignore: s.nom }); continue; }
       seen[ep] = s.nom;
       parts.push({ ep, name: s.nom, numPages: s.numPages, count: s.scenes.length, removed: s.removed });
-      scenes.push(...s.scenes.map(x => Object.assign({}, x, { ep })));
+      // jalon 4b : aucune estimation (durée en huitièmes, personnages repérés dans le PDF) : l'outil ne devine rien
+      scenes.push(...s.scenes.map(x => Object.assign({}, x, { ep, eighths: 0, characters: [] })));
     }
     parts.sort((a, b) => a.ep - b.ep);
     const scen = parts.length ? { name: parts.map(x => x.name).join(' + '), numPages: parts.reduce((a, x) => a + (x.numPages || 0), 0), scenes, parts } : null;
@@ -305,12 +351,12 @@
   function publish() {
     if (W.payload) {
       const pr = params();
-      const asset = W.payload.empreinte + '.' + Object.values(W.scen).map(s => s.cle).sort().join('.');
+      const asset = W.payload.empreinte + '.' + Object.values(W.scen).map(s => s.cle).sort().join('.') + (W.rev ? '.r' + W.rev : '');
       const names = Object.values(W.scen).map(s => s.nom).sort();
       docs = {
         'meta/project': { title: pr.title || '', fields: pr.fields },
         'meta/current': { versionId: 'sheet', assetId: asset, createdAt: W.payload.lu },
-        'versions/sheet': { assetId: asset, createdAt: W.payload.lu, note: 'Lu dans le Google Sheet', depName: (W.payload.sheet && W.payload.sheet.nom) || '', pdfName: names.join(', ') },
+        'versions/sheet': { assetId: asset, createdAt: W.payload.lu, note: 'Lu dans le dépouillement (Google Sheets)', depName: (W.payload.sheet && W.payload.sheet.nom) || '', pdfName: names.join(', ') },
       };
       // photos du dépouillement (les plus récentes d'abord) : « Comparer » montre ce qui a changé depuis
       for (const ph of (W.payload.photos || [])) docs['versions/photo-' + ph.id] = { assetId: 'photo:' + ph.id, createdAt: ph.date, note: 'Photo du dépouillement (dossier VERSIONS)', depName: ph.nom, pdfName: names.join(', ') };
@@ -338,9 +384,23 @@
       hd.insertAdjacentElement('afterend', el);
     }
     const t = W.msg || W.scenBusy;
-    el.className = 'webmsg ' + (W.msg ? W.msgKind : 'busy');
-    el.hidden = !t;
-    el.innerHTML = t ? esc(t) + (!W.jeton && W.payload ? ' <button class="btn small" type="button" data-act="webLogin">Se connecter</button>' : '') : '';
+    // jalon 4 : première ouverture (rien sur l'appareil) = étapes nommées et barre qui avance
+    if (W.premiere && W.jeton && !W.etape.pret && !(W.msg && W.msgKind === 'ko')) {
+      const E = W.etape, sc = W.etapeScen || { fait: 0, total: 0 };
+      const pct = Math.min(99, Math.round((E.connexion ? 15 : 5) + (W.payload ? 35 : 0) + (sc.total ? 50 * sc.fait / sc.total : W.payload ? 25 : 0)));
+      const st = (ok, cours, lab) => `<li class="${ok ? 'ok' : cours ? 'cours' : ''}"><span aria-hidden="true">${ok ? '✓' : cours ? '◐' : '○'}</span> ${lab}</li>`;
+      const nSeq = W.payload && W.payload.dep ? Math.max(0, W.payload.dep.valeurs.length - 1) : 0;
+      el.className = 'webmsg webload'; el.hidden = false;
+      el.innerHTML = `<div class="wlhead"><b>Chargement</b><span class="num" id="webPct">${pct} %</span></div><div class="wlbar"><i style="width:${pct}%"></i></div>
+        <ul class="wlsteps">${st(E.connexion, !E.connexion, 'Connexion')}${st(!!W.payload, E.connexion && !W.payload, 'Lecture du dépouillement' + (W.payload ? ' (' + nSeq + ' lignes)' : ''))}${st(false, !!W.payload, 'Scénarios' + (sc.total ? ' : ' + sc.fait + ' PDF sur ' + sc.total : ''))}${st(false, false, 'Prêt')}</ul>`;
+    } else {
+      el.className = 'webmsg ' + (W.msg ? W.msgKind : 'busy');
+      el.hidden = !t;
+      const maj = W.msgKind === 'busy' && /^Mise à jour/.test(W.msg) && W.payload && W.payload.lu ? `<span class="wlsub">Dernière mise à jour : ${esc(luLabel())}</span>` : '';
+      const ko = W.msg && W.msgKind === 'ko' && W.payload && /ne répond pas/.test(W.msg) ? ' <button class="btn small" type="button" data-act="webReload">Réessayer</button>' : '';
+      el.innerHTML = t ? `<span class="wltxt">${esc(t)}${maj}</span>` + (!W.jeton && W.payload ? ' <button class="btn small" type="button" data-act="webLogin">Se connecter</button>' : '') + ko
+        + (W.msgKind === 'busy' || !W.msg ? '<span class="wlbar ind" aria-hidden="true"><i></i></span>' : '') : '';
+    }
     // administrateurs : propositions à valider (jalon 3)
     let at = document.getElementById('webAtt');
     if (!at) { at = document.createElement('a'); at.id = 'webAtt'; at.className = 'webmsg warn webatt'; at.href = '#propositions'; el.insertAdjacentElement('afterend', at); }
@@ -357,13 +417,14 @@
     let h = `<section class="panel webpanel"><h2>Connexion</h2><p style="margin:0">${W.email ? `<b>${esc(W.email)}</b>${roleLab ? ` · <span class="chip ink">${esc(roleLab)}</span>` : ''}` : 'Non connecté'}</p>
       ${W.role ? `<p class="hint" style="margin:8px 0 0" id="webRoleTxt">${esc(ROLE_TXT[W.role] || '')}</p>` : ''}
       ${W.peut('personnes') || W.peut('journal') ? `<div class="row">${W.peut('personnes') ? '<a class="btn small primary" href="#personnes" id="webPersLink">Personnes et rôles ›</a>' : ''}${W.peut('journal') ? `<a class="btn small" href="#propositions" id="webPropLink">Propositions${W.payload && W.payload.attente && W.payload.attente.length ? ' · ' + W.payload.attente.length + ' en attente' : ''} ›</a><a class="btn small" href="#journal" id="webJLink">Journal ›</a>` : ''}</div>` : ''}
-      <div class="row"><button class="btn small" type="button" data-act="webReload">Relire le Sheet maintenant</button>${W.email ? '<button class="btn small" type="button" data-act="webLogout">Se déconnecter</button>' : '<button class="btn small primary" type="button" data-act="webLogin">Se connecter</button>'}</div></section>`;
+      <div class="row"><button class="btn small" type="button" data-act="webReload">Relire le dépouillement maintenant</button>${W.payload ? '<a class="btn small" href="#excel" id="webXlLink">Excel : télécharger' + (W.peut('proposerCellule') ? ', réimporter' : '') + ' ›</a>' : ''}${W.email ? '<button class="btn small" type="button" data-act="webLogout">Se déconnecter</button>' : '<button class="btn small primary" type="button" data-act="webLogin">Se connecter</button>'}</div></section>`;
+    h += emailsHTML();
     h += `<section class="panel webpanel"><h2>Source : Google Sheets</h2><div class="form ro">
-      <div class="f"><span class="label">Sheet</span><span class="val">${esc((p.sheet && p.sheet.nom) || '?')}</span></div>
+      <div class="f"><span class="label">Dépouillement</span><span class="val">${esc((p.sheet && p.sheet.nom) || '?')}</span></div>
       <div class="f"><span class="label">Lu le</span><span class="val">${esc(luLabel())}</span></div>
       <div class="f"><span class="label">Épisodes</span><span class="val">${esc(rule)}${pr.nbEpisodes ? ' · ' + esc(pr.nbEpisodes) + ' épisodes' : ''}</span></div>
       ${pr.filigrane ? '<div class="f"><span class="label">Filigrane</span><span class="val">retiré des PDF à la lecture</span></div>' : ''}</div>
-      <p class="hint" style="margin:10px 0 0">L’app affiche ce qui est écrit dans le Sheet. Pour mettre à jour toute l’équipe : modifier le Sheet${W.peut('proposerCellule') ? ', ou proposer une modification depuis une séquence (✎)' : ''}. L’app relit le Sheet à chaque ouverture et toutes les 5 minutes.</p>
+      <p class="hint" style="margin:10px 0 0">L’app affiche ce qui est écrit dans le dépouillement. Pour mettre à jour toute l’équipe : modifier le dépouillement${W.peut('proposerCellule') ? ', ou ouvrir une séquence et appuyer sur Modifier (crayon bleu)' : ''}. L’app relit le dépouillement à chaque ouverture et toutes les 5 minutes.</p>
       <p class="hint" style="margin:6px 0 0">Photos du dépouillement : ${(p.photos || []).length ? (p.photos || []).length + ' dans le dossier VERSIONS du Drive (section « Version lue et photos du dépouillement » plus haut, bouton Comparer).' : 'aucune pour l’instant (une par nuit quand le dépouillement change).'}</p>
       ${W.peut('valider') ? '<div class="row"><button class="btn small" type="button" data-act="webPhoto" id="webPhotoBtn">Prendre une photo maintenant</button><span class="hint" id="webPhotoMsg"></span></div>' : ''}</section>`;
     const rows = sc.fichiers.map(f => {
@@ -372,28 +433,28 @@
       const dupe = (W.dupes || []).find(d => d.ignore === f.nom);
       return `<div class="li"><span class="label">${s && s.scenes.length ? esc(epName(s)) : '—'}</span><span><b>${esc(f.nom)}</b><br><span class="hint">${esc(st)}</span>${dupe ? `<br><span class="chip warn">Ignoré : même épisode que ${esc(dupe.garde)}</span>` : ''}${s && s.diag ? `<details><summary class="hint">Diagnostic de lecture (texte masqué)</summary><pre class="log" style="max-height:200px;overflow:auto;font-size:11px">${esc(s.diag.join('\n'))}</pre></details>` : ''}</span></div>`;
     }).join('');
-    h += `<section class="panel webpanel"><h2>Scénarios (PDF)</h2>${!sc.dossier ? '<p class="hint" style="margin:0">Dossier SCENARIOS introuvable à côté du Sheet (ou dossier indiqué dans PARAMETRES).</p>' : rows ? `<div class="list">${rows}</div>` : '<p class="hint" style="margin:0">Aucun PDF dans le dossier ' + esc(sc.nom || 'SCENARIOS') + '.</p>'}
+    h += `<section class="panel webpanel"><h2>Scénarios (PDF)</h2>${!sc.dossier ? '<p class="hint" style="margin:0">Dossier SCENARIOS introuvable à côté du dépouillement (ou dossier indiqué dans PARAMETRES).</p>' : rows ? `<div class="list">${rows}</div>` : '<p class="hint" style="margin:0">Aucun PDF dans le dossier ' + esc(sc.nom || 'SCENARIOS') + '.</p>'}
       <p class="hint" style="margin:10px 0 0">Un PDF par épisode dans le dossier SCENARIOS. Chaque PDF est lu une fois${W.role === 'administrateur' ? ' ; ta lecture est gardée sur le Drive pour toute l’équipe' : ''}.</p></section>`;
     h += `<section class="panel webpanel"><h2>Sur cet appareil</h2><p class="hint" style="margin:0 0 10px">Une copie du dépouillement est gardée sur cet appareil pour s’afficher tout de suite. Elle est effacée si ton adresse est retirée de la liste.</p>
       <div class="row"><button class="btn small" type="button" data-act="webWipe">Effacer la copie de cet appareil</button><button class="btn small" type="button" data-act="webDiag">Copier le diagnostic</button><span class="hint" id="webDiagMsg"></span></div></section>`;
     return h;
   };
   const ROLE_TXT = {
-    lecteur: 'Lecteur : tu consultes tout (dépouillement, scénarios, décors, FDS). À venir : compléter les fiches décors et envoyer des remarques.',
-    contributeur: 'Contributeur : tu consultes tout, tu proposes des modifications du dépouillement (validées par un administrateur) et tu réponds directement dans les colonnes QUESTIONS.',
-    administrateur: 'Administrateur : tu consultes tout, tu modifies directement, tu valides les propositions, tu annules depuis le journal et tu gères les personnes. À venir : déposer scénarios et FDS.'
+    lecteur: 'Lecteur : tu consultes tout (dépouillement, scénarios, décors, FDS), tu poses des questions, tu complètes les fiches décors et tu envoies des remarques.',
+    contributeur: 'Contributeur : comme un lecteur, plus : tu proposes des modifications du dépouillement et des réponses aux questions (validées par un administrateur), et tu écris les notes des fiches décors.',
+    administrateur: 'Administrateur : tu consultes tout, tu modifies directement, tu réponds directement, tu valides les propositions, tu annules depuis le journal, tu déposes les FDS, tu modifies les informations du projet et tu gères les personnes.'
   };
 
   // ---------- écran « Personnes » (administrateurs) ----------
   // La liste vient de l'onglet UTILISATEURS, lue et modifiée par le script ; chaque changement est noté dans JOURNAL.
-  const PERS = { liste: null, proprio: '', lu: 0, busy: false, err: '', ok: '', form: { email: '', nom: '', role: '' }, edits: {} };
+  const PERS = { liste: null, proprio: '', lu: 0, busy: false, err: '', ok: '', form: { email: '', nom: '', role: '' }, edits: {}, demandes: [], demRole: {}, demNom: {} };
   W.pers = PERS;
   const rerender = () => { const A = W.app; if (A && ['personnes', 'projet', 'plus'].indexOf(A.view()) >= 0) A.render(); };
   async function chargerPersonnes(force) {
     if (!W.peut('personnes') || PERS.busy || !W.jeton) return;
     if (!force && PERS.liste && Date.now() - PERS.lu < 30000) return;
     PERS.busy = true; PERS.err = ''; rerender();
-    try { const rep = await call('personnes'); PERS.liste = rep.personnes; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); if (setWho(rep)) publish(); }
+    try { const rep = await call('personnes'); PERS.liste = rep.personnes; PERS.demandes = rep.demandes || []; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); if (setWho(rep)) publish(); }
     catch (e) { if (!refusal(e)) { PERS.err = e.code === 'REFUSE' ? 'Réservé aux administrateurs.' : 'Liste illisible : ' + e.message; if (e.code === 'REFUSE') refresh(true); } }
     finally { PERS.busy = false; rerender(); }
   }
@@ -402,8 +463,11 @@
     PERS.busy = true; PERS.err = ''; PERS.ok = ''; rerender();
     try {
       const rep = await call(action, extra);
-      PERS.liste = rep.personnes; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); PERS.ok = okMsg;
+      PERS.liste = rep.personnes; PERS.demandes = rep.demandes || PERS.demandes; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); PERS.ok = okMsg;
       if (action === 'ajouterPersonne') PERS.form = { email: '', nom: '', role: '' };
+      // jalon 4b : e-mail d'invitation envoyé par le script à chaque ajout
+      if (rep.invitation === 'envoyée') PERS.ok += ' E-mail d’invitation envoyé.';
+      else if (rep.invitation) PERS.ok += ' L’e-mail d’invitation n’a pas pu partir (quota Gmail du jour ?) : préviens-la toi-même.';
       delete PERS.edits[extra.email];
       if (setWho(rep)) { publish(); if (!W.peut('personnes')) PERS.ok += ' Tu n’es plus administrateur : cet écran ne t’est plus accessible.'; }
     } catch (e) { if (!refusal(e)) PERS.err = e.message; }
@@ -413,14 +477,14 @@
   W.personnesHTML = function () {
     const head = '<div class="view-title"><h1>Personnes</h1></div>';
     if (!W.peut('personnes')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2><p>Seul un administrateur peut ajouter des personnes ou changer les rôles. Demande à un administrateur si ton rôle doit changer.</p></div>';
-    if (!PERS.liste) { setTimeout(() => chargerPersonnes(false), 0); return head + `<div class="empty"><h2>${PERS.err ? 'Liste indisponible' : 'Lecture de la liste…'}</h2><p>${esc(PERS.err || 'Onglet UTILISATEURS du Sheet.')}</p>${PERS.err ? '<div class="tips"><button class="btn" type="button" data-act="webPReload">Réessayer</button></div>' : ''}</div>`; }
+    if (!PERS.liste) { setTimeout(() => chargerPersonnes(false), 0); return head + `<div class="empty"><h2>${PERS.err ? 'Liste indisponible' : 'Lecture de la liste…'}</h2><p>${esc(PERS.err || 'Onglet UTILISATEURS du dépouillement.')}</p>${PERS.err ? '<div class="tips"><button class="btn" type="button" data-act="webPReload">Réessayer</button></div>' : ''}</div>`; }
     const L = PERS.liste, F = PERS.form, dis = PERS.busy ? ' disabled' : '';
     const n = r => L.filter(p => p.role === r).length;
     const rows = L.map(p => {
       const moi = p.email === W.email, proprio = p.email === PERS.proprio;
       const val = PERS.edits[p.email] != null ? PERS.edits[p.email] : p.role;
       const lock = proprio || PERS.busy;
-      const lab = [moi ? '<span class="chip ink">toi</span>' : '', proprio ? '<span class="chip">propriétaire du Sheet</span>' : '', !p.role ? `<span class="chip warn">rôle illisible : « ${esc(p.roleEcrit || 'vide')} »</span>` : ''].join(' ');
+      const lab = [moi ? '<span class="chip ink">toi</span>' : '', proprio ? '<span class="chip">propriétaire du dépouillement</span>' : '', !p.role ? `<span class="chip warn">rôle illisible : « ${esc(p.roleEcrit || 'vide')} »</span>` : ''].join(' ');
       return `<div class="li pers" data-email="${esc(p.email)}"><span class="pwho"><b>${esc(p.nom || p.email)}</b>${p.nom ? `<br><span class="hint">${esc(p.email)}</span>` : ''}${lab.trim() ? '<br>' + lab : ''}</span>
         <span class="pact">${roleSelect('pr-' + p.ligne, val, `data-pemail="${esc(p.email)}" aria-label="Rôle de ${esc(p.email)}"${lock ? ' disabled' : ''}`)}
         ${!proprio && val && val !== p.role ? `<button class="btn small primary" type="button" data-act="webPSave" data-email="${esc(p.email)}"${dis}>Enregistrer</button>` : ''}
@@ -429,49 +493,65 @@
     return head + `<div class="grid2" style="grid-template-columns:1fr">
       <section class="panel webpanel"><h2>Ajouter une personne</h2>
         <div class="pform"><label><span class="label">Adresse e-mail Google</span><input id="pEmail" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(F.email)}" placeholder="prenom.nom@gmail.com"></label>
-        <label><span class="label">Nom (facultatif)</span><input id="pNom" autocomplete="off" value="${esc(F.nom)}"></label>
+        <label><span class="label">Prénom (facultatif, utilisé dans les e-mails)</span><input id="pNom" autocomplete="off" value="${esc(F.nom)}"></label>
         <label><span class="label">Rôle</span>${roleSelect('pRole', F.role)}</label></div>
-        <div class="row"><button class="btn primary" type="button" data-act="webPAdd" id="pAdd"${dis}>Ajouter</button>${PERS.busy ? '<span class="hint">Écriture dans le Sheet…</span>' : ''}</div>
+        <div class="row"><button class="btn primary" type="button" data-act="webPAdd" id="pAdd"${dis}>Ajouter</button>${PERS.busy ? '<span class="hint">Écriture dans le dépouillement…</span>' : ''}</div>
         ${PERS.err ? `<p class="log err" id="pErr" style="margin:10px 0 0">${esc(PERS.err)}</p>` : ''}${PERS.ok ? `<p class="log" id="pOk" style="margin:10px 0 0">${esc(PERS.ok)}</p>` : ''}
-        <p class="hint" style="margin:10px 0 0">La personne se connecte ensuite avec ce compte Google, sur l’adresse de l’app. Rien n’est envoyé par e-mail : préviens-la toi-même.</p></section>
+        <p class="hint" style="margin:10px 0 0">Un e-mail d’invitation lui est envoyé avec le lien de l’app (PARAMETRES › ADRESSE APP). Elle se connecte ensuite avec ce compte Google.</p></section>
+      ${demandesHTML()}
       <section class="panel webpanel"><h2>Liste · ${L.length} personne${L.length > 1 ? 's' : ''}</h2>
         <p class="hint" style="margin:0 0 10px">${n('administrateur')} administrateur${n('administrateur') > 1 ? 's' : ''} · ${n('contributeur')} contributeur${n('contributeur') > 1 ? 's' : ''} · ${n('lecteur')} lecteur${n('lecteur') > 1 ? 's' : ''}</p>
         <div class="list" id="pList">${rows}</div>
         <div class="row"><button class="btn small" type="button" data-act="webPReload"${dis}>Relire la liste</button></div>
-        <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du Sheet ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne. Le propriétaire du Sheet reste toujours administrateur, et il reste toujours au moins un administrateur.</p></section>
+        <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du dépouillement ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne. Le propriétaire du dépouillement reste toujours administrateur, et il reste toujours au moins un administrateur.</p></section>
       <section class="panel webpanel"><h2>Les trois rôles</h2><div class="form ro">
-        <div class="f"><span class="label">Lecteur</span><span class="val">Consulte tout. À venir : compléter les fiches décors, envoyer des remarques.</span></div>
-        <div class="f"><span class="label">Contributeur</span><span class="val">Comme lecteur, plus : proposer des modifications (cellules déco, contexte, date de tournage, ajout ou suppression de séquence), validées par un administrateur ; répondre directement dans les colonnes QUESTIONS ; commenter les propositions ; voir le journal. À venir : notes de fiches.</span></div>
-        <div class="f"><span class="label">Administrateur</span><span class="val">Tout, plus : modifier directement, valider / corriger / refuser les propositions, annuler depuis le journal, personnes et rôles. À venir : colonnes, dépôt des scénarios et FDS, projets.</span></div></div></section></div>`;
+        <div class="f"><span class="label">Lecteur</span><span class="val">Consulte tout, pose des questions, complète les fiches décors (sauf les notes), envoie des remarques.</span></div>
+        <div class="f"><span class="label">Contributeur</span><span class="val">Comme lecteur, plus : proposer des modifications (cellules déco, contexte, ajout ou suppression de séquence) et des réponses aux questions, validées par un administrateur ; notes des fiches décors ; commenter les propositions ; voir le journal. La date de tournage vient des FDS : personne ne la modifie dans l’app.</span></div>
+        <div class="f"><span class="label">Administrateur</span><span class="val">Tout, plus : modifier et répondre directement, valider / corriger / refuser les propositions, annuler depuis le journal, déposer les FDS, informations du projet, personnes et rôles. À venir : colonnes, dépôt des scénarios, projets.</span></div></div></section></div>`;
   };
+  // jalon 4b : demandes d'accès envoyées depuis l'écran de connexion (onglet DEMANDES du Sheet)
+  function demandesHTML() {
+    const D = PERS.demandes || [];
+    if (!D.length) return '';
+    const dis = PERS.busy ? ' disabled' : '';
+    return `<section class="panel webpanel" id="pDemandes"><h2>Demandes d’accès · ${D.length}</h2><div class="list">${D.map(d => `<div class="li pers" data-demande="${esc(d.email)}">
+        <span class="pwho"><b>${esc(d.email)}</b><br><span class="hint">Demande du ${esc(dateLongue(d.date) || d.date)}</span>${d.message ? `<br><span class="dmsg">« ${esc(d.message)} »</span>` : ''}</span>
+        <span class="pact"><input class="dnom" data-demnom="${esc(d.email)}" value="${esc(PERS.demNom[d.email] || '')}" placeholder="Prénom" aria-label="Prénom de ${esc(d.email)}" autocomplete="off"${dis}>
+        ${roleSelect('dr-' + d.ligne, PERS.demRole[d.email] || '', `data-demrole="${esc(d.email)}" aria-label="Rôle à donner à ${esc(d.email)}"${dis}`)}
+        <button class="btn small primary" type="button" data-act="webDAccepter" data-email="${esc(d.email)}"${dis}>Accepter</button>
+        <button class="btn small" type="button" data-act="webDRefuser" data-email="${esc(d.email)}"${dis}>Refuser</button></span></div>`).join('')}</div>
+      <p class="hint" style="margin:10px 0 0">Accepter ajoute la personne avec le rôle choisi et lui envoie l’e-mail d’invitation. Refuser n’envoie rien. Demandes notées dans l’onglet DEMANDES du dépouillement.</p></section>`;
+  }
   document.addEventListener('input', e => {
     const t = e.target;
     if (t.id === 'pEmail') PERS.form.email = t.value; else if (t.id === 'pNom') PERS.form.nom = t.value;
+    else if (t.dataset && t.dataset.demnom) PERS.demNom[t.dataset.demnom] = t.value;
   });
   document.addEventListener('change', e => {
     const t = e.target;
     if (t.id === 'pRole') PERS.form.role = t.value;
     else if (t.dataset && t.dataset.pemail) { PERS.edits[t.dataset.pemail] = t.value; PERS.ok = ''; rerender(); }
+    else if (t.dataset && t.dataset.demrole) PERS.demRole[t.dataset.demrole] = t.value;
   });
   // ---------- jalon 3 : propositions, file d'attente, journal ----------
   // Contributeur : propose (validé par un administrateur), répond directement dans les colonnes QUESTIONS.
   // Administrateur : écrit directement (ou met en file d'attente), valide / refuse / corrige, annule depuis le journal.
   // Le script vérifie tout (droits, conflits, limite) ; l'app n'affiche que ce qui est permis.
   const PROP = { open: null, text: '', motif: '', avant: '', vals: {}, busy: false, err: '', ok: '', okSeq: '', liste: null, limite: null, lu: 0, lerr: '',
-    edits: {}, raisons: {}, comments: {}, conflits: {}, armed: {}, msg: {}, journal: null, jerr: '', jlu: 0, jconf: {}, jarmed: {}, jmsg: '' };
+    edits: {}, lots: {}, comments: {}, conflits: {}, armed: {}, msg: {}, enCours: {}, journal: null, jerr: '', jlu: 0, jconf: {}, jarmed: {}, jmsg: '', jEnCours: {} };
   W.prop = PROP;
   const dep = () => lastSnap && lastSnap.dep;
   const seqColName = () => { const d = dep(); const c = d && d.columns.find(x => x.key === d.roles.seq); return c ? c.name : 'SEQUENCE'; };
   const seqText = s => { const d = dep(); return d && s.cells ? String(s.cells[d.roles.seq] || '').trim() : ''; };
-  // nature d'une colonne : contexte (rôle connu), date de tournage, question (réponse directe), cellule déco ; le numéro ne se propose pas
+  // nature d'une colonne : contexte (rôle connu), date de tournage (jamais modifiable : elle vient des FDS), cellule déco
+  // (colonnes QUESTIONS comprises) ; le numéro de séquence ne se modifie pas
   function champ(c) {
     const d = dep(); if (!d || c.key === d.roles.seq) return null;
-    if (/question/i.test(c.name)) return 'question';
     if (c.role === 'tournage') return 'tournage';
     return c.role ? 'contexte' : 'cellule';
   }
-  const DROIT = { cellule: 'proposerCellule', contexte: 'proposerContexte', tournage: 'proposerDateTournage', question: 'repondreQuestion' };
-  const peutCol = c => { const k = champ(c); return !!k && W.peut(DROIT[k]); };
+  const DROIT = { cellule: 'proposerCellule', contexte: 'proposerContexte' };
+  const peutCol = c => { const k = champ(c); return !!k && !!DROIT[k] && W.peut(DROIT[k]); };
   const estAdmin = () => W.peut('valider');
   const attenteDe = seq => ((W.payload && W.payload.attente) || []).filter(a => a.seq === seq);
   const seqOf = label => { const A = W.app && W.app.seqs ? W.app.seqs() : []; return A.find(s => seqText(s) === label) || A.find(s => s.label === label); };
@@ -480,152 +560,225 @@
   const bloc = (t, cls) => `<div class="ptxt ${cls || ''}">${t ? esc(t) : '<span class="hint">(vide)</span>'}</div>`;
   const rerenderSeq = () => { const A = W.app; if (A && ['seq', 'propositions', 'journal', 'projet', 'plus'].indexOf(A.view()) >= 0) A.render(); };
 
-  // bouton ✎ à côté de chaque champ de la page séquence
+  // à côté du nom d'un champ (page séquence) : une proposition en attente est signalée (plus de crayon par champ au jalon 4)
   W.cellBtn = function (s, c) {
-    if (!s.cells || !peutCol(c)) return '';
-    const lab = champ(c) === 'question' ? 'Répondre' : estAdmin() ? 'Modifier' : 'Proposer une modification';
+    if (!s.cells || !dep()) return '';
     const att = attenteDe(seqText(s)).some(a => a.colonne === c.name.replace(/\s+/g, ' ').trim());
-    return `${att ? ' <span class="chip warn">proposition en attente</span>' : ''} <button class="btn small propbtn" type="button" data-act="webPropOpen" data-col="${esc(c.key)}" aria-label="${esc(lab + ' : ' + c.name)}" title="${esc(lab)}">✎</button>`;
+    return att ? ' <span class="chip warn">proposition en attente</span>' : '';
   };
-  // panneau sous le dépouillement de la page séquence
+  // sous le dépouillement de la page séquence : propositions en attente ; en mode Modifier, ajouter / supprimer la séquence
   W.seqHTML = function (s) {
     if (!s.cells || !dep()) return '';
-    const d = dep(), cols = d.columns.filter(peutCol), seq = seqText(s);
+    const d = dep(), seq = seqText(s);
     const peutSeq = W.peut('proposerSequence');
-    if (!cols.length && !peutSeq) return '';
-    const att = attenteDe(seq);
+    const att = attenteDe(seq).filter(a => a.type !== 'réponse à une question');
     const o = PROP.open && PROP.open.seq === s.id ? PROP.open : null;
+    const enMod = MOD && MOD.seq === s.id;
+    if (!att.length && !(PROP.ok && PROP.okSeq === s.id) && !o && !(enMod && peutSeq)) return '';
     let h = `<div class="propzone" id="propZone">`;
     if (att.length) h += `<p class="hint" style="margin:0 0 8px"><span class="chip warn">${att.length} en attente</span> ${att.map(a => esc(a.type === 'cellule' ? a.colonne : a.type) + ' (' + esc(a.email) + ')').join(' · ')} · <a href="#propositions">voir</a></p>`;
     if (PROP.ok && PROP.okSeq === s.id) h += `<p class="log" id="propOk" style="margin:0 0 8px">${esc(PROP.ok)}</p>`;
     if (!o) {
-      h += `<div class="row">${cols.length ? `<button class="btn small primary" type="button" data-act="webPropOpen" id="propOpen">${estAdmin() ? 'Modifier une cellule' : 'Proposer une modification'}</button>` : ''}
-        ${peutSeq ? `<button class="btn small" type="button" data-act="webPropAjout">${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après</button><button class="btn small" type="button" data-act="webPropSuppr">${estAdmin() ? 'Supprimer' : 'Proposer la suppression de'} cette séquence</button>` : ''}</div>`;
+      if (enMod && peutSeq) h += `<div class="row"><button class="btn small" type="button" data-act="webPropAjout">${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après</button><button class="btn small" type="button" data-act="webPropSuppr">${estAdmin() ? 'Supprimer' : 'Proposer la suppression de'} cette séquence</button></div>`;
       return h + '</div>';
     }
     const dis = PROP.busy ? ' disabled' : '';
     const err = PROP.err ? `<p class="log err" id="propErr" style="margin:8px 0 0">${esc(PROP.err)}</p>` : '';
     const motif = `<label class="pl"><span class="label">Motif (facultatif)</span><input id="propMotif" value="${esc(PROP.motif)}" placeholder="Pourquoi ce changement ?" autocomplete="off"></label>`;
-    const envoi = (lab1, lab2) => `<div class="row"><button class="btn primary" type="button" data-act="webPropSend" id="propSend"${dis}>${lab1}</button>${lab2 ? `<button class="btn" type="button" data-act="webPropSend" data-file="1" id="propQueue"${dis}>${lab2}</button>` : ''}<button class="btn" type="button" data-act="webPropClose"${dis}>Annuler</button>${PROP.busy ? '<span class="hint">Envoi au Sheet…</span>' : ''}</div>`;
-    if (o.mode === 'cellule') {
-      const c = d.columns.find(x => x.key === o.col) || cols[0];
-      const k = champ(c);
-      h += `<div class="propform"><h3>${k === 'question' ? 'Répondre' : estAdmin() ? 'Modifier' : 'Proposer une modification'} · Séq. ${esc(seq || s.label)}</h3>
-        <label class="pl"><span class="label">Colonne</span><select id="propCol"${dis}>${cols.map(x => `<option value="${esc(x.key)}"${x.key === c.key ? ' selected' : ''}>${esc(x.name)}${/question/i.test(x.name) ? ' (réponse directe)' : ''}</option>`).join('')}</select></label>
-        <div class="pl"><span class="label">Texte actuel dans le Sheet</span>${bloc(PROP.avant)}</div>
-        <label class="pl"><span class="label">${k === 'question' ? 'Texte de la cellule avec ta réponse' : 'Nouveau texte (écrit tel quel)'}</span><textarea id="propText" rows="4"${dis}>${esc(PROP.text)}</textarea></label>
-        ${k === 'question' ? '<p class="hint" style="margin:0">Colonne QUESTIONS : ta réponse est écrite tout de suite dans le Sheet, sans validation. Un administrateur peut l’annuler depuis le journal.</p>' : motif}
-        ${err}${k === 'question' ? envoi(estAdmin() ? 'Écrire dans le Sheet' : 'Écrire la réponse') : estAdmin() ? envoi('Écrire dans le Sheet', 'Mettre en file d’attente') : envoi('Envoyer la proposition')}
-        ${k !== 'question' && !estAdmin() ? '<p class="hint" style="margin:6px 0 0">Un administrateur validera, corrigera ou refusera. Rien n’est écrit dans le Sheet avant.</p>' : ''}</div>`;
-    } else if (o.mode === 'ajout') {
+    const envoi = lab1 => `<div class="row"><button class="btn primary" type="button" data-act="webPropSend" id="propSend"${dis}>${lab1}</button><button class="btn" type="button" data-act="webPropClose"${dis}>Annuler</button>${PROP.busy ? '<span class="hint">Envoi au dépouillement…</span>' : ''}</div>`;
+    if (o.mode === 'ajout') {
       h += `<div class="propform"><h3>${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après la séq. ${esc(seq || s.label)}</h3>
-        <p class="hint" style="margin:0">Remplis ce qui est connu ; le reste se complète ensuite. La ligne est insérée sans couleur de fond (à colorer dans le Sheet).</p>
-        <div class="pgrid">${d.columns.map(c => `<label class="pl"><span class="label">${esc(c.name)}${c.key === d.roles.seq ? ' *' : ''}</span><textarea rows="1" data-pv="${esc(c.key)}"${dis}>${esc(PROP.vals[c.key] || '')}</textarea></label>`).join('')}</div>
-        ${motif}${err}${estAdmin() ? envoi('Ajouter dans le Sheet', 'Mettre en file d’attente') : envoi('Envoyer la proposition')}</div>`;
+        <p class="hint" style="margin:0">Remplis ce qui est connu ; le reste se complète ensuite. La ligne est insérée sans couleur de fond (à colorer dans le dépouillement). La date de tournage vient des FDS.</p>
+        <div class="pgrid">${d.columns.filter(c => c.role !== 'tournage').map(c => `<label class="pl"><span class="label">${esc(c.name)}${c.key === d.roles.seq ? ' *' : ''}</span>${estSugg(c) ? `<input data-pv="${esc(c.key)}" list="sg-${esc(c.key)}" value="${esc(PROP.vals[c.key] || '')}" autocomplete="off"${dis}>${datalist(c)}${alerteHTML(c, PROP.vals[c.key] || '', `data-pvwarn="${esc(c.key)}"`)}` : `<textarea rows="1" data-pv="${esc(c.key)}"${dis}>${esc(PROP.vals[c.key] || '')}</textarea>`}</label>`).join('')}</div>
+        ${motif}${err}${estAdmin() ? envoi('Ajouter dans le dépouillement') : envoi('Envoyer la proposition')}</div>`;
     } else {
       const resume = d.columns.filter(c => s.cells[c.key]).map(c => c.name + ' : ' + s.cells[c.key]).join('\n');
       h += `<div class="propform"><h3>${estAdmin() ? 'Supprimer' : 'Proposer la suppression de'} la séq. ${esc(seq || s.label)}</h3>
-        <div class="pl"><span class="label">Ligne ${s.row || ''} du Sheet</span>${bloc(resume)}</div>${motif}${err}
-        ${estAdmin() ? envoi('Supprimer la ligne du Sheet', 'Mettre en file d’attente') : envoi('Envoyer la proposition')}</div>`;
+        <div class="pl"><span class="label">Ligne ${s.row || ''} du dépouillement</span>${bloc(resume)}</div>${motif}${err}
+        ${estAdmin() ? envoi('Supprimer la ligne du dépouillement') : envoi('Envoyer la proposition')}</div>`;
     }
     return h + '</div>';
   };
+  // ---------- vitesse (A + B) : la copie locale suit les écritures, sans relire tout le Sheet ----------
+  // B : le script renvoie la cellule ou la ligne écrite ; l'app corrige sa grille et republie.
+  // A : une écriture de cellule s'affiche tout de suite ; elle est retirée si le script refuse (conflit, erreur).
+  // Les appels partent un par un, dans l'ordre ; pas de relecture complète du Sheet tant qu'il en reste.
+  W.rev = 0; W.ecritures = 0; W.relireApres = false;
+  let chaine = Promise.resolve();
+  function enchainer(f) {
+    W.ecritures++; majEcritures();
+    const p = chaine.then(f, f);
+    chaine = p.catch(() => {}).then(() => {
+      if (--W.ecritures === 0) { majEcritures(); if (W.relireApres) { W.relireApres = false; refresh(true); } }
+    });
+    return p;
+  }
+  function majEcritures() {
+    if (W.ecritures > 0) setMsg('Enregistrement dans le dépouillement…' + (W.ecritures > 1 ? ' (' + W.ecritures + ')' : ''), 'busy');
+    else if (W.msgKind === 'busy' && /^Enregistrement/.test(W.msg)) setMsg('', '');
+  }
+  const grille = () => W.payload && W.payload.dep && W.payload.dep.valeurs;
+  const propre = t => String(t == null ? '' : t).replace(/\r/g, '').replace(/\s+$/, '').replace(/^\s*\n/, '');
+  const colIdx = key => Number(String(key).slice(1));
+  function lireCellule(ligne, col) { const g = grille(), r = g && g[ligne - 1]; return r && r[col] != null ? String(r[col]) : ''; }
+  // écrit dans la copie locale ; renvoie true si l'affichage change
+  function poserCellule(ligne, col, texte) {
+    const g = grille(); if (!g || !(ligne >= 1) || !(col >= 0)) return false;
+    while (g.length < ligne) g.push([]);
+    const r = g[ligne - 1]; while (r.length <= col) r.push('');
+    if (String(r[col]).trim() === String(texte).trim()) return false;
+    r[col] = texte; return true;
+  }
+  // fonds de couleur « ligne:colonne » (lignes comptées depuis 0) décalés après une insertion ou une suppression
+  function decalerFonds(idx, delta) {
+    const f = W.payload.dep.fonds; if (!f) return;
+    const out = {};
+    for (const k in f) {
+      const [r, i] = k.split(':').map(Number);
+      if (delta < 0 && r === idx) continue;
+      out[(r >= idx + (delta < 0 ? 1 : 0) ? r + delta : r) + ':' + i] = f[k];
+    }
+    W.payload.dep.fonds = out;
+  }
+  function majLocale() {
+    W.rev++;
+    put('projet', W.payload);
+    quandLibre(publish);
+  }
+  // ne pas redessiner l'écran sous les doigts de quelqu'un qui écrit (champ actif) : on attend qu'il en sorte
+  let enAttenteLibre = null;
+  function quandLibre(f) {
+    const a = document.activeElement;
+    if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { enAttenteLibre = null; return f(); }
+    const premier = !enAttenteLibre; enAttenteLibre = f;
+    if (premier) a.addEventListener('blur', () => setTimeout(() => { const g = enAttenteLibre; enAttenteLibre = null; if (g) quandLibre(g); }, 400), { once: true });
+  }
+  // B : applique ce que le script a écrit (cellule, ligne ajoutée, ligne supprimée)
+  function appliquer(rep) {
+    const g = grille(); if (!g || !rep) return false;
+    let change = false;
+    if (rep.cellule) change = poserCellule(rep.cellule.ligne, rep.cellule.col, rep.cellule.texte) || change;
+    if (rep.ligneAjoutee && rep.ligneAjoutee.valeurs) { const a = rep.ligneAjoutee.apres; g.splice(a, 0, rep.ligneAjoutee.valeurs.slice()); decalerFonds(a, 1); change = true; }
+    if (rep.ligneSupprimee) { const n = rep.ligneSupprimee; g.splice(n - 1, 1); decalerFonds(n - 1, -1); change = true; }
+    if (change) majLocale();
+    return !!(rep.cellule || rep.ligneAjoutee || rep.ligneSupprimee);
+  }
+  // A : affichage immédiat d'une cellule ; renvoie de quoi revenir en arrière
+  function essayer(ligne, col, texte) {
+    const avant = lireCellule(ligne, col);
+    if (poserCellule(ligne, col, texte)) majLocale();
+    return { ligne, col, avant, texte };
+  }
+  function revenir(e, actuel) {
+    if (!e) return;
+    // seulement si la cellule montre encore notre essai (une autre écriture a pu passer depuis)
+    if (String(lireCellule(e.ligne, e.col)).trim() !== String(e.texte).trim()) return;
+    if (poserCellule(e.ligne, e.col, actuel != null ? actuel : e.avant)) majLocale();
+  }
+  W.vitesse = { enchainer, appliquer, essayer, revenir };
+
   function ouvrir(s, mode, colKey) {
     const d = dep(); if (!d || !s) return;
     PROP.open = { seq: s.id, mode, col: colKey || '' }; PROP.err = ''; PROP.ok = ''; PROP.motif = ''; PROP.vals = {};
-    if (mode === 'cellule') {
-      const cols = d.columns.filter(peutCol);
-      const c = cols.find(x => x.key === colKey) || cols[0];
-      PROP.open.col = c ? c.key : '';
-      PROP.avant = c ? String(s.cells[c.key] || '') : ''; PROP.text = PROP.avant;
-    }
+    MOD = null;   // le formulaire d'ajout / suppression remplace le mode Modifier (un seul bouton d'envoi à l'écran)
     rerenderSeq();
-    setTimeout(() => { const el = document.getElementById(mode === 'cellule' ? 'propText' : mode === 'ajout' ? 'propZone' : 'propMotif'); if (el) { el.scrollIntoView({ block: 'center' }); if (el.focus && mode === 'cellule') el.focus(); } }, 0);
+    setTimeout(() => { const el = document.getElementById(mode === 'ajout' ? 'propZone' : 'propMotif'); if (el) el.scrollIntoView({ block: 'center' }); }, 0);
   }
   const seqCourante = () => { const A = W.app; if (!A || A.view() !== 'seq') return null; const h = (location.hash || '').slice(1); return (A.seqs() || []).find(s => s.hash === h) || null; };
-  async function envoyer(file) {
+  // ajout ou suppression d'une séquence (depuis le mode Modifier)
+  async function envoyer() {
     const s = seqCourante(), d = dep(), o = PROP.open;
     if (!s || !d || !o || PROP.busy) return;
-    const seq = seqText(s), base = { seqColonne: seqColName(), motif: PROP.motif, file: !!file };
+    const seq = seqText(s), base = { seqColonne: seqColName(), motif: PROP.motif };
     let extra;
-    if (o.mode === 'cellule') {
-      const c = d.columns.find(x => x.key === o.col); if (!c) return;
-      if (PROP.text.trim() === PROP.avant.trim()) { PROP.err = 'Le texte n’a pas changé.'; rerenderSeq(); return; }
-      extra = Object.assign(base, { type: 'cellule', seq, ligne: s.row, colonne: c.name, champ: champ(c) === 'question' ? 'cellule' : champ(c), avant: PROP.avant, texte: PROP.text });
-    } else if (o.mode === 'ajout') {
+    if (o.mode === 'ajout') {
       const valeurs = {};
-      d.columns.forEach(c => { if ((PROP.vals[c.key] || '').trim()) valeurs[c.name] = PROP.vals[c.key]; });
+      d.columns.forEach(c => { if (nettoyer(PROP.vals[c.key])) valeurs[c.name] = nettoyer(PROP.vals[c.key]); });
       if (!(PROP.vals[d.roles.seq] || '').trim()) { PROP.err = 'Indique le numéro de la nouvelle séquence.'; rerenderSeq(); return; }
       extra = Object.assign(base, { type: 'ajout', apres: seq, apresLigne: s.row, valeurs });
     } else extra = Object.assign(base, { type: 'suppression', seq, ligne: s.row });
     PROP.busy = true; PROP.err = ''; rerenderSeq();
     try {
-      const rep = await call('proposer', extra);
+      const rep = await enchainer(() => call('proposer', extra));
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      PROP.ok = rep.fait === 'ecrit' ? (o.mode === 'ajout' ? 'Séquence ajoutée dans le Sheet.' : o.mode === 'suppression' ? 'Séquence supprimée du Sheet.' : 'Écrit dans le Sheet. Noté dans le journal.')
+      PROP.ok = rep.fait === 'ecrit' ? (o.mode === 'ajout' ? 'Séquence ajoutée dans le dépouillement.' : 'Séquence supprimée du dépouillement.')
         : 'Proposition envoyée : un administrateur va la valider. Suivi dans Propositions.';
-      PROP.okSeq = s.id; PROP.open = null; PROP.liste = null;
-      if (rep.fait === 'ecrit') refresh(true);
+      PROP.okSeq = s.id; PROP.open = null; PROP.liste = null; MOD = null;
+      if (rep.fait === 'ecrit' && !appliquer(rep)) refresh(true);   // ancien script : relecture complète
     } catch (e) {
-      if (!refusal(e)) {
-        PROP.err = e.message;
-        if (e.code === 'CONFLIT' && e.rep && e.rep.actuel != null) { PROP.avant = e.rep.actuel; PROP.err += ' Texte actuel affiché ci-dessus ; ta saisie est gardée. Renvoie si elle est toujours juste.'; refresh(true); }
-      }
+      if (!refusal(e)) PROP.err = e.message;
     } finally { PROP.busy = false; rerenderSeq(); }
   }
-
   // écran Propositions (#propositions)
   async function chargerPropositions(force) {
     if (!W.peut('journal') || PROP.lbusy || !W.jeton) return;
     if (!force && PROP.liste && Date.now() - PROP.lu < 20000) return;
     PROP.lbusy = true; PROP.lerr = '';
-    try { const rep = await call('propositions'); PROP.liste = rep.propositions; PROP.limite = rep.limite; PROP.lu = Date.now(); if (setWho(rep)) publish(); majAttente(); }
+    try { await chaine; const rep = await call('propositions'); PROP.liste = rep.propositions; PROP.limite = rep.limite; PROP.lu = Date.now(); if (setWho(rep)) publish(); majAttente(); }
     catch (e) { if (!refusal(e)) PROP.lerr = e.message; }
     finally { PROP.lbusy = false; rerenderSeq(); }
   }
   function majAttente() {
     if (!W.payload || !PROP.liste) return;
-    W.payload.attente = PROP.liste.filter(p => p.statut === 'en attente').map(p => ({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email }));
+    W.payload.attente = PROP.liste.filter(p => p.statut === 'en attente').map(p => ({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email, question: p.donnees && p.donnees.question }));
     renderMsg();
   }
   async function agir(action, extra, id) {
-    if (PROP.busy) return;
-    PROP.busy = true; PROP.msg[id] = ''; rerenderSeq();
+    if (PROP.enCours[id]) return;
+    const p = PROP.liste && PROP.liste.find(x => x.id === id);
+    let ess = null, ancien = null;
+    // A : une validation de cellule s'affiche tout de suite (carte « validée », texte dans la séquence)
+    if (action === 'decider' && extra.decision === 'valider' && p && p.type === 'cellule') {
+      const d = dep(), c = d && d.columns.find(x => P.fold(x.name).trim() === P.fold(p.colonne).trim());
+      const ligne = (d && d.rows.find(r => String(r.cells[d.roles.seq] || '').trim() === p.seq) || {}).row;
+      if (c && ligne && (extra.force || !PROP.conflits[id])) ess = essayer(ligne, colIdx(c.key), propre(extra.texte != null ? extra.texte : p.texte));
+      ancien = p.statut; p.statut = 'validée';
+      if (W.payload && W.payload.attente) { W.payload.attente = W.payload.attente.filter(a => a.id !== id); renderMsg(); }
+    }
+    PROP.enCours[id] = 1; PROP.msg[id] = ess || ancien ? 'Validée ; enregistrement dans le dépouillement…' : ''; rerenderSeq();
     try {
-      const rep = await call(action, extra);
+      const rep = await enchainer(() => call(action, extra));
       if (rep.propositions) { PROP.liste = rep.propositions; PROP.lu = Date.now(); majAttente(); }
+      if (rep.questions && W.payload) { W.payload.questions = rep.questions; put('projet', W.payload); }
       delete PROP.conflits[id]; delete PROP.armed[id];
-      PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le Sheet.' : 'Validée : écrite dans le Sheet.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
+      PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le dépouillement.' : 'Validée : écrite dans le dépouillement.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
       if (rep.fait === 'commentee') PROP.comments[id] = '';
-      if (rep.fait === 'validee') refresh(true);
+      if (rep.fait === 'validee' && !appliquer(rep) && !ess) refresh(true);
     } catch (e) {
+      if (ancien && p) { p.statut = ancien; if (W.payload) W.payload.attente = (W.payload.attente || []).concat([{ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email }]); }
+      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
       if (!refusal(e)) {
         PROP.msg[id] = '⚠ ' + e.message;
         if (e.code === 'CONFLIT') PROP.conflits[id] = e.rep && e.rep.actuel != null ? e.rep.actuel : true;
         if (e.code === 'DEJA_DECIDE') chargerPropositions(true);
       }
-    } finally { PROP.busy = false; rerenderSeq(); }
+    } finally { delete PROP.enCours[id]; renderMsg(); quandLibre(rerenderSeq); }
   }
   const STAT = { 'en attente': 'warn', 'validée': 'ink', 'validée avec correction': 'ink', 'refusée': '', 'retirée': '' };
   function carte(p) {
-    const admin = estAdmin(), moi = p.email === W.email, att = p.statut === 'en attente', dis = PROP.busy ? ' disabled' : '';
+    const admin = estAdmin(), moi = p.email === W.email, att = p.statut === 'en attente', dis = PROP.enCours[p.id] ? ' disabled' : '';
     const conf = PROP.conflits[p.id] != null ? PROP.conflits[p.id] : p.conflit ? (p.actuel != null ? p.actuel : true) : null;
-    const quoi = p.type === 'cellule' ? esc(p.colonne) : esc(p.type);
+    const rq = p.type === 'réponse à une question', cel = p.type === 'cellule' || rq;
+    const quoi = p.type === 'cellule' ? esc(p.colonne) : rq ? 'Réponse à une question' : esc(p.type);
     let h = `<div class="pcard" data-pid="${esc(p.id)}"><div class="phead"><span>Séq. ${seqLink(p.seq)} · <b>${quoi}</b></span><span class="chip ${STAT[p.statut] || ''}">${esc(p.statut)}</span></div>
       <p class="hint" style="margin:4px 0 0">${esc(p.email)} · ${esc(quand(p.date))}${p.motif ? ' · motif : ' + esc(p.motif) : ''}${p.decidePar ? ' · décidé par ' + esc(p.decidePar) + (p.decideLe ? ' le ' + esc(quand(p.decideLe)) : '') : ''}</p>`;
-    if (p.type === 'cellule') {
-      h += `<div class="pcols"><div><span class="label">Avant (au moment de la proposition)</span>${bloc(p.avant)}</div><div><span class="label">Proposé</span>${bloc(p.texte, 'new')}</div></div>`;
+    if (rq) h += `<div><span class="label">Question</span>${bloc(p.question || p.colonne.replace(/^Question : /, ''))}</div>`;
+    const imp = p.donnees && p.donnees.import;
+    if (cel && imp && att && admin) {
+      // jalon 4b : réimport Excel, trois versions ; la version importée se corrige avant validation
+      h += `<div class="pcols p3"><div><span class="label">Téléchargée</span>${bloc(p.avant)}</div><div><span class="label">Importée</span>${bloc(p.texte, 'new')}</div><div><span class="label">Actuelle dans le dépouillement</span>${p.actuel != null ? bloc(p.actuel) : '<span class="hint">?</span>'}</div></div>`;
+    } else if (cel) {
+      h += `<div class="pcols"><div><span class="label">${rq ? 'Réponse actuelle' : imp ? 'Téléchargée' : 'Avant (au moment de la proposition)'}</span>${bloc(p.avant)}</div><div><span class="label">${rq ? 'Réponse proposée' : imp ? 'Importée' : 'Proposé'}</span>${bloc(p.texte, 'new')}</div></div>`;
       if (p.ecrit && p.ecrit !== p.texte) h += `<div><span class="label">Écrit après correction</span>${bloc(p.ecrit, 'new')}</div>`;
     } else h += `<div><span class="label">${p.type === 'ajout de séquence' ? esc(p.avant) : 'Ligne à supprimer'}</span>${bloc(p.type === 'ajout de séquence' ? p.texte : p.avant, p.type === 'ajout de séquence' ? 'new' : '')}</div>`;
-    if (att && conf != null) h += `<div class="ecartbox pconf" role="note"><b>⚠ Conflit</b> <span>${esc(p.conflit || 'Le Sheet a changé depuis la proposition.')}</span>${conf !== true ? `<span class="label" style="display:block;margin-top:6px">Texte actuel dans le Sheet</span>${bloc(conf)}` : ''}</div>`;
+    if (att && conf != null) h += `<div class="ecartbox pconf" role="note"><b>⚠ Conflit</b> <span>${esc(p.conflit || 'Le dépouillement a changé depuis la proposition.')}</span>${conf !== true ? `<span class="label" style="display:block;margin-top:6px">État actuel de la cellule</span>${bloc(conf)}` : ''}</div>`;
     if (p.commentaires) h += `<div class="pcom">${p.commentaires.split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>`;
     if (PROP.msg[p.id]) h += `<p class="log${/^⚠/.test(PROP.msg[p.id]) ? ' err' : ''}" style="margin:8px 0 0">${esc(PROP.msg[p.id])}</p>`;
     if (att && admin) {
       const val = PROP.edits[p.id] != null ? PROP.edits[p.id] : p.texte;
-      if (p.type === 'cellule') h += `<label class="pl"><span class="label">Texte à écrire (corrigeable)</span><textarea rows="3" data-pedit="${esc(p.id)}"${dis}>${esc(val)}</textarea></label>`;
-      h += `<label class="pl"><span class="label">Raison (facultatif, gardée dans les commentaires)</span><input data-praison="${esc(p.id)}" value="${esc(PROP.raisons[p.id] || '')}" autocomplete="off"></label>
-        <div class="row"><button class="btn primary" type="button" data-act="webPValider" data-id="${esc(p.id)}"${dis}>Valider</button>
+      if (cel) h += `<label class="pl"><span class="label">Texte à écrire (corrigeable)</span><textarea rows="3" data-pedit="${esc(p.id)}"${dis}>${esc(val)}</textarea></label>`;
+      h += `<div class="row"><button class="btn primary" type="button" data-act="webPValider" data-id="${esc(p.id)}"${dis}>Valider</button>
         ${conf != null ? `<button class="btn" type="button" data-act="webPForcer" data-id="${esc(p.id)}"${dis}>${PROP.armed[p.id] ? 'Confirmer : écrire quand même' : 'Valider quand même'}</button>` : ''}
         <button class="btn" type="button" data-act="webPRefuser" data-id="${esc(p.id)}"${dis}>Refuser</button></div>`;
     }
@@ -633,16 +786,61 @@
     if (att && W.peut('commenter')) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(PROP.comments[p.id] || '')}" placeholder="Commenter…" autocomplete="off"><button class="btn small" type="button" data-act="webPCommenter" data-id="${esc(p.id)}"${dis}>Commenter</button></div>`;
     return h + '</div>';
   }
+  // jalon 4b : les propositions d'un même réimport Excel sont regroupées (« Tout valider (sauf conflits) », « Tout refuser »)
+  function groupes(L) {
+    const out = [], vu = {};
+    L.forEach(p => {
+      const imp = p.donnees && p.donnees.import;
+      if (!imp) { out.push({ p }); return; }
+      if (!vu[imp]) { vu[imp] = { imp, liste: [] }; out.push(vu[imp]); }
+      vu[imp].liste.push(p);
+    });
+    return out;
+  }
+  function groupeImport(g) {
+    const p0 = g.liste[0], d = p0.donnees || {}, admin = estAdmin(), lot = PROP.lots[g.imp] || {};
+    const nConf = g.liste.filter(p => p.conflit || PROP.conflits[p.id] != null).length;
+    const dis = lot.busy ? ' disabled' : '';
+    return `<div class="pimport" data-imp="${esc(g.imp)}"><div class="phead"><span><b>Import de fichier</b>${d.fichier ? ' · ' + esc(d.fichier) : ''}</span><span class="chip warn">${g.liste.length} changement${g.liste.length > 1 ? 's' : ''}</span></div>
+      <p class="hint" style="margin:4px 0 0">${esc(nomCourt(p0.email))} · ${esc(quand(p0.date))}${d.telecharge ? ' · fichier téléchargé le ' + esc(quand(d.telecharge)) : ''}${p0.motif ? ' · motif : ' + esc(p0.motif) : ''}${nConf ? ` · <b>${nConf} conflit${nConf > 1 ? 's' : ''}</b>` : ''}</p>
+      ${lot.msg ? `<p class="log${/^⚠/.test(lot.msg) ? ' err' : ''}" style="margin:8px 0 0">${esc(lot.msg)}</p>` : ''}
+      ${admin ? `<div class="row"><button class="btn primary" type="button" data-act="webPLot" data-imp="${esc(g.imp)}" data-decision="valider"${dis}>Tout valider${nConf ? ' (sauf conflits)' : ''}</button><button class="btn" type="button" data-act="webPLot" data-imp="${esc(g.imp)}" data-decision="refuser"${dis}>Tout refuser</button>${lot.busy ? '<span class="hint">Écriture dans le dépouillement…</span>' : ''}</div>` : ''}
+      <details${g.liste.length <= 6 ? ' open' : ''}><summary class="hint">Voir ${g.liste.length > 1 ? 'les ' + g.liste.length + ' changements' : 'le changement'} (validables un par un)</summary><div class="plist">${g.liste.map(carte).join('')}</div></details></div>`;
+  }
+  const nomCourt = e => e || '?';
+  async function deciderLot(imp, decision) {
+    const L = (PROP.liste || []).filter(p => p.statut === 'en attente' && p.donnees && p.donnees.import === imp);
+    if (!L.length) return;
+    const ids = L.filter(p => decision === 'refuser' || !(p.conflit || PROP.conflits[p.id] != null)).map(p => p.id);
+    const lot = PROP.lots[imp] = { busy: true, msg: '' }; rerenderSeq();
+    let ok = 0, ko = 0;
+    try {
+      for (let i = 0; i < ids.length; i += 40) {
+        const part = ids.slice(i, i + 40), textes = {};
+        part.forEach(id => { if (PROP.edits[id] != null) textes[id] = PROP.edits[id]; });
+        lot.msg = (decision === 'valider' ? 'Validation' : 'Refus') + ' en cours : ' + Math.min(i + part.length, ids.length) + ' / ' + ids.length + '…'; rerenderSeq();
+        const rep = await enchainer(() => call('deciderLot', { ids: part, decision, textes }));
+        rep.resultats.forEach(r => { if (r.ok) ok++; else { ko++; if (r.code === 'CONFLIT') PROP.conflits[r.id] = true; } });
+        if (rep.propositions) { PROP.liste = rep.propositions; PROP.lu = Date.now(); majAttente(); }
+        if (rep.questions && W.payload) W.payload.questions = rep.questions;
+      }
+      const reste = L.length - ids.length + ko;
+      lot.msg = (decision === 'valider' ? ok + ' validée' + (ok > 1 ? 's' : '') + ' et écrite' + (ok > 1 ? 's' : '') + ' dans le dépouillement' : ok + ' refusée' + (ok > 1 ? 's' : '')) + (reste ? ' · ' + reste + ' en attente (conflit ou erreur : à voir une par une)' : '') + '.';
+      if (decision === 'valider' && ok) refresh(true);
+    } catch (e) { if (!refusal(e)) lot.msg = '⚠ ' + e.message; }
+    finally { lot.busy = false; PROP.lotMsg = lot.msg; renderMsg(); quandLibre(rerenderSeq); }
+  }
   W.propositionsHTML = function () {
     const head = '<div class="view-title"><h1>Propositions</h1><a class="btn small" href="#journal">Journal ›</a></div>';
     if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux contributeurs et administrateurs</h2><p>Les lecteurs consultent le dépouillement ; demande à un administrateur si tu dois proposer des modifications.</p></div>';
-    if (!PROP.liste) { setTimeout(() => chargerPropositions(false), 0); return head + `<div class="empty"><h2>${PROP.lerr ? 'Liste indisponible' : 'Lecture des propositions…'}</h2><p>${esc(PROP.lerr || 'Onglet SOUMISSIONS du Sheet.')}</p>${PROP.lerr ? '<div class="tips"><button class="btn" type="button" data-act="webPList">Réessayer</button></div>' : ''}</div>`; }
+    if (!PROP.liste) { setTimeout(() => chargerPropositions(false), 0); return head + `<div class="empty"><h2>${PROP.lerr ? 'Liste indisponible' : 'Lecture des propositions…'}</h2><p>${esc(PROP.lerr || 'Onglet SOUMISSIONS du dépouillement.')}</p>${PROP.lerr ? '<div class="tips"><button class="btn" type="button" data-act="webPList">Réessayer</button></div>' : ''}</div>`; }
     const L = PROP.liste, att = L.filter(p => p.statut === 'en attente'), faites = L.filter(p => p.statut !== 'en attente');
     const admin = estAdmin();
     return head + `<div class="grid2" style="grid-template-columns:1fr">
       <section class="panel webpanel"><h2>${admin ? 'À valider' : 'En attente'} · ${att.length}</h2>
-        ${att.length ? `<div class="plist" id="pAtt">${att.map(carte).join('')}</div>` : '<p class="hint" style="margin:0">Aucune proposition en attente.</p>'}
-        <div class="row"><button class="btn small" type="button" data-act="webPList"${PROP.busy ? ' disabled' : ''}>Relire</button><span class="hint">${admin ? 'Valider écrit le texte tel quel dans la cellule du Sheet et le note dans JOURNAL. Si la cellule a changé depuis la proposition, rien n’est écrit : un conflit s’affiche.' : 'Pour proposer : ouvre une séquence, bouton ✎ à côté d’un champ.' + (PROP.limite != null ? ' Limite : ' + PROP.limite + ' envois par jour.' : '')}</span></div></section>
+        ${PROP.lotMsg ? `<p class="log${/^⚠/.test(PROP.lotMsg) ? ' err' : ''}" id="pLotMsg" style="margin:0 0 10px">${esc(PROP.lotMsg)}</p>` : ''}
+        ${att.length ? `<div class="plist" id="pAtt">${groupes(att).map(g => g.imp ? groupeImport(g) : carte(g.p)).join('')}</div>` : '<p class="hint" style="margin:0">Aucune proposition en attente.</p>'}
+        <div class="row"><button class="btn small" type="button" data-act="webPList"${PROP.busy ? ' disabled' : ''}>Relire</button><span class="hint">${admin ? 'Valider écrit le texte tel quel dans la cellule du dépouillement et le note dans JOURNAL. Si la cellule a changé depuis la proposition, rien n’est écrit : un conflit s’affiche.' : 'Pour proposer : ouvre une séquence, bouton Modifier (crayon bleu).' + (PROP.limite != null ? ' Limite : ' + PROP.limite + ' envois par jour.' : '')}</span></div></section>
       <section class="panel webpanel"><h2>Décidées récemment</h2>${faites.length ? `<details${faites.length < 6 ? ' open' : ''}><summary class="hint">${faites.length} proposition${faites.length > 1 ? 's' : ''}</summary><div class="plist">${faites.slice(0, 60).map(carte).join('')}</div></details>` : '<p class="hint" style="margin:0">Rien pour l’instant.</p>'}</section></div>`;
   };
 
@@ -651,66 +849,90 @@
     if (!W.peut('journal') || PROP.jbusy || !W.jeton) return;
     if (!force && PROP.journal && Date.now() - PROP.jlu < 20000) return;
     PROP.jbusy = true; PROP.jerr = '';
-    try { const rep = await call('journal'); PROP.journal = rep.journal; PROP.jlu = Date.now(); }
+    try { await chaine; const rep = await call('journal'); PROP.journal = rep.journal; PROP.jlu = Date.now(); }
     catch (e) { if (!refusal(e)) PROP.jerr = e.message; }
     finally { PROP.jbusy = false; rerenderSeq(); }
   }
   async function annuler(n, force) {
-    if (PROP.busy) return;
-    PROP.busy = true; PROP.jmsg = ''; rerenderSeq();
-    try { const rep = await call('annuler', { n, seqColonne: seqColName(), force: !!force }); PROP.journal = rep.journal; PROP.jlu = Date.now(); delete PROP.jconf[n]; PROP.jmsg = 'Annulé : le texte d’avant est remis dans le Sheet.'; refresh(true); }
-    catch (e) { if (!refusal(e)) { PROP.jmsg = '⚠ ' + e.message; if (e.code === 'CONFLIT') PROP.jconf[n] = e.rep && e.rep.actuel != null ? e.rep.actuel : ''; } }
-    finally { PROP.busy = false; delete PROP.jarmed[n]; rerenderSeq(); }
+    if (PROP.jEnCours[n]) return;
+    const e0 = PROP.journal && PROP.journal.find(x => x.n === n);
+    let ess = null;
+    const surDep = !e0 || !e0.onglet || e0.onglet === 'DEPOUILLEMENT';
+    if (e0 && surDep && (force || PROP.jconf[n] == null)) {
+      const d = dep(), c = d && d.columns.find(x => P.fold(x.name).trim() === P.fold(e0.colonne || '').trim());
+      const ligne = d && (d.rows.find(r => String(r.cells[d.roles.seq] || '').trim() === String(e0.seq || '').trim()) || {}).row;
+      if (c && ligne) ess = essayer(ligne, colIdx(c.key), e0.avant || '');
+    }
+    PROP.jEnCours[n] = 1; PROP.jmsg = ess ? 'Texte d’avant affiché ; enregistrement dans le dépouillement…' : ''; rerenderSeq();
+    try {
+      const rep = await enchainer(() => call('annuler', { n, seqColonne: seqColName(), force: !!force }));
+      PROP.journal = rep.journal; PROP.jlu = Date.now(); delete PROP.jconf[n];
+      const act = e0 ? e0.action : '';
+      PROP.jmsg = act === 'question posée' ? 'Annulé : la question est retirée de l’onglet QUESTIONS.'
+        : act === 'séquence ajoutée' ? `Annulé : la séquence ${e0.seq} est retirée du dépouillement.`
+        : act === 'séquence supprimée' ? `Annulé : la séquence ${e0.seq} est remise dans le dépouillement, à sa place.`
+        : act === 'informations du projet' ? 'Annulé : les informations du projet reprennent leur texte d’avant.'
+        : 'Annulé : le texte d’avant est remis dans le dépouillement' + (e0 && e0.onglet && !surDep ? ' (onglet ' + e0.onglet + ')' : '') + '.';
+      // jalon 4b : fiches décors (onglet DECORS) et questions (onglet QUESTIONS) annulables aussi
+      if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
+      else if (rep.questions && W.payload) { W.payload.questions = rep.questions; majLocale(); }
+      else if (rep.parametres && W.payload) { W.payload.parametres = rep.parametres; majLocale(); }
+      else if (rep.ligneRetiree || rep.ligneRemise) { appliquer(rep); if (rep.ligneRemise) refresh(true); }   // séquence retirée ou remise tout de suite ; relecture pour les couleurs
+      else if (surDep && !appliquer(rep) && !ess) refresh(true);
+    }
+    catch (e) {
+      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
+      if (!refusal(e)) { PROP.jmsg = '⚠ ' + e.message; if (e.code === 'CONFLIT') PROP.jconf[n] = e.rep && e.rep.actuel != null ? e.rep.actuel : ''; }
+    }
+    finally { delete PROP.jEnCours[n]; delete PROP.jarmed[n]; renderMsg(); quandLibre(rerenderSeq); }
   }
   const court = t => t.length > 160 ? t.slice(0, 160) + '…' : t;
   W.journalHTML = function () {
     const head = '<div class="view-title"><h1>Journal</h1><a class="btn small" href="#propositions">Propositions ›</a></div>';
     if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux contributeurs et administrateurs</h2></div>';
-    if (!PROP.journal) { setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Journal indisponible' : 'Lecture du journal…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du Sheet.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
-    const dis = PROP.busy ? ' disabled' : '';
+    if (!PROP.journal) { setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Journal indisponible' : 'Lecture du journal…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du dépouillement.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
     const rows = PROP.journal.map(e => {
-      const conf = PROP.jconf[e.n];
+      const conf = PROP.jconf[e.n], dis = PROP.jEnCours[e.n] ? ' disabled' : '';
       return `<div class="li jrow" data-n="${e.n}"><span class="label">${esc(quand(e.date))}</span><span><b>${esc(e.action)}</b>${e.seq ? ' · séq. ' + seqLink(e.seq) : ''}${e.colonne && e.colonne[0] !== '(' ? ' · ' + esc(e.colonne) : ''} · <span class="hint">${esc(e.email)}</span>
         ${e.avant || e.apres ? `<br><span class="jdiff">${e.avant ? `<del>${esc(court(e.avant))}</del> ` : ''}${e.apres ? `<ins>${esc(court(e.apres))}</ins>` : ''}</span>` : ''}
         ${e.propose ? `<br><span class="hint">Texte proposé : ${esc(court(e.propose))}</span>` : ''}${e.annulePar ? `<br><span class="chip">annulé par ${esc(e.annulePar)}</span>` : ''}
-        ${conf != null ? `<br><span class="chip warn">Conflit</span> <span class="hint">La cellule contient maintenant : ${esc(court(conf || '(vide)'))}</span>` : ''}
+        ${conf != null ? `<br><span class="chip warn">Conflit</span> <span class="hint">${e.onglet && e.onglet !== 'DEPOUILLEMENT' ? 'Contient' : 'La cellule contient'} maintenant : ${esc(court(conf || '(vide)'))}</span>` : ''}
         ${e.annulable && estAdmin() ? `<span class="row"><button class="btn small" type="button" data-act="webJAnnuler" data-n="${e.n}"${dis}>${PROP.jarmed[e.n] ? 'Confirmer l’annulation' : 'Annuler'}</button>${conf != null ? `<button class="btn small" type="button" data-act="webJForcer" data-n="${e.n}"${dis}>Annuler quand même</button>` : ''}</span>` : ''}</span></div>`;
     }).join('');
     return head + `<section class="panel webpanel"><h2>${PROP.journal.length} dernières écritures</h2>
       ${PROP.jmsg ? `<p class="log${/^⚠/.test(PROP.jmsg) ? ' err' : ''}" id="jMsg" style="margin:0 0 10px">${esc(PROP.jmsg)}</p>` : ''}
       ${rows ? `<div class="list" id="jList">${rows}</div>` : '<p class="hint">Aucune écriture pour l’instant.</p>'}
-      <div class="row"><button class="btn small" type="button" data-act="webJList"${dis}>Relire</button></div>
-      <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du Sheet. ${estAdmin() ? 'Annuler remet le texte d’avant dans la cellule, si personne ne l’a modifiée depuis ; l’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture de cellule.'}</p></section>`;
+      <div class="row"><button class="btn small" type="button" data-act="webJList"${PROP.jbusy ? " disabled" : ""}>Relire</button></div>
+      <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du dépouillement. ${estAdmin() ? 'Annuler remet le texte d’avant (cellule du dépouillement, champ d’une fiche décor, réponse à une question, informations du projet) si personne ne l’a modifié depuis ; une question sans réponse est retirée ; une séquence ajoutée est retirée, une séquence supprimée revient à sa place avec ses couleurs. L’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture : cellule, séquence ajoutée ou supprimée, fiche décor, question, réponse ou informations du projet.'}</p></section>`;
   };
 
   document.addEventListener('input', e => {
     const t = e.target;
     if (t.id === 'propText') PROP.text = t.value;
     else if (t.id === 'propMotif') PROP.motif = t.value;
-    else if (t.dataset && t.dataset.pv) PROP.vals[t.dataset.pv] = t.value;
+    else if (t.dataset && t.dataset.pv) { PROP.vals[t.dataset.pv] = t.value; const c = dep() && dep().columns.find(x => x.key === t.dataset.pv); if (c && estSugg(c)) majAlerte(`[data-pvwarn="${CSS.escape(c.key)}"]`, c, t.value); }
     else if (t.dataset && t.dataset.pedit) PROP.edits[t.dataset.pedit] = t.value;
-    else if (t.dataset && t.dataset.praison) PROP.raisons[t.dataset.praison] = t.value;
     else if (t.dataset && t.dataset.pcom) PROP.comments[t.dataset.pcom] = t.value;
-  });
-  document.addEventListener('change', e => {
-    if (e.target.id === 'propCol') { const s = seqCourante(); if (s) ouvrir(s, 'cellule', e.target.value); }
   });
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act^="webP"],[data-act^="webJ"]'); if (!b) return;
     const a = b.dataset.act, id = b.dataset.id;
     const p = id && PROP.liste ? PROP.liste.find(x => x.id === id) : null;
-    if (a === 'webPropOpen') ouvrir(seqCourante(), 'cellule', b.dataset.col);
-    else if (a === 'webPropAjout') ouvrir(seqCourante(), 'ajout');
+    if (a === 'webPropAjout') ouvrir(seqCourante(), 'ajout');
     else if (a === 'webPropSuppr') ouvrir(seqCourante(), 'suppression');
     else if (a === 'webPropClose') { PROP.open = null; PROP.err = ''; rerenderSeq(); }
-    else if (a === 'webPropSend') envoyer(!!b.dataset.file);
-    else if (a === 'webPList') { PROP.msg = {}; chargerPropositions(true); }
-    else if (a === 'webPValider' && p) agir('decider', { id, decision: 'valider', texte: PROP.edits[id] != null ? PROP.edits[id] : undefined, raison: PROP.raisons[id] || '' }, id);
+    else if (a === 'webPropSend') envoyer();
+    else if (a === 'webPList') { PROP.msg = {}; PROP.lotMsg = ''; chargerPropositions(true); }
+    else if (a === 'webPValider' && p) agir('decider', { id, decision: 'valider', texte: PROP.edits[id] != null ? PROP.edits[id] : undefined }, id);
     else if (a === 'webPForcer' && p) {
       if (!PROP.armed[id]) { PROP.armed[id] = 1; rerenderSeq(); return; }
-      agir('decider', { id, decision: 'valider', force: true, texte: PROP.edits[id] != null ? PROP.edits[id] : undefined, raison: PROP.raisons[id] || '' }, id);
+      agir('decider', { id, decision: 'valider', force: true, texte: PROP.edits[id] != null ? PROP.edits[id] : undefined }, id);
     }
-    else if (a === 'webPRefuser' && p) agir('decider', { id, decision: 'refuser', raison: PROP.raisons[id] || '' }, id);
+    else if (a === 'webPRefuser' && p) agir('decider', { id, decision: 'refuser' }, id);
+    else if (a === 'webPLot') {
+      if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = b.dataset.decision === 'valider' ? 'Confirmer : tout valider' : 'Confirmer : tout refuser'; b.classList.add('primary'); return; }
+      deciderLot(b.dataset.imp, b.dataset.decision);
+    }
     else if (a === 'webPRetirer' && p) agir('retirerProposition', { id }, id);
     else if (a === 'webPCommenter' && p) { if ((PROP.comments[id] || '').trim()) agir('commenterProposition', { id, texte: PROP.comments[id] }, id); }
     else if (a === 'webJList') { PROP.jmsg = ''; chargerJournal(true); }
@@ -749,6 +971,15 @@
       if (!f.role) { PERS.err = 'Choisis un rôle.'; rerender(); return; }
       changerPersonne('ajouterPersonne', { email, role: f.role, nom: f.nom.trim() }, email + ' ajouté(e) : ' + ROLE_LAB[f.role].toLowerCase() + '.');
     }
+    else if (a === 'webDAccepter') {
+      const em = b.dataset.email, r = PERS.demRole[em];
+      if (!r) { PERS.err = 'Choisis le rôle à donner à ' + em + '.'; rerender(); return; }
+      changerPersonne('accepterAcces', { email: em, role: r, nom: (PERS.demNom[em] || '').trim() }, em + ' ajouté(e) : ' + ROLE_LAB[r].toLowerCase() + '.');
+    }
+    else if (a === 'webDRefuser') {
+      if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Confirmer le refus'; b.classList.add('primary'); return; }
+      changerPersonne('refuserAcces', { email: b.dataset.email }, 'Demande de ' + b.dataset.email + ' refusée.');
+    }
     else if (a === 'webPSave') { const em = b.dataset.email, r = PERS.edits[em]; if (r) changerPersonne('modifierPersonne', { email: em, role: r }, em + ' est maintenant ' + ROLE_LAB[r].toLowerCase() + '.'); }
     else if (a === 'webPDel') {
       if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Confirmer le retrait'; b.classList.add('primary'); return; }
@@ -760,6 +991,821 @@
       (navigator.clipboard ? navigator.clipboard.writeText(t) : Promise.reject()).then(() => { if (m) m.textContent = 'Copié.'; }, () => { if (m) m.textContent = t; });
     }
   });
+
+  // =====================================================================================
+  // Jalon 4
+  // =====================================================================================
+  const toastQ = [];
+  function toast(t, kind) {
+    let el = document.getElementById('webToast');
+    if (!el) { el = document.createElement('div'); el.id = 'webToast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    el.className = 'webtoast ' + (kind || 'ok'); el.innerHTML = t; el.hidden = false;
+    clearTimeout(toastQ[0]); toastQ[0] = setTimeout(() => { el.hidden = true; }, 4000);
+  }
+  W.toast = toast;
+  const crayon = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
+
+  // ---------- page séquence : un seul bouton « Modifier » (maquettes M1 validées le 04/12/2026) ----------
+  // Tous les champs permis deviennent modifiables d'un coup ; rien n'est envoyé avant le bouton du bas.
+  // Administrateur : « Écrire dans le Sheet » (direct) ; contributeur : « Envoyer » (une proposition par champ).
+  // Tout part en un seul appel (proposerLot). DATE TOURNAGE et numéro de séquence : lecture seule.
+  let MOD = null;
+  W.mod = () => MOD;
+  const enModSeq = s => !!(MOD && s && s.cells && MOD.seq === s.id);
+  W.enModSeq = enModSeq;
+  W.enMod = (s, c) => enModSeq(s) && !!c;
+  const modCols = () => { const d = dep(); return d ? d.columns.filter(peutCol) : []; };
+  W.modBtn = function (s) {
+    if (!s || !s.cells || !modCols().length || enModSeq(s)) return '';
+    return `<button class="btn modbtn" type="button" data-act="webModOn" id="modOn" aria-label="Modifier cette séquence" title="Modifier">${crayon}</button>`;
+  };
+  function modOuvrir(s) {
+    if (!s || !s.cells) return;
+    const avant = {}; modCols().forEach(c => { avant[c.key] = String(s.cells[c.key] || ''); });
+    MOD = { seq: s.id, avant, vals: Object.assign({}, avant), motif: '', err: '', conflits: {} };
+    PROP.open = null; PROP.ok = '';
+    rerenderSeq();
+    setTimeout(() => { const t = document.querySelector('.deppanel textarea[data-mod]'); if (t) { t.closest('.deppanel').scrollIntoView({ block: 'start' }); } }, 0);
+  }
+  const modChanges = () => MOD ? Object.keys(MOD.vals).filter(k => nettoyer(MOD.vals[k]) !== nettoyer(MOD.avant[k])) : [];
+  W.modDD = function (s, c) {
+    if (!enModSeq(s)) return '';
+    const k = champ(c), d = dep();
+    const ro = (txt, note) => `<dt>${esc(c.name)}${note ? ` <span class="modnote">· ${note}</span>` : ''}</dt><dd class="modro">${txt ? esc(txt) : '<span class="hint">(vide)</span>'}</dd>`;
+    if (!k) return ro(s.cells[c.key], 'non modifiable ici');
+    if (k === 'tournage') return ro(s.cells[c.key], 'vient des FDS');
+    if (!peutCol(c)) return ro(s.cells[c.key], 'réservé aux administrateurs');
+    const v = MOD.vals[c.key] != null ? MOD.vals[c.key] : String(s.cells[c.key] || ''), av = MOD.avant[c.key] || '';
+    const ch = nettoyer(v) !== nettoyer(av), conf = MOD.conflits[c.key];
+    const rows = Math.min(8, Math.max(1, Math.ceil(v.length / 60), v.split('\n').length));
+    // jalon 4b : DÉCOR, SOUS-DÉCOR, EFFET, LIEU, RÉGION : noms déjà écrits proposés, nom proche signalé
+    const saisie = estSugg(c) && v.indexOf('\n') < 0 ? `<input class="modta" data-mod="${esc(c.key)}" list="sg-${esc(c.key)}" value="${esc(v)}" aria-label="${esc(c.name)}" autocomplete="off">${datalist(c)}${alerteHTML(c, v, `data-modwarn="${esc(c.key)}"`)}`
+      : `<textarea class="modta" data-mod="${esc(c.key)}" rows="${rows}" aria-label="${esc(c.name)}">${esc(v)}</textarea>`;
+    return `<dt>${esc(c.name)}<span class="modtag" data-modtag="${esc(c.key)}"${ch ? '' : ' hidden'}> · modifié</span>${conf ? ' <span class="chip warn">conflit</span>' : ''}</dt>
+      <dd class="moddd${d && c.key === d.roles.action ? ' act' : ''}">${saisie}
+      <div class="modavant" data-modavant="${esc(c.key)}"${ch ? '' : ' hidden'}>Avant : ${av ? esc(av) : '(vide)'}${!estAdmin() ? ' · sera proposé' : ''}</div></dd>`;
+  };
+  function modBarTxt() {
+    const n = modChanges().length;
+    return n ? n + (estAdmin() ? ' champ' + (n > 1 ? 's' : '') + ' modifié' + (n > 1 ? 's' : '') : ' proposition' + (n > 1 ? 's' : '')) : 'Aucun champ modifié';
+  }
+  W.modHead = function (s) {
+    if (!enModSeq(s)) return '';
+    return `<div class="modhead" role="note"><b>Mode Modifier · Séq. ${esc(seqText(s) || s.label)}</b> <span>${estAdmin() ? 'Tous les champs sont modifiables. Rien n’est écrit avant d’appuyer sur « Écrire dans le dépouillement ».' : 'Rien n’est envoyé avant « Envoyer ». Chaque champ modifié devient une proposition, validée par un administrateur.'}</span></div>
+      ${MOD.err ? `<p class="log err" id="modErr" style="margin:8px 0 0">${esc(MOD.err)}</p>` : ''}`;
+  };
+  W.modBar = function (s) {
+    if (!enModSeq(s)) return '';
+    return `<div class="modbar" id="modBar"><span class="modcount" id="modCount">${esc(modBarTxt())}</span>
+      <input id="modMotif" value="${esc(MOD.motif)}" placeholder="Motif (facultatif)" autocomplete="off" aria-label="Motif">
+      <span class="modbtns"><button class="btn" type="button" data-act="webModCancel">Annuler</button><button class="btn primary" type="button" data-act="webModSend" id="modSend">${estAdmin() ? 'Écrire dans le dépouillement' : 'Envoyer'}</button></span></div>`;
+  };
+  function modMaj(key) {
+    const ch = nettoyer(MOD.vals[key]) !== nettoyer(MOD.avant[key]);
+    const t = document.querySelector(`[data-modtag="${CSS.escape(key)}"]`), a = document.querySelector(`[data-modavant="${CSS.escape(key)}"]`);
+    if (t) t.hidden = !ch; if (a) a.hidden = !ch;
+    const c = dep() && dep().columns.find(x => x.key === key); if (c && estSugg(c)) majAlerte(`[data-modwarn="${CSS.escape(key)}"]`, c, MOD.vals[key]);
+    const n = document.getElementById('modCount'); if (n) n.textContent = modBarTxt();
+  }
+  async function modEnvoyer() {
+    const s = seqCourante(), d = dep();
+    if (!s || !d || !enModSeq(s)) return;
+    const keys = modChanges();
+    if (!keys.length) { MOD.err = 'Aucun champ modifié.'; rerenderSeq(); return; }
+    const seq = seqText(s), admin = estAdmin(), m = MOD;
+    const cols = keys.map(k => d.columns.find(c => c.key === k)).filter(Boolean);
+    const lot = cols.map(c => ({ type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: m.avant[c.key], texte: nettoyer(m.vals[c.key]), motif: m.motif }));
+    // A : affichage immédiat (admin) ; propositions comptées tout de suite (contributeur)
+    const ess = admin ? cols.map(c => essayer(s.row, colIdx(c.key), nettoyer(m.vals[c.key]))) : [];
+    const tmp = admin ? [] : cols.map((c, i) => ({ id: 'envoi-' + Date.now() + '-' + i, type: 'cellule', seq, colonne: c.name, email: W.email }));
+    if (tmp.length && W.payload) { W.payload.attente = (W.payload.attente || []).concat(tmp); }
+    MOD = null; PROP.ok = ''; rerenderSeq();
+    setMsg('Enregistrement dans le dépouillement… ' + cols.length + ' modification' + (cols.length > 1 ? 's' : '') + ' · Séq. ' + seq, 'busy');
+    let rep;
+    try {
+      rep = await enchainer(() => call('proposerLot', { lot }));
+    } catch (e) {
+      if (W.payload) W.payload.attente = (W.payload.attente || []).filter(x => tmp.indexOf(x) < 0);
+      ess.forEach(x => revenir(x, null));
+      if (refusal(e)) return;
+      MOD = Object.assign(m, { err: 'Le dépouillement ne répond pas (' + e.message + '). Ta modification n’a pas été écrite ; ta saisie est gardée. Réessaie.' });
+      renderMsg(); quandLibre(rerenderSeq); return;
+    }
+    if (setWho(rep)) publish();
+    if (W.payload && rep.attente) W.payload.attente = rep.attente;
+    const ok = [], ko = [];
+    rep.resultats.forEach((r, i) => {
+      const c = cols[i];
+      if (r.ok) { ok.push(c.name); if (r.cellule) appliquer({ cellule: r.cellule }); }
+      else { if (ess[i]) revenir(ess[i], r.code === 'CONFLIT' && r.actuel != null ? r.actuel : null); ko.push({ c, r }); }
+    });
+    if (ko.length) {
+      // le mode Modifier revient avec les champs refusés, saisie gardée, état actuel de la cellule en « Avant »
+      const vals = {}, avant = {};
+      modCols().forEach(c => { const cur = String((s.cells || {})[c.key] || ''); avant[c.key] = cur; vals[c.key] = cur; });
+      const conflits = {};
+      ko.forEach(({ c, r }) => { vals[c.key] = m.vals[c.key]; if (r.code === 'CONFLIT' && r.actuel != null) { avant[c.key] = r.actuel; conflits[c.key] = 1; } });
+      MOD = { seq: s.id, avant, vals, motif: m.motif, conflits, err: ko.map(({ c, r }) => c.name + ' : ' + r.message).join(' ') + (ko.some(x => x.r.code === 'CONFLIT') ? ' L’état actuel de la cellule est affiché sous « Avant » ; ta saisie est gardée.' : '') };
+    }
+    PROP.okSeq = s.id; PROP.liste = null;
+    renderMsg(); quandLibre(rerenderSeq);
+    if (ok.length) toast(admin ? `✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · noté dans le journal` : `✓ <b>Proposition${ok.length > 1 ? 's' : ''} envoyée${ok.length > 1 ? 's' : ''}</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · un administrateur va valider`, 'ok');
+  }
+
+  // ---------- questions : onglet QUESTIONS (une ligne par question) ----------
+  // Poser : tout le monde, sans validation. Répondre : contributeur = proposition validée par un admin, admin = direct.
+  const QCOLS = { ID: 'id', SEQUENCE: 'seq', QUESTION: 'question', POUR: 'pour', 'POSEE PAR': 'par', 'POSEE LE': 'le', REPONSE: 'reponse', 'REPONDU PAR': 'rpar', 'REPONDU LE': 'rle' };
+  function questions() {
+    const rows = (W.payload && W.payload.questions) || [];
+    if (!rows.length) return [];
+    const h = rows[0].map(x => P.fold(x).toUpperCase().replace(/\s+/g, ' ').trim());
+    return rows.slice(1).map((r, i) => { const o = { n: i + 2 }; h.forEach((k, j) => { if (QCOLS[k]) o[QCOLS[k]] = String(r[j] == null ? '' : r[j]).trim(); }); return o; })
+      .filter(q => q.id && q.question);
+  }
+  W.questions = questions;
+  const normSeq = t => String(t || '').toUpperCase().replace(/\s+/g, '');
+  const qDe = s => { const n = normSeq(seqText(s) || s.label); return questions().filter(q => normSeq(q.seq) === n); };
+  const pourTags = q => (q.pour || '').split(/[,;\/]+/).map(x => x.trim()).filter(Boolean).map(x => `<span class="qpour">${esc(P.fold(x).toUpperCase() === 'DECO' ? 'DÉCO' : x.toUpperCase())}</span>`).join('');
+  const qAttente = q => ((W.payload && W.payload.attente) || []).some(a => a.type === 'réponse à une question' && a.question === q.id);
+  function qItem(q, avecSeq) {
+    const s = avecSeq ? seqOf(q.seq) : null;
+    return `<div class="qitem ${q.reponse ? 'rep' : 'ouv'}" data-qid="${esc(q.id)}">
+      ${avecSeq ? `<div class="qseq">Séq. ${seqLink(q.seq)}${s ? ` <span class="hint">${esc([s.decor, s.sous, effLab(s)].filter(Boolean).join(' · '))}</span>` : ''}</div>` : ''}
+      <div class="qline">${pourTags(q)}<span class="qtxt">${esc(q.question)}</span>${!q.reponse && W.peut('repondreQuestion') ? `<button class="btn small" type="button" data-act="webQRep" data-id="${esc(q.id)}">Répondre</button>` : ''}</div>
+      <div class="qmeta hint">Posée par ${esc(q.par || '?')}${q.le ? ' · ' + esc(q.le) : ''}${qAttente(q) ? ' · <span class="chip warn">réponse en attente de validation</span>' : ''}</div>
+      ${q.reponse ? `<div class="qrep"><span class="label">Réponse · ${esc(q.rpar || '?')}${q.rle ? ' · ' + esc(q.rle) : ''}</span><div>${esc(q.reponse)}</div>${W.peut('valider') ? `<button class="btn small" type="button" data-act="webQRep" data-id="${esc(q.id)}">Modifier la réponse</button>` : ''}</div>` : ''}</div>`;
+  }
+  const effLab = s => [s.ie, s.mo].filter(Boolean).join(' · ');
+  W.questionsSeqHTML = function (s) {
+    if (!s || !W.payload) return '';
+    const L = qDe(s), ouv = L.filter(q => !q.reponse).length;
+    if (!L.length && !W.peut('poserQuestion')) return '';
+    return `<div class="qblock${enModSeq(s) ? ' enmod' : ''}" id="qBlock"><div class="qhead"><h3>Questions${L.length ? ` · ${ouv} ouverte${ouv > 1 ? 's' : ''} · ${L.length - ouv} répondue${L.length - ouv > 1 ? 's' : ''}` : ''}</h3>
+      ${W.peut('poserQuestion') ? '<button class="btn small" type="button" data-act="webQPoser" id="qPoser">+ Ajouter une question</button>' : ''}</div>
+      ${L.length ? L.map(q => qItem(q, false)).join('') : '<p class="hint" style="margin:0">Aucune question sur cette séquence.</p>'}
+      ${enModSeq(s) ? '<p class="hint" style="margin:6px 0 0">Questions et réponses ne passent pas par les boutons du bas : « + Ajouter » et « Répondre » ouvrent une fenêtre.</p>' : ''}</div>`;
+  };
+  // écran Questions : questions de l'onglet QUESTIONS (filtres), puis les colonnes QUESTIONS du dépouillement telles qu'écrites
+  const QF = { etat: 'ouvertes', pour: '' };
+  W.questionsHTML = function (ancien) {
+    const epSeqs = W.app && W.app.seqsEp ? W.app.seqsEp() : [];
+    const dansEp = q => { const s = seqOf(q.seq); return !s || !epSeqs.length || epSeqs.indexOf(s) >= 0; };
+    const all = questions().filter(dansEp);
+    const pourDe = q => (q.pour || '').split(/[,;\/]+/).map(x => P.fold(x).trim().toUpperCase());
+    const n = f => all.filter(f).length;
+    const L = all.filter(q => (QF.etat === 'toutes' || (QF.etat === 'ouvertes' ? !q.reponse : !!q.reponse)) && (!QF.pour || pourDe(q).indexOf(QF.pour) >= 0));
+    const b = (k, v, lab) => `<button data-act="webQF" data-k="${k}" data-val="${v}" aria-pressed="${QF[k] === v}">${lab}</button>`;
+    let h = `<div class="view-title"><h1>Questions</h1><span class="hint num">${n(q => !q.reponse)} ouverte${n(q => !q.reponse) > 1 ? 's' : ''} · ${n(q => !!q.reponse)} répondue${n(q => !!q.reponse) > 1 ? 's' : ''}</span></div>
+      <div class="filters"><div class="seg" role="group" aria-label="État">${b('etat', 'toutes', 'Toutes · ' + all.length)}${b('etat', 'ouvertes', 'Ouvertes · ' + n(q => !q.reponse))}${b('etat', 'repondues', 'Répondues · ' + n(q => !!q.reponse))}</div>
+      <div class="seg" role="group" aria-label="Pour">${b('pour', '', 'Tout le monde')}${b('pour', 'MES', 'Pour la MES · ' + n(q => pourDe(q).indexOf('MES') >= 0))}${b('pour', 'DECO', 'Pour la DÉCO · ' + n(q => pourDe(q).indexOf('DECO') >= 0))}</div></div>`;
+    h += L.length ? `<div class="qlist" id="qList">${L.map(q => qItem(q, true)).join('')}</div>` : `<div class="empty"><h2>Aucune question ${QF.etat === 'repondues' ? 'répondue' : QF.etat === 'ouvertes' ? 'ouverte' : ''}</h2><p>${W.peut('poserQuestion') ? 'Pour poser une question : ouvre une séquence, « + Ajouter une question ».' : 'Les questions sont posées depuis la page d’une séquence.'}</p></div>`;
+    const d = dep();
+    if (d && d.columns.some(c => /question/i.test(c.name)) && typeof ancien === 'function') {
+      const t = ancien().replace(/<div class="view-title">.*?<\/div>/, '');
+      if (!/Aucune question ouverte|Pas de colonne/.test(t)) h += `<section class="qold"><h2 class="label">Colonnes QUESTIONS du dépouillement (telles qu’écrites)</h2>${t}</section>`;
+    }
+    return h;
+  };
+
+  // fenêtres « Poser une question » et « Répondre » (plein écran sur téléphone)
+  const QM = { mode: '', seq: '', id: '', texte: '', pour: { MES: false, DECO: false }, avant: '', busy: false, err: '' };
+  function modal(html) {
+    let bg = document.getElementById('webModal');
+    if (!bg) { bg = document.createElement('div'); bg.id = 'webModal'; bg.className = 'wmodalbg'; document.body.appendChild(bg); bg.addEventListener('click', e => { if (e.target === bg) fermerModal(); }); }
+    bg.hidden = !html; bg.innerHTML = html ? `<div class="wmodal" role="dialog" aria-modal="true">${html}</div>` : '';
+    document.body.classList.toggle('wmodal-open', !!html);
+  }
+  function fermerModal() { QM.mode = ''; CM.s = null; modal(''); }
+  function dessinerModal() {
+    if (!QM.mode) return modal('');
+    const s = seqOf(QM.seq), titre = `Séq. ${esc(QM.seq)}${s && s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}`;
+    const dis = QM.busy ? ' disabled' : '', err = QM.err ? `<p class="log err" id="qmErr">${esc(QM.err)}</p>` : '';
+    if (QM.mode === 'poser') {
+      modal(`<div class="wmhead"><div><b>Poser une question</b><span class="hint">${titre}</span></div><button class="wmx" type="button" data-act="webQClose" aria-label="Fermer">×</button></div>
+        <label class="pl"><span class="label">Question</span><textarea id="qmTexte" rows="4"${dis}>${esc(QM.texte)}</textarea></label>
+        <fieldset class="qmpour"><legend class="label">Question pour</legend><label><input type="checkbox" id="qmMes"${QM.pour.MES ? ' checked' : ''}${dis}> la MES</label><label><input type="checkbox" id="qmDeco"${QM.pour.DECO ? ' checked' : ''}${dis}> la DÉCO</label></fieldset>
+        <p class="hint">Envoyée tout de suite dans le dépouillement (onglet QUESTIONS), sans validation. Signée à ton nom.</p>${err}
+        <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la question'}</button></div>`);
+    } else {
+      const q = questions().find(x => x.id === QM.id) || {};
+      modal(`<div class="wmhead"><div><b>Répondre</b><span class="hint">${titre}</span></div><button class="wmx" type="button" data-act="webQClose" aria-label="Fermer">×</button></div>
+        <div class="qmq"><div>${pourTags(q)} <span class="hint">posée par ${esc(q.par || '?')}${q.le ? ' · ' + esc(q.le) : ''}</span></div><p>${esc(q.question || '')}</p></div>
+        ${QM.avant ? `<div class="pl"><span class="label">Réponse actuelle</span>${bloc(QM.avant)}</div>` : ''}
+        <label class="pl"><span class="label">Ta réponse</span><textarea id="qmTexte" rows="4"${dis}>${esc(QM.texte)}</textarea></label>
+        <p class="hint">${estAdmin() ? 'Tu es administrateur : ta réponse est écrite tout de suite dans le dépouillement, signée à ton nom.' : 'Tu es contributeur : ta réponse part aux administrateurs et s’affiche ici une fois validée.'}</p>${err}
+        <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la réponse'}</button></div>`);
+    }
+    if (!QM.busy) setTimeout(() => { const t = document.getElementById('qmTexte'); if (t && document.activeElement !== t) t.focus(); }, 30);
+  }
+  async function qEnvoyer() {
+    if (QM.busy) return;
+    const t = nettoyer(QM.texte);
+    if (!t) { QM.err = QM.mode === 'poser' ? 'Écris la question.' : 'Écris la réponse.'; return dessinerModal(); }
+    if (QM.mode === 'poser' && !QM.pour.MES && !QM.pour.DECO) { QM.err = 'Coche à qui s’adresse la question : la MES, la DÉCO ou les deux.'; return dessinerModal(); }
+    QM.busy = true; QM.err = ''; dessinerModal();
+    try {
+      const rep = await enchainer(() => QM.mode === 'poser' ? call('poserQuestion', { seq: QM.seq, question: t, pour: Object.keys(QM.pour).filter(k => QM.pour[k]) })
+        : call('repondreQuestion', { id: QM.id, reponse: t, avant: QM.avant }));
+      if (setWho(rep)) publish();
+      if (W.payload) { if (rep.questions) W.payload.questions = rep.questions; if (rep.attente) W.payload.attente = rep.attente; put('projet', W.payload); }
+      const mode = QM.mode; QM.busy = false; fermerModal(); renderMsg(); rerenderQ();
+      toast(mode === 'poser' ? '✓ <b>Question envoyée</b> · écrite dans l’onglet QUESTIONS' : rep.fait === 'ecrit' ? '✓ <b>Réponse écrite dans le dépouillement</b> · notée dans le journal' : '✓ <b>Réponse envoyée</b> · un administrateur va la valider');
+    } catch (e) {
+      QM.busy = false;
+      if (refusal(e)) { fermerModal(); return; }
+      QM.err = e.message;
+      if (e.code === 'CONFLIT' && e.rep) { QM.avant = e.rep.actuel || ''; }
+      dessinerModal();
+    }
+  }
+  const rerenderQ = () => { const A = W.app; if (A && ['seq', 'questions'].indexOf(A.view()) >= 0) quandLibre(() => A.render()); };
+
+  // ---------- onglet Projet : carte « Informations du projet » modifiable par un administrateur ----------
+  const INFO = { edit: false, titre: '', lignes: [], avant: null, busy: false, err: '' };
+  W.info = INFO;
+  W.infoHTML = function () {
+    const pr = params(), admin = W.peut('infosProjet');
+    if (INFO.edit && admin) {
+      const av = INFO.avant, chg = INFO.lignes.filter((l, i) => av.lignes[i] && (l.label !== av.lignes[i].label || l.value !== av.lignes[i].value)).length,
+        aj = Math.max(0, INFO.lignes.length - av.lignes.length), sup = Math.max(0, av.lignes.length - INFO.lignes.length) + INFO.lignes.filter(l => !l.label.trim()).length;
+      const bilan = [INFO.titre !== av.titre ? 'titre modifié' : '', chg ? chg + ' modifiée' + (chg > 1 ? 's' : '') : '', aj ? aj + ' ajoutée' + (aj > 1 ? 's' : '') : '', sup ? sup + ' retirée' + (sup > 1 ? 's' : '') : ''].filter(Boolean).join(', ');
+      const dis = INFO.busy ? ' disabled' : '';
+      return `<section class="panel webpanel infoedit" id="infoCard"><h2>Informations du projet · mode Modifier <span class="chip">Administrateurs seulement</span></h2>
+        <label class="pl"><span class="label">Titre</span><input id="infoTitre" value="${esc(INFO.titre)}"${dis}></label>
+        <div class="infohead"><span class="label">Intitulé</span><span class="label">Valeur</span></div>
+        <div id="infoLignes">${INFO.lignes.map((l, i) => `<div class="inforow"><input data-il="${i}" value="${esc(l.label)}" aria-label="Intitulé"${dis}><input data-iv="${i}" value="${esc(l.value)}" aria-label="Valeur de ${esc(l.label)}"${dis}><button class="btn small" type="button" data-act="webInfoDel" data-i="${i}" aria-label="Retirer la ligne"${dis}>×</button></div>`).join('')}</div>
+        <button class="btn small" type="button" data-act="webInfoAdd"${dis}>+ Ajouter une ligne</button>
+        <p class="hint" style="margin:10px 0 0">Écrit dans l’onglet PARAMETRES du dépouillement (colonnes A et B), noté dans le journal. Les réglages techniques (EPISODES, FILIGRANE, LIMITE ENVOIS…) ne sont pas dans cette carte.</p>
+        ${INFO.err ? `<p class="log err" id="infoErr" style="margin:8px 0 0">${esc(INFO.err)}</p>` : ''}
+        <div class="row"><span class="hint" id="infoBilan">${esc(bilan || 'Rien de modifié')}</span><span style="flex:1"></span><button class="btn" type="button" data-act="webInfoCancel"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webInfoSave" id="infoSave"${dis}>${INFO.busy ? 'Enregistrement…' : 'Enregistrer'}</button></div></section>`;
+    }
+    const fl = pr.fields.filter(f => f.value);
+    return `<section class="panel" id="infoCard"><h2>Informations${admin ? `<button class="btn modbtn" type="button" data-act="webInfoEdit" id="infoEdit" aria-label="Modifier les informations du projet" title="Modifier">${crayon}</button>` : ''}</h2>
+      ${pr.title || fl.length ? `<div class="form ro">${pr.title ? `<div class="f"><span class="label">Titre</span><span class="val"><b>${esc(pr.title)}</b></span></div>` : ''}${fl.map(f => `<div class="f"><span class="label">${esc(f.label)}</span><span class="val">${esc(f.value)}</span></div>`).join('')}</div>` : '<p class="hint">Les informations du projet n’ont pas encore été renseignées.</p>'}
+      ${INFO.ok ? `<p class="log" style="margin:8px 0 0">${esc(INFO.ok)}</p>` : ''}</section>`;
+  };
+  function infoOuvrir() {
+    const pr = params();
+    const lignes = pr.fields.map(f => ({ label: f.label, value: f.value }));
+    INFO.avant = { titre: pr.title || '', lignes: lignes.map(l => Object.assign({}, l)) };
+    Object.assign(INFO, { edit: true, titre: pr.title || '', lignes, err: '', ok: '' });
+    rerender();
+  }
+  async function infoEnregistrer() {
+    if (INFO.busy) return;
+    INFO.busy = true; INFO.err = ''; rerender();
+    try {
+      const rep = await enchainer(() => call('modifierInfos', { titre: INFO.titre, lignes: INFO.lignes.filter(l => l.label.trim()), avant: INFO.avant }));
+      if (W.payload && rep.parametres) { W.payload.parametres = rep.parametres; majLocale(); }
+      Object.assign(INFO, { edit: false, ok: '' });
+      toast('✓ <b>Informations du projet écrites dans le dépouillement</b> · notées dans le journal');
+    } catch (e) {
+      if (!refusal(e)) {
+        INFO.err = e.message;
+        if (e.code === 'CONFLIT' && e.rep && e.rep.parametres && W.payload) { W.payload.parametres = e.rep.parametres; majLocale(); const t = INFO.err; infoOuvrir(); INFO.err = t; }
+      }
+    } finally { INFO.busy = false; rerender(); }
+  }
+
+  // ---------- services du Drive pour les vues de la v4 : fiches décors, remarques, FDS ----------
+  // Les vues de l'outil (fiche décor, bulle de remarques, onglet FDS) appellent S.srv ; ici, S.srv passe par le script.
+  const FDS = { maj: {}, force: false, dossier: null, depot: '', busy: false };
+  W.fds = FDS;
+  const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  window.__loadPdf = () => loadPdf();
+  window.__server = {
+    available: () => true,
+    async listFDS() {
+      if (!W.jeton) throw new Error('Connecte-toi pour lire les FDS');
+      const rep = await call('listeFds', { force: FDS.force }); FDS.force = false;
+      FDS.dossier = rep.dossier; FDS.nom = rep.nom || 'FDS';
+      const files = (rep.files || []).map(f => { FDS.maj[f.id] = f.maj; return { id: f.id, name: f.name, updated: f.updated, url: f.url }; });
+      // lectures déjà gardées sur le Drive (une seule requête) pour celles que l'appareil n'a pas encore
+      const manque = (rep.files || []).filter(f => f.lu && !lsGet('fds:' + f.id + ':' + f.updated)).map(f => ({ id: f.id, maj: f.maj }));
+      let parsed = {};
+      if (manque.length) { try { parsed = (await call('fdsLues', { ids: manque })).lues || {}; } catch (e) { log('lectures de FDS : ' + e.message); } }
+      return { files, parsed };
+    },
+    async getFDS(id) { return (await call('fdsPdf', { id })).base64; },
+    async saveParsedFDS(id, updated, json) { if (W.peut('enregistrerLecture') && FDS.maj[id]) return call('enregistrerFds', { id, maj: FDS.maj[id], json }); },
+    async getDecors() { return decorInfo(); },
+    async saveDecor(key, fields, author, base) {
+      const parts = String(key).split(' | ');
+      const decor = fields._decor || parts[parts.length - 1].toUpperCase(), lieu = fields._ville != null ? fields._ville : parts.length > 1 ? parts[0].toUpperCase() : '';
+      const champs = {}; ['adresse', 'contact', 'acces', 'parking', 'horaires', 'notes'].forEach(k => { if (fields[k] != null) champs[k] = fields[k]; });
+      // jalon 4b : pas de contrôle de conflit, la dernière écriture l'emporte (chaque champ reste annulable depuis le journal)
+      const rep = await enchainer(() => call('ficheDecor', { decor, lieu, champs }));
+      if (W.payload && rep.decors) { W.payload.decors = rep.decors; put('projet', W.payload); }
+      return { ok: true, record: decorInfo()[key] || Object.assign({}, champs) };
+    },
+    async addRemark(who, about, msg) { return enchainer(() => call('remarque', { nom: who, concerne: about, message: msg })); }
+  };
+  // FDS : relire le Drive après « Actualiser » ; relecture après chaque lecture du Sheet
+  document.addEventListener('click', e => { if (e.target.closest('[data-act=fdsReload]')) FDS.force = true; }, true);
+  let fdsLance = 0;
+  function chargerFds() {
+    const A = W.app; if (!A || !A.loadFDS || !W.jeton) return;
+    if (Date.now() - fdsLance < 60000) return;
+    fdsLance = Date.now(); A.loadFDS();
+  }
+  W.fdsBtns = function () {
+    if (!W.peut('deposerFds')) return '';
+    return `<label class="btn small primary fdsdep" style="margin-left:8px"><input type="file" id="fdsFile" accept="application/pdf,.pdf" multiple hidden>+ Déposer une FDS</label>${FDS.depot ? `<span class="hint" id="fdsDepot" style="margin-left:8px">${esc(FDS.depot)}</span>` : ''}`;
+  };
+  W.fdsInfo = function () {
+    return `<p class="hint" style="margin:0 0 12px">Dossier ${esc(FDS.nom || 'FDS')} du Drive${FDS.dossier === false ? ' : introuvable à côté du dépouillement (créé au premier dépôt)' : ''}. Les PDF déposés dans ce dossier apparaissent ici tout seuls, rangés par date.</p>`;
+  };
+  async function deposerFds(files) {
+    for (const f of files) {
+      if (!/\.pdf$/i.test(f.name)) { FDS.depot = f.name + ' : seul un PDF peut être déposé.'; continue; }
+      FDS.depot = 'Envoi de ' + f.name + '…'; rerenderFds();
+      try {
+        const buf = new Uint8Array(await f.arrayBuffer()); let bin = '';
+        for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
+        await enchainer(() => call('deposerFds', { nom: f.name, base64: btoa(bin) }));
+        FDS.depot = f.name + ' déposée dans le dossier FDS.';
+        toast('✓ <b>FDS déposée</b> · ' + esc(f.name));
+      } catch (e) { if (!refusal(e)) FDS.depot = f.name + ' : ' + e.message; }
+    }
+    FDS.force = true; fdsLance = 0; chargerFds(); rerenderFds();
+  }
+  const rerenderFds = () => { const A = W.app; if (A && A.view() === 'fds') A.render(); };
+  document.addEventListener('change', e => { if (e.target.id === 'fdsFile' && e.target.files.length) deposerFds([...e.target.files]); });
+
+  // ---------- événements du jalon 4 ----------
+  document.addEventListener('input', e => {
+    const t = e.target;
+    if (t.dataset && t.dataset.mod != null && MOD) { MOD.vals[t.dataset.mod] = t.value; modMaj(t.dataset.mod); }
+    else if (t.id === 'modMotif' && MOD) MOD.motif = t.value;
+    else if (t.id === 'qmTexte') QM.texte = t.value;
+    else if (t.id === 'infoTitre') INFO.titre = t.value;
+    else if (t.dataset && t.dataset.il != null) { INFO.lignes[+t.dataset.il].label = t.value; }
+    else if (t.dataset && t.dataset.iv != null) { INFO.lignes[+t.dataset.iv].value = t.value; }
+  });
+  document.addEventListener('change', e => {
+    if (e.target.id === 'qmMes') QM.pour.MES = e.target.checked;
+    else if (e.target.id === 'qmDeco') QM.pour.DECO = e.target.checked;
+  });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && QM.mode && !QM.busy) fermerModal(); });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-act^="webMod"],[data-act^="webQ"],[data-act^="webInfo"]'); if (!b) return;
+    const a = b.dataset.act;
+    if (a === 'webModOn') modOuvrir(seqCourante());
+    else if (a === 'webModCancel') { MOD = null; PROP.open = null; rerenderSeq(); }
+    else if (a === 'webModSend') modEnvoyer();
+    else if (a === 'webQPoser') { const s = seqCourante(); if (!s) return; Object.assign(QM, { mode: 'poser', seq: seqText(s) || s.label, id: '', texte: '', pour: { MES: false, DECO: false }, avant: '', err: '' }); dessinerModal(); }
+    else if (a === 'webQRep') { const q = questions().find(x => x.id === b.dataset.id); if (!q) return; Object.assign(QM, { mode: 'repondre', seq: q.seq, id: q.id, texte: q.reponse || '', avant: q.reponse || '', err: '' }); dessinerModal(); }
+    else if (a === 'webQClose') { if (!QM.busy) fermerModal(); }
+    else if (a === 'webQEnvoyer') qEnvoyer();
+    else if (a === 'webQF') { QF[b.dataset.k] = b.dataset.val; const A = W.app; if (A) A.render(); }
+    else if (a === 'webInfoEdit') infoOuvrir();
+    else if (a === 'webInfoCancel') { INFO.edit = false; INFO.err = ''; rerender(); }
+    else if (a === 'webInfoAdd') { INFO.lignes.push({ label: '', value: '' }); rerender(); setTimeout(() => { const i = document.querySelector(`[data-il="${INFO.lignes.length - 1}"]`); if (i) i.focus(); }, 0); }
+    else if (a === 'webInfoDel') { INFO.lignes.splice(+b.dataset.i, 1); rerender(); }
+    else if (a === 'webInfoSave') infoEnregistrer();
+  });
+  // une autre séquence ouverte : le mode Modifier se ferme (rien n'a été envoyé)
+  window.addEventListener('hashchange', () => { if (MOD && !(seqCourante() && seqCourante().id === MOD.seq)) MOD = null; });
+
+  // =====================================================================================
+  // Jalon 4b
+  // =====================================================================================
+
+  // ---------- nettoyage des espaces (validé : partout, rien d'autre n'est corrigé) ----------
+  const nettoyer = t => propre(t).split('\n').map(l => l.replace(/[ \t ]+/g, ' ').trim()).join('\n').replace(/^\n+|\n+$/g, '');
+  W.nettoyer = nettoyer;
+
+  // ---------- suggestions et alerte « nom proche » : DÉCOR, SOUS-DÉCOR, EFFET, LIEU, RÉGION ----------
+  // Les noms déjà écrits dans le dépouillement sont proposés ; un nom proche d'un nom existant est signalé, jamais corrigé.
+  const SUGG_ROLES = ['decor', 'sousDecor', 'effet', 'ville', 'region'];
+  const estSugg = c => !!c && SUGG_ROLES.indexOf(c.role) >= 0;
+  const cleNom = t => P.fold(String(t || '')).toUpperCase().replace(/[^A-Z0-9]+/g, '');
+  let suggCache = { rev: -1, map: {} };
+  function valeursDe(c) {
+    const d = dep(); if (!d || !c) return [];
+    const k = (W.payload && W.payload.empreinte) + '.' + W.rev;
+    if (suggCache.rev !== k) suggCache = { rev: k, map: {} };
+    if (suggCache.map[c.key]) return suggCache.map[c.key];
+    const vu = {};
+    d.rows.forEach(r => { const v = nettoyer(r.cells && r.cells[c.key]); if (v && v.indexOf('\n') < 0) vu[v] = (vu[v] || 0) + 1; });
+    return (suggCache.map[c.key] = Object.keys(vu).sort((a, b) => a.localeCompare(b, 'fr')));
+  }
+  function distance(a, b, max) {
+    if (Math.abs(a.length - b.length) > max) return max + 1;
+    let prev = Array.from({ length: b.length + 1 }, (_, j) => j);
+    for (let i = 1; i <= a.length; i++) {
+      const cur = [i]; let best = i;
+      for (let j = 1; j <= b.length; j++) { cur[j] = Math.min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); best = Math.min(best, cur[j]); }
+      if (best > max) return max + 1;
+      prev = cur;
+    }
+    return prev[b.length];
+  }
+  function procheDe(c, v) {
+    const t = nettoyer(v); if (!t || !estSugg(c)) return null;
+    const vals = valeursDe(c); if (vals.indexOf(t) >= 0) return null;
+    const k = cleNom(t); if (!k) return null;
+    const meme = vals.find(x => cleNom(x) === k);
+    if (meme) return { type: 'autrement', val: meme };
+    const max = k.length >= 8 ? 2 : k.length >= 4 ? 1 : 0;
+    const pres = max ? vals.filter(x => distance(cleNom(x), k, max) <= max).slice(0, 3) : [];
+    return pres.length ? { type: 'proche', vals: pres } : null;
+  }
+  function alerteTexte(c, v) {
+    const p = procheDe(c, v); if (!p) return '';
+    return p.type === 'autrement' ? `⚠ Déjà écrit autrement dans le dépouillement : « ${esc(p.val)} ». Vérifie que c’est bien un autre ${esc(c.name.toLowerCase())}.`
+      : `⚠ Nom proche déjà utilisé : ${p.vals.map(x => '« ' + esc(x) + ' »').join(', ')}. Vérifie que ce n’est pas le même (rien n’est corrigé).`;
+  }
+  const alerteHTML = (c, v, attr) => `<div class="nomproche" ${attr}${alerteTexte(c, v) ? '' : ' hidden'}>${alerteTexte(c, v)}</div>`;
+  const datalist = c => `<datalist id="sg-${esc(c.key)}">${valeursDe(c).map(x => `<option value="${esc(x)}"></option>`).join('')}</datalist>`;
+  W.sugg = { estSugg, procheDe, valeursDe, alerteTexte };
+  function majAlerte(sel, c, v) { const el = document.querySelector(sel); if (!el) return; const t = alerteTexte(c, v); el.innerHTML = t; el.hidden = !t; }
+
+  // ---------- questions comptées : seulement l'onglet QUESTIONS (les colonnes du tableau restent visibles, non comptées) ----------
+  const qOuvertesDe = L => { const set = new Set((L || []).map(s => normSeq(seqText(s) || s.label))); return questions().filter(q => !q.reponse && set.has(normSeq(q.seq))); };
+  W.qOuvertes = L => qOuvertesDe(L).length;
+  W.plusQ = () => { const n = questions().filter(q => !q.reponse).length; return n ? n + ' question' + (n > 1 ? 's' : '') + ' ouverte' + (n > 1 ? 's' : '') + ' (onglet QUESTIONS)' : 'Questions et réponses (onglet QUESTIONS)'; };
+  W.needQ = function (seqs, colItems) {
+    const qs = qOuvertesDe(seqs);
+    let h = qs.length ? `<div class="needq"><h3>Questions ouvertes · ${qs.length}</h3><ul>${qs.map(q => `<li><span class="nt">${pourTags(q)} ${esc(q.question)}</span><span class="ns">${seqLink(q.seq)}</span></li>`).join('')}</ul></div>` : '';
+    if (colItems && colItems.length) h += `<details class="needqcol"><summary class="hint">Colonnes QUESTIONS du dépouillement, telles qu’écrites (non comptées) · ${colItems.length}</summary><ul>${colItems.join('')}</ul></details>`;
+    return h;
+  };
+
+  // ---------- fiche d'intervention : un PDF par décor dans le dossier FICHES INTERVENTION, nommé « LIEU - DÉCOR.pdf » ----------
+  const ficheCle = t => P.fold(String(t || '')).replace(/\.pdf$/i, '').replace(/\s*[-–—]\s*/g, ' - ').replace(/\s+/g, ' ').trim().toUpperCase();
+  W.fichesDe = d => {
+    const F = W.payload && W.payload.fiches; if (!F || !d) return null;
+    const cle = ficheCle((d.ville ? d.ville + ' - ' : '') + (d.name || d.decor || ''));
+    return { dossier: F.dossier, liste: (F.fichiers || []).filter(f => ficheCle(f.nom) === cle) };
+  };
+  W.interventionHTML = function (d) {
+    const r = W.fichesDe(d); if (!r) return '';
+    return `<div class="dfiche dinter"><span class="lt">Fiche d’intervention</span>${r.liste.length ? r.liste.map(f => `<button class="btn small" type="button" data-act="webFicheInt" data-id="${esc(f.id)}">${esc(f.nom)}</button>`).join('')
+      : `<span class="hint">Aucune fiche d’intervention${r.dossier ? '' : ' (pas de dossier FICHES INTERVENTION à côté du dépouillement)'}</span>`}</div>`;
+  };
+  async function ouvrirFiche(id) {
+    const w = window.open('', '_blank');
+    try { if (w) w.document.write('<p style="font-family:sans-serif">Chargement de la fiche d’intervention…</p>'); } catch (e) {}
+    try {
+      const rep = await call('ficheInterventionPdf', { id });
+      const bin = atob(rep.base64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+      const url = URL.createObjectURL(new Blob([u], { type: 'application/pdf' }));
+      if (w) w.location.href = url; else location.href = url;
+    } catch (e) { try { if (w) w.close(); } catch (x) {} if (!refusal(e)) toast('⚠ ' + esc(e.message), 'ko'); }
+  }
+
+  // ---------- crayon du tableau : « Demander une modification » (contributeur) / « Modifier une cellule » (admin, direct) ----------
+  const CM = { s: null, col: '', texte: '', motif: '', actuel: null, busy: false, err: '' };
+  W.cm = CM;
+  W.crayonTab = function (s) {
+    if (!s || !s.cells || !dep() || !modCols().length) return '';
+    const lab = (estAdmin() ? 'Modifier une cellule' : 'Demander une modification') + ' · séq. ' + s.label;
+    return `<button class="tabpen" type="button" data-act="webCrayon" data-h="${esc(s.hash)}" aria-label="${esc(lab)}" title="${esc(lab)}">${crayon}</button>`;
+  };
+  function crayonOuvrir(hash) {
+    const s = ((W.app && W.app.seqs()) || []).find(x => x.hash === hash); if (!s) return;
+    Object.assign(CM, { s, col: '', texte: '', motif: '', actuel: null, busy: false, err: '' });
+    dessinerCrayon();
+  }
+  function dessinerCrayon() {
+    const s = CM.s; if (!s) return modal('');
+    const cols = modCols(), c = cols.find(x => x.key === CM.col);
+    const actuel = CM.actuel != null ? CM.actuel : c ? String(s.cells[c.key] || '') : '';
+    const dis = CM.busy ? ' disabled' : '', admin = estAdmin();
+    const saisie = c && estSugg(c) ? `<input id="crTexte" list="sg-${esc(c.key)}" value="${esc(CM.texte)}" autocomplete="off"${dis}>${datalist(c)}` : `<textarea id="crTexte" rows="4"${dis}>${esc(CM.texte)}</textarea>`;
+    modal(`<div class="wmhead"><div><b>${admin ? 'Modifier une cellule' : 'Demander une modification'}</b><span class="hint">Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}</span></div><button class="wmx" type="button" data-act="webCrClose" aria-label="Fermer">×</button></div>
+      <label class="pl"><span class="label">Colonne</span><select id="crCol"${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      ${c ? `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>
+      <label class="pl"><span class="label">Nouveau texte</span>${saisie}</label>${alerteHTML(c, CM.texte, 'id="crWarn"')}` : ''}
+      <label class="pl"><span class="label">Motif (facultatif)</span><input id="crMotif" value="${esc(CM.motif)}" placeholder="Pourquoi ce changement ?" autocomplete="off"${dis}></label>
+      <p class="hint">${admin ? 'Tu es administrateur : le texte est écrit tout de suite dans le dépouillement, noté dans le journal.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS : elle ne se modifie pas.'}</p>
+      ${CM.err ? `<p class="log err" id="crErr">${esc(CM.err)}</p>` : ''}
+      <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`);
+  }
+  async function crayonEnvoyer() {
+    const s = CM.s, c = modCols().find(x => x.key === CM.col);
+    if (!s || CM.busy) return;
+    if (!c) { CM.err = 'Choisis la colonne à modifier.'; return dessinerCrayon(); }
+    const actuel = CM.actuel != null ? CM.actuel : String(s.cells[c.key] || ''), texte = nettoyer(CM.texte);
+    if (texte === nettoyer(actuel)) { CM.err = 'Le nouveau texte est identique à celui d’aujourd’hui.'; return dessinerCrayon(); }
+    CM.busy = true; CM.err = ''; dessinerCrayon();
+    const admin = estAdmin(), seq = seqText(s);
+    const ess = admin ? essayer(s.row, colIdx(c.key), texte) : null;
+    try {
+      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte, motif: CM.motif }));
+      if (setWho(rep)) publish();
+      if (W.payload && rep.attente) W.payload.attente = rep.attente;
+      CM.busy = false; CM.s = null; modal(''); renderMsg();
+      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(c.name)} · noté dans le journal`); }
+      else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
+    } catch (e) {
+      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
+      CM.busy = false;
+      if (refusal(e)) { CM.s = null; modal(''); return; }
+      CM.err = e.message;
+      if (e.code === 'CONFLIT' && e.rep && e.rep.actuel != null) { CM.actuel = e.rep.actuel; CM.err += ' Le texte d’aujourd’hui est mis à jour ; ta saisie est gardée.'; }
+      dessinerCrayon();
+    }
+  }
+  document.addEventListener('input', e => {
+    const t = e.target;
+    if (t.id === 'crTexte' && CM.s) { CM.texte = t.value; const c = modCols().find(x => x.key === CM.col); if (c) majAlerte('#crWarn', c, t.value); }
+    else if (t.id === 'crMotif') CM.motif = t.value;
+  });
+  document.addEventListener('change', e => {
+    if (e.target.id !== 'crCol' || !CM.s) return;
+    CM.col = e.target.value; CM.actuel = null; CM.err = '';
+    CM.texte = String(CM.s.cells[CM.col] || '');
+    dessinerCrayon();
+    setTimeout(() => { const t = document.getElementById('crTexte'); if (t) t.focus(); }, 30);
+  });
+
+  // ---------- « Mes e-mails » (onglet Projet) : chacun choisit les siens ----------
+  const EM = { prefs: null, quota: null, perdus: 0, busy: false, err: '', ok: '', form: null, lu: 0 };
+  W.em = EM;
+  async function chargerEmails(force) {
+    if (EM.busy || !W.jeton || !W.role) return;
+    if (!force && EM.prefs && Date.now() - EM.lu < 60000) return;
+    EM.busy = true;
+    try { const rep = await call('mesEmails'); EM.prefs = rep.emails; EM.quota = rep.quota; EM.perdus = rep.perdus || 0; EM.lu = Date.now(); EM.err = ''; }
+    catch (e) { if (!refusal(e)) EM.err = e.code === 'ACTION_INCONNUE' ? 'Le script Google n’est pas encore à jour (jalon 4b).' : e.message; }
+    finally { EM.busy = false; rerender(); }
+  }
+  function emailsHTML() {
+    if (!W.role) return '';
+    const titre = '<h2>Mes e-mails</h2>';
+    if (!EM.prefs) { if (!EM.err) setTimeout(() => chargerEmails(false), 0); return `<section class="panel webpanel" id="emPanel">${titre}<p class="hint" style="margin:0">${esc(EM.err || 'Lecture de tes choix…')}</p></section>`; }
+    const f = EM.form || EM.prefs, dis = EM.busy ? ' disabled' : '';
+    const radio = (v, lab, txt) => `<label class="emopt"><input type="radio" name="emAl" value="${v}"${f.alertes === v ? ' checked' : ''}${dis}><span><b>${lab}</b><span class="hint">${txt}</span></span></label>`;
+    const change = EM.form && (EM.form.recap !== EM.prefs.recap || EM.form.alertes !== EM.prefs.alertes);
+    return `<section class="panel webpanel" id="emPanel">${titre}
+      <label class="emopt"><input type="checkbox" id="emRecap"${f.recap ? ' checked' : ''}${dis}><span><b>Récap du matin</b><span class="hint">Vers 8 h : ce qui a changé depuis la veille${W.peut('valider') ? ', les propositions à valider' : ''} et les questions ouvertes. Rien ne part s’il n’y a rien de nouveau.</span></span></label>
+      <fieldset class="emal"><legend class="label">Alertes</legend>
+        ${radio('toutes', 'Toutes', 'Chaque nouveauté : propositions, modifications, questions, réponses, remarques, fiches décors (jamais tes propres actions).')}
+        ${radio('concerne', 'Seulement ce qui me concerne', 'Les réponses à tes questions, tes propositions validées ou refusées.')}
+        ${radio('aucune', 'Aucune', 'Pas d’alerte.')}</fieldset>
+      <p class="hint" style="margin:8px 0 0">Les alertes sont groupées : un e-mail part 10 minutes après la dernière nouveauté, au plus tard 30 minutes après la première. L’e-mail d’invitation (quand on t’ajoute à la liste) part toujours.${EM.prefs.defaut ? ' Tu as les choix par défaut de ton rôle.' : ''}</p>
+      ${W.peut('personnes') ? `<p class="hint" style="margin:6px 0 0">Pour changer les choix de quelqu’un d’autre : colonnes RECAP (OUI / NON) et ALERTES (TOUTES / ME CONCERNE / AUCUNE) de l’onglet UTILISATEURS du dépouillement ; case vide = choix par défaut du rôle.${EM.quota != null ? ` Quota Gmail : encore ${EM.quota} e-mail${EM.quota > 1 ? 's' : ''} possible${EM.quota > 1 ? 's' : ''} aujourd’hui.` : ''}${EM.perdus ? ` ⚠ ${EM.perdus} e-mail${EM.perdus > 1 ? 's' : ''} non envoyé${EM.perdus > 1 ? 's' : ''} aujourd’hui (quota atteint).` : ''}</p>` : ''}
+      ${EM.err ? `<p class="log err" id="emErr" style="margin:8px 0 0">${esc(EM.err)}</p>` : ''}${EM.ok ? `<p class="log" id="emOk" style="margin:8px 0 0">${esc(EM.ok)}</p>` : ''}
+      ${change ? `<div class="row"><button class="btn primary" type="button" data-act="webEmSave" id="emSave"${dis}>${EM.busy ? 'Enregistrement…' : 'Enregistrer mes choix'}</button><button class="btn" type="button" data-act="webEmCancel"${dis}>Annuler</button></div>` : ''}</section>`;
+  }
+  W.emailsHTML = emailsHTML;
+  async function emailsEnregistrer() {
+    if (EM.busy || !EM.form) return;
+    EM.busy = true; EM.err = ''; EM.ok = ''; rerender();
+    try { const rep = await call('mesEmails', { recap: EM.form.recap, alertes: EM.form.alertes }); EM.prefs = rep.emails; EM.form = null; EM.lu = Date.now(); EM.ok = 'Choix enregistrés (onglet UTILISATEURS du dépouillement).'; }
+    catch (e) { if (!refusal(e)) EM.err = e.message; }
+    finally { EM.busy = false; rerender(); }
+  }
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (t.id === 'emRecap' && EM.prefs) { EM.form = Object.assign({}, EM.form || EM.prefs, { recap: t.checked }); EM.ok = ''; rerender(); }
+    else if (t.name === 'emAl' && EM.prefs) { EM.form = Object.assign({}, EM.form || EM.prefs, { alertes: t.value }); EM.ok = ''; rerender(); }
+  });
+
+  // ---------- Excel : télécharger l'onglet DEPOUILLEMENT (tout le monde), réimporter un fichier modifié (contributeurs, admins) ----------
+  // Le fichier porte une feuille cachée APP_ORIGINE avec la version téléchargée : au réimport, l'app compare le fichier
+  // à cette version (pas au Sheet actuel), pour ne proposer que ce que la personne a vraiment changé.
+  const XL = { busy: false, err: '', ok: '', okIgn: [], fichier: '', analyse: null, coches: {}, motif: '' };
+  W.xl = XL;
+  const CRC = (() => { const t = new Uint32Array(256); for (let n = 0; n < 256; n++) { let c = n; for (let k = 0; k < 8; k++) c = c & 1 ? 0xEDB88320 ^ (c >>> 1) : c >>> 1; t[n] = c >>> 0; } return t; })();
+  const crc32 = u => { let c = 0xFFFFFFFF; for (let i = 0; i < u.length; i++) c = CRC[(c ^ u[i]) & 255] ^ (c >>> 8); return (c ^ 0xFFFFFFFF) >>> 0; };
+  function zipStocke(files) {
+    const enc = new TextEncoder(), parts = [], central = []; let off = 0;
+    const u16 = n => [n & 255, (n >>> 8) & 255], u32 = n => [n & 255, (n >>> 8) & 255, (n >>> 16) & 255, (n >>> 24) & 255];
+    for (const f of files) {
+      const nom = enc.encode(f.nom), d = typeof f.data === 'string' ? enc.encode(f.data) : f.data, crc = crc32(d);
+      const tete = new Uint8Array([0x50, 0x4b, 3, 4, ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(d.length), ...u32(d.length), ...u16(nom.length), ...u16(0)]);
+      parts.push(tete, nom, d);
+      central.push(new Uint8Array([0x50, 0x4b, 1, 2, ...u16(20), ...u16(20), ...u16(0x0800), ...u16(0), ...u16(0), ...u16(0x21), ...u32(crc), ...u32(d.length), ...u32(d.length), ...u16(nom.length), ...u16(0), ...u16(0), ...u16(0), ...u16(0), ...u32(0), ...u32(off)]), nom);
+      off += tete.length + nom.length + d.length;
+    }
+    const lc = central.reduce((a, x) => a + x.length, 0);
+    const fin = new Uint8Array([0x50, 0x4b, 5, 6, ...u16(0), ...u16(0), ...u16(files.length), ...u16(files.length), ...u32(lc), ...u32(off), ...u16(0)]);
+    return new Blob([...parts, ...central, fin], { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
+  }
+  const xesc = t => String(t == null ? '' : t).replace(/[\u0000-\u0008\u000B\u000C\u000E-\u001F￾￿]/g, '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  const lettre = i => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
+  const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
+  // grille (texte affiché), fonds {"ligne:colonne": "#rrggbb"}, ligne d'en-tête h ; toutes les cellules en texte (format @)
+  function fichierXlsx(grille, fonds, h, origine) {
+    const larg = grille.reduce((m, r) => Math.max(m, r.length), 0);
+    const coul = [...new Set(Object.values(fonds || {}).map(c => String(c).replace('#', '').toUpperCase()).filter(c => /^[0-9A-F]{6}$/.test(c)))];
+    const iCoul = {}; coul.forEach((c, i) => { iCoul[c] = i; });
+    const xf = (font, fill) => `<xf numFmtId="49" fontId="${font}" fillId="${fill}" borderId="0" xfId="0" applyNumberFormat="1" applyFont="1" applyFill="1" applyAlignment="1"><alignment wrapText="1" vertical="top"/></xf>`;
+    const styles = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><fonts count="2"><font><sz val="10"/><name val="Arial"/></font><font><b/><sz val="10"/><name val="Arial"/></font></fonts>`
+      + `<fills count="${2 + coul.length}"><fill><patternFill patternType="none"/></fill><fill><patternFill patternType="gray125"/></fill>${coul.map(c => `<fill><patternFill patternType="solid"><fgColor rgb="FF${c}"/><bgColor indexed="64"/></patternFill></fill>`).join('')}</fills>`
+      + `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders><cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>`
+      + `<cellXfs count="${3 + 2 * coul.length}"><xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>${xf(0, 0)}${xf(1, 0)}${coul.map((c, i) => xf(0, 2 + i) + xf(1, 2 + i)).join('')}</cellXfs>`
+      + `<cellStyles count="1"><cellStyle name="Normal" xfId="0" builtinId="0"/></cellStyles></styleSheet>`;
+    const style = (r, c) => { const k = fonds && fonds[r + ':' + c] ? String(fonds[r + ':' + c]).replace('#', '').toUpperCase() : ''; const tete = r <= h; return k in iCoul ? 3 + 2 * iCoul[k] + (tete ? 1 : 0) : tete ? 2 : 1; };
+    const largeurs = Array.from({ length: larg }, (_, c) => Math.max(8, Math.min(50, ...grille.slice(0, 200).map(r => String(r[c] == null ? '' : r[c]).split('\n').reduce((m, l) => Math.max(m, l.length), 0) + 2))));
+    let rows = '';
+    grille.forEach((r, i) => {
+      let cells = '';
+      for (let c = 0; c < larg; c++) {
+        const v = r[c] == null ? '' : String(r[c]), st = style(i, c);
+        if (!v && st === 1) continue;
+        cells += v ? `<c r="${lettre(c)}${i + 1}" s="${st}" t="inlineStr"><is><t xml:space="preserve">${xesc(v)}</t></is></c>` : `<c r="${lettre(c)}${i + 1}" s="${st}"/>`;
+      }
+      rows += `<row r="${i + 1}">${cells}</row>`;
+    });
+    const feuille = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet ${NS}><sheetViews><sheetView workbookViewId="0">${h >= 0 ? `<pane ySplit="${h + 1}" topLeftCell="A${h + 2}" activePane="bottomLeft" state="frozen"/>` : ''}</sheetView></sheetViews>`
+      + `<cols>${largeurs.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData></worksheet>`;
+    const json = JSON.stringify(origine), morceaux = [];
+    for (let i = 0; i < json.length; i += 30000) morceaux.push(json.slice(i, i + 30000));
+    const cachee = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet ${NS}><sheetData>${morceaux.map((m, i) => `<row r="${i + 1}"><c r="A${i + 1}" t="inlineStr"><is><t xml:space="preserve">${xesc(m)}</t></is></c></row>`).join('')}</sheetData></worksheet>`;
+    return zipStocke([
+      { nom: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/worksheets/sheet2.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/><Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/></Types>' },
+      { nom: '_rels/.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
+      { nom: 'xl/workbook.xml', data: `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<workbook ${NS}><bookViews><workbookView activeTab="0"/></bookViews><sheets><sheet name="DEPOUILLEMENT" sheetId="1" r:id="rId1"/><sheet name="APP_ORIGINE" sheetId="2" state="hidden" r:id="rId2"/></sheets></workbook>` },
+      { nom: 'xl/_rels/workbook.xml.rels', data: '<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/><Relationship Id="rId2" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet2.xml"/><Relationship Id="rId3" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/></Relationships>' },
+      { nom: 'xl/styles.xml', data: styles },
+      { nom: 'xl/worksheets/sheet1.xml', data: feuille },
+      { nom: 'xl/worksheets/sheet2.xml', data: cachee }]);
+  }
+  const ntx = v => String(v == null ? '' : v).replace(/\r/g, '').trim();
+  const cleCol = t => P.fold(ntx(t)).toUpperCase().replace(/\s+/g, ' ').trim();
+  const nomCol = t => ntx(t).replace(/\s+/g, ' ');
+  const ligneTete = (g, sc) => { const k = cleCol(sc); for (let r = 0; r < Math.min(g.length, 10); r++) if ((g[r] || []).some(x => cleCol(x) === k)) return r; return -1; };
+  function telechargerExcel() {
+    const p = W.payload; if (!p || !p.dep) return;
+    const grille = p.dep.valeurs, sc = seqColName(), h = ligneTete(grille, sc), maintenant = new Date();
+    const origine = { app: 'depouillement-deco', v: 1, telecharge: maintenant.toISOString(), sheet: (p.sheet && p.sheet.nom) || '', lu: p.lu, seqColonne: sc, grille };
+    const blob = fichierXlsx(grille, p.dep.fonds, h, origine);
+    const titre = (params().title || (p.sheet && p.sheet.nom) || 'Depouillement').replace(/[\\/:*?"<>|#%]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
+    const nom = 'Depouillement ' + titre + ' ' + maintenant.toISOString().slice(0, 10) + '.xlsx';
+    const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nom; document.body.appendChild(a); a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 4000);
+    log('Excel téléchargé : ' + nom);
+    toast('✓ <b>Excel téléchargé</b> · ' + esc(nom));
+  }
+  W.fichierXlsx = fichierXlsx;
+  let xlsxP = null;
+  function chargerSheetJs() {
+    if (window.XLSX) return Promise.resolve();
+    if (!xlsxP) xlsxP = new Promise((res, rej) => {
+      const s = document.createElement('script'); s.src = 'vendor/xlsx.full.min.js?v=' + APPV;
+      s.onload = () => res(); s.onerror = () => { xlsxP = null; rej(new Error('lecteur Excel indisponible')); };
+      document.head.appendChild(s);
+    });
+    return xlsxP;
+  }
+  // compare le fichier (grille F) à la version téléchargée (origine.grille), clé = n° de séquence, colonnes par leur titre
+  function comparer(origine, F) {
+    const p = W.payload, d = dep();
+    const O = origine && Array.isArray(origine.grille) ? origine.grille : p.dep.valeurs;
+    const sc = (origine && origine.seqColonne) || seqColName(), kSc = cleCol(sc);
+    const hO = ligneTete(O, sc), hF = ligneTete(F, sc);
+    if (hO < 0) return { err: 'Colonne « ' + sc + ' » introuvable dans la version téléchargée.' };
+    if (hF < 0) return { err: 'Colonne « ' + sc + ' » introuvable dans le fichier : la ligne des titres a-t-elle été modifiée ?' };
+    const ignores = [], cO = {}, cF = {};
+    O[hO].forEach((t, i) => { const k = cleCol(t); if (k && !(k in cO)) cO[k] = i; });
+    F[hF].forEach((t, i) => { const k = cleCol(t); if (!k) return; if (k in cF) ignores.push('Colonne « ' + nomCol(t) + ' » en double dans le fichier : seule la première est lue.'); else cF[k] = i; });
+    Object.keys(cF).forEach(k => { if (!(k in cO)) ignores.push('Colonne « ' + nomCol(F[hF][cF[k]]) + ' » inconnue (renommée ou ajoutée dans le fichier) : ignorée.'); });
+    Object.keys(cO).forEach(k => { if (!(k in cF)) ignores.push('Colonne « ' + nomCol(O[hO][cO[k]]) + ' » absente du fichier : rien n’est changé dans cette colonne.'); });
+    const communes = Object.keys(cO).filter(k => k in cF && k !== kSc);
+    const colDep = k => d ? d.columns.find(c => cleCol(c.name) === k) : null;
+    const estTourn = k => { const c = colDep(k); return !!c && c.role === 'tournage'; };
+    const lignesO = new Map(), lignesF = new Map(), ordreF = [], doublesF = new Set(), sansNumO = new Set();
+    for (let r = hO + 1; r < O.length; r++) { const s = ntx((O[r] || [])[cO[kSc]]); if (!s) { sansNumO.add(O[hO].map((t, i) => cleCol(t) in cF ? ntx((O[r] || [])[i]) : '').join('\u0001')); continue; } if (!lignesO.has(s)) lignesO.set(s, r); }
+    let sansNum = 0;
+    for (let r = hF + 1; r < F.length; r++) {
+      const row = F[r] || [], s = ntx(row[cF[kSc]]);
+      if (!s) {
+        // ligne sans numéro (CUT-TO…) : ignorée ; signalée seulement si elle n'existait pas telle quelle au téléchargement
+        if (row.some(x => ntx(x))) { const cle = O[hO].map(t => { const k = cleCol(t); return k in cF ? ntx(row[cF[k]]) : ''; }).join('\u0001'); if (!sansNumO.has(cle)) sansNum++; }
+        continue;
+      }
+      if (lignesF.has(s)) { if (!doublesF.has(s)) ignores.push('Séq. ' + s + ' en double dans le fichier : ignorée.'); doublesF.add(s); continue; }
+      lignesF.set(s, r); ordreF.push(s);
+    }
+    if (sansNum) ignores.push(sansNum + ' ligne' + (sansNum > 1 ? 's' : '') + ' sans numéro de séquence dans le fichier : ignorée' + (sansNum > 1 ? 's' : '') + ' (le numéro de séquence est la clé).');
+    const ch = [];
+    ordreF.forEach((s, idx) => {
+      if (doublesF.has(s)) return;
+      const rF = F[lignesF.get(s)] || [];
+      if (lignesO.has(s)) {
+        const rO = O[lignesO.get(s)] || [];
+        communes.forEach(k => {
+          const a = ntx(rO[cO[k]]), b = ntx(rF[cF[k]]);
+          if (a === b) return;
+          if (estTourn(k)) { ignores.push('Séq. ' + s + ' · ' + nomCol(O[hO][cO[k]]) + ' : la date de tournage vient des FDS, changement ignoré.'); return; }
+          const c = colDep(k);
+          ch.push({ type: 'cellule', seq: s, colonne: nomCol(O[hO][cO[k]]), champ: c && c.role ? 'contexte' : 'cellule', avant: a, texte: b });
+        });
+      } else {
+        const valeurs = {};
+        communes.forEach(k => { const v = ntx(rF[cF[k]]); if (!v) return; if (estTourn(k)) { ignores.push('Séq. ' + s + ' (ajoutée) · ' + nomCol(O[hO][cO[k]]) + ' : la date de tournage vient des FDS, ignorée.'); return; } valeurs[nomCol(O[hO][cO[k]])] = v; });
+        let apres = ''; for (let j = idx - 1; j >= 0; j--) if (!doublesF.has(ordreF[j])) { apres = ordreF[j]; break; }
+        ch.push({ type: 'ajout', seq: s, apres, valeurs });
+      }
+    });
+    for (const [s, r] of lignesO) if (!lignesF.has(s) && !doublesF.has(s)) {
+      const contenu = {};
+      O[hO].forEach((t, i) => { if (ntx(t)) contenu[nomCol(t)] = ntx((O[r] || [])[i]); });
+      ch.push({ type: 'suppression', seq: s, contenu });
+    }
+    return { changements: ch, ignores, seqColonne: sc, telecharge: origine ? origine.telecharge || '' : '', sansOrigine: !origine };
+  }
+  W.comparerExcel = comparer;
+  async function lireExcel(file) {
+    Object.assign(XL, { busy: true, err: '', ok: '', okIgn: [], analyse: null, coches: {}, fichier: file.name });
+    rerenderXl();
+    try {
+      await chargerSheetJs();
+      const wb = window.XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
+      const nom = wb.SheetNames.find(n => cleCol(n) === 'DEPOUILLEMENT') || wb.SheetNames.find(n => n !== 'APP_ORIGINE');
+      if (!nom) throw new Error('aucune feuille lisible dans ce fichier');
+      const F = window.XLSX.utils.sheet_to_json(wb.Sheets[nom], { header: 1, raw: false, defval: '', blankrows: true });
+      let origine = null;
+      if (wb.Sheets.APP_ORIGINE) {
+        const rows = window.XLSX.utils.sheet_to_json(wb.Sheets.APP_ORIGINE, { header: 1, raw: true, defval: '' });
+        try { origine = JSON.parse(rows.map(r => String(r[0] || '')).join('')); } catch (e) { origine = null; }
+      }
+      const a = comparer(origine, F);
+      if (a.err) throw new Error(a.err);
+      XL.analyse = a; a.changements.forEach((c, i) => { XL.coches[i] = true; });
+    } catch (e) { XL.err = 'Fichier illisible : ' + e.message; }
+    finally { XL.busy = false; rerenderXl(); }
+  }
+  async function envoyerExcel() {
+    const a = XL.analyse; if (!a || XL.busy) return;
+    const choisis = a.changements.filter((c, i) => XL.coches[i]);
+    if (!choisis.length) { XL.err = 'Aucun changement coché.'; return rerenderXl(); }
+    XL.busy = true; XL.err = ''; rerenderXl();
+    try {
+      const rep = await enchainer(() => call('importer', { fichier: XL.fichier, telecharge: a.telecharge, motif: nettoyer(XL.motif), seqColonne: a.seqColonne, changements: choisis }));
+      if (setWho(rep)) publish();
+      if (W.payload && rep.attente) W.payload.attente = rep.attente;
+      PROP.liste = null;
+      XL.ok = rep.n + ' changement' + (rep.n > 1 ? 's' : '') + ' envoyé' + (rep.n > 1 ? 's' : '') + ' en propositions' + (estAdmin() ? ' : à valider dans Propositions (« Tout valider » possible).' : ' : un administrateur va les valider. Suivi dans Propositions.');
+      XL.okIgn = rep.ignores || []; XL.analyse = null; XL.motif = '';
+      renderMsg();
+      toast('✓ <b>Fichier réimporté</b> · ' + rep.n + ' proposition' + (rep.n > 1 ? 's' : ''));
+    } catch (e) { if (!refusal(e)) XL.err = e.message + (e.rep && e.rep.ignores && e.rep.ignores.length ? ' · ' + e.rep.ignores.join(' · ') : ''); }
+    finally { XL.busy = false; rerenderXl(); }
+  }
+  const rerenderXl = () => { const A = W.app; if (A && A.view() === 'excel') quandLibre(() => A.render()); };
+  W.excelLien = () => W.payload ? '<a class="btn small" href="#excel" id="xlLien">Excel</a>' : '';
+  W.excelHTML = function () {
+    const head = '<div class="view-title"><h1>Excel</h1></div>';
+    if (!W.payload || !W.payload.dep) return head + '<div class="empty"><h2>Aucune donnée</h2><p>Connecte-toi pour lire le dépouillement.</p></div>';
+    const peutImp = W.peut('proposerCellule'), dis = XL.busy ? ' disabled' : '';
+    let h = head + `<div class="grid2" style="grid-template-columns:1fr"><section class="panel webpanel"><h2>Télécharger le dépouillement</h2>
+      <p class="hint" style="margin:0">L’onglet DEPOUILLEMENT, avec ses couleurs, en fichier Excel (.xlsx) · lu le ${esc(luLabel())}.</p>
+      <div class="row"><button class="btn primary" type="button" data-act="webXlDown" id="xlDown">Télécharger (.xlsx)</button></div></section>`;
+    if (!peutImp) return h + `<section class="panel webpanel"><h2>Réimporter un fichier modifié</h2><p class="hint" style="margin:0">Réservé aux contributeurs et aux administrateurs.</p></section></div>`;
+    h += `<section class="panel webpanel" id="xlImp"><h2>Réimporter un fichier modifié</h2>
+      <p class="hint" style="margin:0">Modifie le fichier téléchargé depuis l’app, puis réimporte-le. L’app le compare à la version que tu as téléchargée, cellule par cellule (clé : numéro de séquence) : chaque changement devient une proposition${estAdmin() ? ' (même pour un administrateur : tu vois tout avant que ce soit écrit)' : ', validée par un administrateur'}. Les colonnes sont reconnues par leur titre : déplacée, elle est reconnue ; renommée ou ajoutée, elle est ignorée. La date de tournage est ignorée (elle vient des FDS). Un réimport compte pour un seul envoi.</p>
+      <div class="row"><label class="btn${XL.analyse ? '' : ' primary'}"><input type="file" id="xlFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden${dis}>Choisir le fichier…</label>${XL.busy && !XL.analyse ? '<span class="hint">Lecture du fichier…</span>' : ''}</div>
+      ${XL.err ? `<p class="log err" id="xlErr" style="margin:10px 0 0">${esc(XL.err)}</p>` : ''}
+      ${XL.ok ? `<p class="log" id="xlOk" style="margin:10px 0 0">${esc(XL.ok)} <a href="#propositions">Propositions ›</a></p>${XL.okIgn.length ? `<ul class="xlign">${XL.okIgn.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}` : ''}`;
+    const a = XL.analyse;
+    if (a) {
+      const n = a.changements.filter((c, i) => XL.coches[i]).length;
+      const lig = (c, i) => {
+        const cb = `<input type="checkbox" data-xlc="${i}"${XL.coches[i] ? ' checked' : ''}${dis} aria-label="Garder ce changement">`;
+        if (c.type === 'cellule') return `<label class="xlch">${cb}<span><b>Séq. ${esc(c.seq)} · ${esc(c.colonne)}</b><span class="pcols"><span><span class="label">Téléchargée</span>${bloc(c.avant)}</span><span><span class="label">Importée</span>${bloc(c.texte, 'new')}</span></span></span></label>`;
+        if (c.type === 'ajout') return `<label class="xlch">${cb}<span><b>Séq. ${esc(c.seq)} · séquence ajoutée</b> <span class="hint">${c.apres ? 'après la séq. ' + esc(c.apres) : 'en tête'}</span>${bloc(Object.keys(c.valeurs).map(k => k + ' : ' + c.valeurs[k]).join('\n'), 'new')}</span></label>`;
+        return `<label class="xlch">${cb}<span><b>Séq. ${esc(c.seq)} · séquence supprimée</b>${bloc(Object.keys(c.contenu).filter(k => c.contenu[k]).map(k => k + ' : ' + c.contenu[k]).join('\n'))}</span></label>`;
+      };
+      h += `<div class="xlres"><h3>${esc(XL.fichier)} · ${a.changements.length} changement${a.changements.length > 1 ? 's' : ''}</h3>
+        ${a.sansOrigine ? '<p class="log err" style="margin:0 0 8px">Ce fichier ne vient pas de l’app (ou sa feuille cachée APP_ORIGINE a été supprimée) : il est comparé au dépouillement tel qu’il est maintenant. Vérifie chaque ligne.</p>' : `<p class="hint" style="margin:0 0 8px">Comparé à la version téléchargée le ${esc(quand(a.telecharge))}.</p>`}
+        ${a.ignores.length ? `<details class="xlign"${a.ignores.length < 5 ? ' open' : ''}><summary class="hint">${a.ignores.length} élément${a.ignores.length > 1 ? 's' : ''} ignoré${a.ignores.length > 1 ? 's' : ''}</summary><ul>${a.ignores.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>` : ''}
+        ${a.changements.length ? `<div class="xllist" id="xlList">${a.changements.slice(0, 400).map(lig).join('')}</div>${a.changements.length > 400 ? `<p class="hint">… et ${a.changements.length - 400} autres (tous envoyés s’ils restent cochés).</p>` : ''}
+          <label class="pl"><span class="label">Motif (facultatif)</span><input id="xlMotif" value="${esc(XL.motif)}" placeholder="Ex. : relu en réunion de prépa" autocomplete="off"${dis}></label>
+          <div class="row"><button class="btn primary" type="button" data-act="webXlSend" id="xlSend"${dis || (!n ? ' disabled' : '')}>${XL.busy ? 'Envoi…' : 'Envoyer ' + n + ' changement' + (n > 1 ? 's' : '') + ' en propositions'}</button><button class="btn" type="button" data-act="webXlCancel"${dis}>Annuler</button></div>`
+          : '<p class="hint">Rien n’a changé par rapport à la version téléchargée.</p>'}</div>`;
+    }
+    return h + '</section></div>';
+  };
+  document.addEventListener('change', e => {
+    const t = e.target;
+    if (t.id === 'xlFile' && t.files && t.files[0]) lireExcel(t.files[0]);
+    else if (t.dataset && t.dataset.xlc != null) { XL.coches[+t.dataset.xlc] = t.checked; const b = document.getElementById('xlSend'); const n = XL.analyse ? XL.analyse.changements.filter((c, i) => XL.coches[i]).length : 0; if (b) { b.textContent = 'Envoyer ' + n + ' changement' + (n > 1 ? 's' : '') + ' en propositions'; b.disabled = !n; } }
+  });
+  document.addEventListener('input', e => { if (e.target.id === 'xlMotif') XL.motif = e.target.value; });
+
+  // ---------- événements du jalon 4b ----------
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-act^="webCr"],[data-act^="webEm"],[data-act^="webXl"],[data-act="webFicheInt"]'); if (!b) return;
+    const a = b.dataset.act;
+    if (a === 'webCrayon') { e.preventDefault(); e.stopPropagation(); crayonOuvrir(b.dataset.h); }
+    else if (a === 'webCrClose') { if (!CM.busy) { CM.s = null; modal(''); } }
+    else if (a === 'webCrEnvoyer') crayonEnvoyer();
+    else if (a === 'webEmSave') emailsEnregistrer();
+    else if (a === 'webEmCancel') { EM.form = null; rerender(); }
+    else if (a === 'webXlDown') telechargerExcel();
+    else if (a === 'webXlSend') envoyerExcel();
+    else if (a === 'webXlCancel') { XL.analyse = null; XL.err = ''; rerenderXl(); }
+    else if (a === 'webFicheInt') ouvrirFiche(b.dataset.id);
+  }, true);
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && CM.s && !CM.busy) { CM.s = null; modal(''); } });
+
+  // ---------- app installable (icône sur l'écran d'accueil) ----------
+  if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js?v=' + APPV).catch(() => {}); } catch (e) {} }
 
   // ---------- démarrage ----------
   W.getSnapshot = async assetId => {
@@ -778,7 +1824,7 @@
       for (const [id, cle] of Object.entries(ids)) { const lu = await get('scen:' + cle); const f = (saved.scenarios && saved.scenarios.fichiers || []).find(x => x.id === id); if (lu && f) W.scen[id] = Object.assign({ cle, id, maj: f.maj }, lu); }
       log('copie de l’appareil affichée (lue le ' + luLabel() + ')');
       publish();
-    }
+    } else W.premiere = true;
     renderMsg();
     refresh(true);
   })();
