@@ -27,7 +27,8 @@ for (const [k, v] of Object.entries(FIX.fonds)) BG[k] = v;
 const p2 = n => String(n).padStart(2, '0');
 const affiche = x => x instanceof Date ? p2(x.getDate()) + '/' + p2(x.getMonth() + 1) + '/' + x.getFullYear() + ' ' + p2(x.getHours()) + ':' + p2(x.getMinutes()) + ':' + p2(x.getSeconds())
   : typeof x === 'string' && x[0] === "'" ? x.slice(1) : String(x == null ? '' : x);
-const BGDEP = {};    // couleurs posées par le script sur DEPOUILLEMENT ("ligne:colonne" -> null = effacée)
+const BGDEP = {};
+const MERGES = [];   // cellules fusionnées de DEPOUILLEMENT [ligne, colonne, lignes, colonnes] (1 = première)    // couleurs posées par le script sur DEPOUILLEMENT ("ligne:colonne" -> null = effacée)
 function sheet(n) {
   const v = () => SHEETS[n];
   const setCell = (r, c, x) => { const t = v(); while (t.length < r) t.push([]); const row = t[r - 1]; while (row.length < c) row.push(''); row[c - 1] = x; };
@@ -37,6 +38,7 @@ function sheet(n) {
     getDataRange: () => ({ getDisplayValues: () => plein().map(r => r.map(affiche)), getValues: () => plein() }),
     getRange: (r0, c0, nr, nc) => ({
       getDisplayValues: () => Array.from({ length: nr || 1 }, (_, r) => Array.from({ length: nc || 1 }, (_, c) => affiche((v()[r0 - 1 + r] || [])[c0 - 1 + c]))),
+      getMergedRanges: () => (n === 'DEPOUILLEMENT' ? MERGES : []).map(m => ({ getRow: () => m[0], getColumn: () => m[1], getNumRows: () => m[2], getNumColumns: () => m[3] })),
       getBackgrounds: () => Array.from({ length: nr }, (_, r) => Array.from({ length: nc }, (_, c) => BG[(r0 - 1 + r) + ':' + (c0 - 1 + c)] || '#ffffff')),
       setBackgrounds: m => m.forEach((row, i) => row.forEach((col, j) => { BGDEP[n + ':' + (r0 + i) + ':' + (c0 + j)] = col; })),
       setValue: x => setCell(r0, c0, x),
@@ -121,7 +123,10 @@ const ctx = {
     base64EncodeWebSafe: b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
     base64Encode: b => Buffer.from(b).toString('base64'),
     base64Decode: t => Array.from(Buffer.from(t, 'base64')),
-    newBlob: (bytes, mime, name) => ({ name, mime, bytes: Buffer.from(bytes) }),
+    base64DecodeWebSafe: t => Array.from(Buffer.from(t.replace(/-/g, '+').replace(/_/g, '/'), 'base64')),
+    computeHmacSha256Signature: (v, k) => Array.from(crypto.createHmac('sha256', k).update(v, 'utf8').digest()),
+    getUuid: () => crypto.randomUUID(),
+    newBlob: (bytes, mime, name) => ({ name, mime, bytes: Buffer.from(bytes), getDataAsString: () => Buffer.from(bytes).toString('utf8') }),
     formatDate: (d, tz, f) => f.replace('yyyy', d.getFullYear()).replace('yy', String(d.getFullYear()).slice(2)).replace('MM', p2(d.getMonth() + 1)).replace('dd', p2(d.getDate()))
       .replace('HH', p2(d.getHours())).replace('mm', p2(d.getMinutes())).replace('ss', p2(d.getSeconds())) },
   ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ setMimeType: () => ({ texte: t }) }) },
@@ -142,7 +147,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version jalon 4b', r.ok === true && /^jalon4b/.test(r.version));
+test('doGet répond avec la version retours4', r.ok === true && /^retours4/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -332,8 +337,8 @@ r = post({ action: 'projet', idToken: 'lect' });
 test('projet : propositions en attente envoyées à part (empreinte inchangée)', r.ok && r.attente.length === 1 && r.empreinte === post({ action: 'projet', idToken: 'lect' }).empreinte);
 r = post({ action: 'propositions', idToken: 'lect' });
 test('propositions : refusé à un lecteur', !r.ok && r.code === 'REFUSE');
-r = post({ action: 'propositions', idToken: 'contrib' });
-test('propositions : liste lue par un contributeur, texte actuel du Sheet, pas de conflit', r.ok && r.propositions.length === 1 && r.propositions[0].actuel === 'Clé à molette, chiffon.' && !r.propositions[0].conflit && r.limite === 30);
+r = post({ action: 'propositions', idToken: 'admin' });
+test('propositions : liste lue par un administrateur, texte actuel du Sheet, pas de conflit', r.ok && r.propositions.length === 1 && r.propositions[0].actuel === 'Clé à molette, chiffon.' && !r.propositions[0].conflit && r.limite === 30);
 
 // jalon 4 : une colonne QUESTIONS du dépouillement est une cellule comme les autres (réponse d'un contributeur = proposition)
 r = prop('contrib', { seq: '2', ligne: lig('2'), colonne: 'QUESTIONS MES', avant: 'Quel modèle de téléphone ?', texte: 'Quel modèle de téléphone ?\nRéponse : un vieux modèle à clapet.' });
@@ -425,9 +430,9 @@ const P7 = prop('contrib', { seq: '204', ligne: lig('204'), colonne: 'NOTES', av
 // journal et annulation
 r = post({ action: 'journal', idToken: 'lect' });
 test('journal : refusé à un lecteur', !r.ok && r.code === 'REFUSE');
-r = post({ action: 'journal', idToken: 'contrib' });
+r = post({ action: 'journal', idToken: 'admin' });
 const eQ = r.journal.find(e => e.action === 'modification directe' && e.colonne === 'QUESTIONS MES');
-test('journal : lu par un contributeur, le plus récent d’abord, écriture annulable', r.ok && r.journal[0].n > r.journal[1].n && eQ && eQ.annulable && !r.journal.find(e => e.action === 'personne ajoutée').annulable);
+test('journal : lu par un administrateur, le plus récent d’abord, écriture annulable', r.ok && r.journal[0].n > r.journal[1].n && eQ && eQ.annulable && !r.journal.find(e => e.action === 'personne ajoutée').annulable);
 r = post({ action: 'annuler', idToken: 'contrib', n: eQ.n, seqColonne: 'SEQUENCE' });
 test('annuler : refusé à un contributeur', !r.ok && r.code === 'REFUSE');
 r = post({ action: 'annuler', idToken: 'admin', n: eQ.n, seqColonne: 'SEQUENCE' });
@@ -475,7 +480,7 @@ Object.keys(cacheStore).filter(k => /^envois_/.test(k)).forEach(k => delete cach
 r = prop('contrib', { seq: '305', ligne: lig('305'), colonne: 'ACCESSOIRES', avant: '', texte: 'Encore.' });
 test('limite : recomptée depuis SOUMISSIONS et JOURNAL quand le cache a expiré', !r.ok && r.code === 'LIMITE');
 post({ action: 'retirerProposition', idToken: 'admin', id: r.id });
-test('limite : relue dans PARAMETRES', post({ action: 'propositions', idToken: 'contrib' }).limite === 3);
+test('limite : relue dans PARAMETRES', post({ action: 'propositions', idToken: 'admin' }).limite === 3);
 
 SHEETS.PARAMETRES = FIX.tabs.PARAMETRES;   // limite d'envois remise par défaut
 // jalon 4b : alertes selon « Mes e-mails » (défauts : admin Toutes, contributeur Me concerne, lecteur Aucune), groupées
@@ -763,7 +768,7 @@ test('4b · refuser deux fois : refus propre', !r.ok && r.code === 'INTROUVABLE'
 // réimport d'un fichier Excel
 const ligneTxt = seq => { const o = {}; H.forEach((h, i) => { if (String(h).trim()) o[String(h).trim().replace(/\s+/g, ' ')] = affiche(SHEETS.DEPOUILLEMENT[lig(seq) - 1][i]).trim(); }); return o; };
 Object.keys(cacheStore).filter(k => /^envois_/.test(k)).forEach(k => delete cacheStore[k]);
-const envois0 = post({ action: 'propositions', idToken: 'contrib' }).propositions.length;
+const envois0 = post({ action: 'propositions', idToken: 'admin' }).propositions.length;
 const DEPI = JSON.stringify(SHEETS.DEPOUILLEMENT);
 const imp = who => post({ action: 'importer', idToken: who, fichier: 'Depouillement.xlsx', telecharge: '2026-12-05T10:00:00Z', motif: 'Relu en réunion', seqColonne: 'SEQUENCE', changements: [
   { type: 'cellule', seq: '203', colonne: 'NOTES', champ: 'cellule', avant: cel('203', 'NOTES'), texte: 'Bureau en désordre.' },
@@ -862,6 +867,38 @@ SHEETS.PARAMETRES.find(l => affiche(l[0]) === i0.lignes[0].label)[1] = 'V4'; del
 r = post({ action: 'annuler', idToken: 'admin', n: jI2.n });
 test('4b+ · informations du projet : ligne changée depuis → conflit', !r.ok && r.code === 'CONFLIT');
 SHEETS.PARAMETRES = JSON.parse(PARAM1); delete ctx.MEMO_;
+
+// ---------- retours du 07/12/2026 : laissez-passer de 30 jours, historique réservé aux admins ----------
+r = post({ action: 'moi', idToken: 'lect' });
+const sess = r.session;
+test('retours · laissez-passer renvoyé après un jeton Google', r.ok && /^S1\.[^.]+\.[^.]+$/.test(sess || ''));
+const nG = appelsGoogle;
+r = post({ action: 'projet', idToken: sess });
+test('retours · laissez-passer accepté, sans appel à Google, sans nouveau laissez-passer', r.ok && r.email === 'lect@test.fr' && r.role === 'lecteur' && appelsGoogle === nG && !r.session);
+const dSess = JSON.parse(Buffer.from(sess.split('.')[1].replace(/-/g, '+').replace(/_/g, '/'), 'base64').toString());
+test('retours · laissez-passer valable 30 jours', Math.abs(dSess.exp - (Date.now() / 1000 + 30 * 86400)) < 120);
+const faux = 'S1.' + Buffer.from(JSON.stringify({ email: 'admin@test.fr', exp: dSess.exp })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_') + '.' + sess.split('.')[2];
+r = post({ action: 'projet', idToken: faux });
+test('retours · laissez-passer modifié (autre adresse) refusé', !r.ok && r.code === 'JETON_INVALIDE');
+const vieux = (() => { const d = Buffer.from(JSON.stringify({ email: 'lect@test.fr', exp: Math.floor(Date.now() / 1000) - 10 })).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'); return 'S1.' + d + '.' + Buffer.from(require('crypto').createHmac('sha256', PROPS.SESSION_SECRET).update(d).digest()).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'); })();
+r = post({ action: 'projet', idToken: vieux });
+test('retours · laissez-passer de plus de 30 jours : connexion expirée', !r.ok && r.code === 'JETON_EXPIRE');
+const usersAvant = JSON.stringify(SHEETS.UTILISATEURS);
+SHEETS.UTILISATEURS = SHEETS.UTILISATEURS.filter(l => String(l[0]).trim().toLowerCase() !== 'lect@test.fr'); delete ctx.MEMO_;
+r = post({ action: 'projet', idToken: sess });
+test('retours · personne retirée de la liste : laissez-passer refusé tout de suite', !r.ok && r.code === 'NON_AUTORISE');
+SHEETS.UTILISATEURS = JSON.parse(usersAvant); delete ctx.MEMO_;
+r = post({ action: 'journal', idToken: 'contrib' });
+test('retours · historique (journal) refusé à un contributeur', !r.ok && r.code === 'REFUSE');
+r = post({ action: 'propositions', idToken: 'contrib' });
+test('retours · liste des propositions refusée à un contributeur', !r.ok && r.code === 'REFUSE');
+
+MERGES.push([1, 2, 1, 2]); delete ctx.MEMO_;
+r = post({ action: 'projet', idToken: 'admin' });
+test('retours · cellules fusionnées envoyées à l’app (export Excel)', r.ok && JSON.stringify(r.dep.fusions) === '["0:1:1:2"]');
+MERGES.length = 0; delete ctx.MEMO_;
+r = post({ action: 'projet', idToken: 'admin' });
+test('retours · pas de fusion : rien de plus dans la réponse', r.ok && !('fusions' in r.dep));
 
 // ---------- jalon 0 gardé ----------
 r = post({ action: 'lignes', idToken: 'admin' });

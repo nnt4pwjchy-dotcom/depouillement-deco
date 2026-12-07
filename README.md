@@ -4,6 +4,23 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Retours du 7 décembre 2026 (version 13, script retours4-1) : 36 retours de Corentin sur la version 12
+
+Décidé avec Corentin le 7 décembre (réponses point par point avant de coder) :
+- Connexion : un seul bouton Google (redirection, plus de bouton intégré GIS). Après un jeton Google accepté, le script renvoie `session` : un laissez-passer `S1.<données>.<signature>` (HMAC-SHA256, clé `SESSION_SECRET` créée toute seule dans les propriétés du script), valable 30 jours, gardé sur l'appareil. Une personne retirée de UTILISATEURS est refusée même avec un laissez-passer valide.
+- Messages (mise à jour, erreurs, chargement) dans un encart fixe en bas à droite : la page ne saute plus. Plus de bandeau « N propositions à valider » : onglet « Propositions (N) » dans la barre, administrateurs seulement, titre en rouge.
+- Tableau : un seul crayon à côté d'Excel (fenêtre « Modifier une cellule » : séquence puis colonne) ; « N / N séquences » et « Colonnes vides masquées » retirés (les colonnes vides restent masquées). Champ « Motif » retiré partout (crayon, Modifier, Excel).
+- Page séquence : bouton Modifier juste au-dessus des questions, ouvre une fenêtre (tous les champs).
+- Questions (option B) : les colonnes QUESTIONS MES / QUESTIONS DECO sont des questions au même niveau que l'onglet QUESTIONS (étiquette MES / DÉCO d'après le nom de la colonne, comptées ouvertes, répondues dans le dépouillement) ; elles ne sont plus dans les besoins déco.
+- Décors : une colonne RÉGION ou LIEU vide compte comme absente ; régions et lieux en listes déroulantes avec « Tout déplier » sur la même ligne ; légende en bas.
+- Chiffres : « Tous les épisodes · Calculés… » retiré ; plan de tournage : le jour même, sinon le prochain jour, les jours passés et à venir repliés.
+- Propositions : « Décidées récemment » retirée (une proposition décidée reste affichée avec son résultat jusqu'au prochain « Rafraîchir ») ; Journal renommé Historique, atteint depuis Propositions, réservé aux administrateurs (droit `journal` retiré aux contributeurs, côté script aussi).
+- « Relire » devient « Rafraîchir » (flèche). Textes retirés : Écrans « Lecture seule… », version (carte Version en bas de Projet), rafraîchissement, groupement des alertes, propriétaire dans Personnes, phrase date de tournage / réimport dans Excel, aide de Recherche. « Les trois rôles » devient « Rôles » avec les textes de Corentin.
+- Excel : les cellules fusionnées du dépouillement sont reprises (le script envoie `dep.fusions` = « ligne:colonne:nbLignes:nbColonnes », base 0).
+- Bulle de remarques retirée de l'app (elle reste dans l'outil v4).
+
+Gestes : coller `script/Code.gs` (CLIENT_ID rempli), Déployer › Gérer les déploiements › Nouvelle version, puis fusionner la PR. Chacun se reconnecte une fois (bouton Google), puis reste connecté 30 jours.
+
 ## Jalon 4b (5 décembre 2026, version 11, script jalon4b-2) : Excel, crayon du tableau, saisie sans doublons, demandes d'accès, e-mails, fiches d'intervention
 
 **La v4 reste l'outil standard des équipes** : le jalon 4b ne touche qu'à la nouvelle app (`docs/`, `src/web/`, `script/Code.gs`, `build/build_web.py`, plus `src/vendor/xlsx.full.min.js` copié dans `docs/vendor/`). `src/app/` n'est toujours modifié que par des remplacements exacts dans `build_web.py`.

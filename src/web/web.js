@@ -1,5 +1,5 @@
 /* App web (jalons 1 à 3) : remplace la base de claude.ai par le Google Sheet du projet, lu par le script Google.
-   - Connexion Google (bouton, ou redirection pour l'iPhone), jeton vérifié par le script à chaque appel.
+   - Connexion Google par redirection, jeton vérifié par le script ; le script renvoie ensuite un laissez-passer de 30 jours.
    - Affiche tout de suite la dernière copie gardée sur l'appareil, puis relit le dépouillement en arrière-plan.
    - Scénarios : PDF du dossier SCENARIOS, lus une fois (pdf.js) ; le résultat est gardé sur l'appareil et,
      quand un administrateur fait la lecture, dans le dossier CACHE du Drive pour toute l'équipe.
@@ -14,6 +14,10 @@
    - Jalon 4b : Excel (télécharger, réimporter → propositions), crayon du tableau « Demander une modification »,
      suggestions et alerte « nom proche », demande d'accès, « Mes e-mails », fiches d'intervention, annulation des
      fiches décors et des questions depuis le journal, plus aucune estimation.
+   - Retours du 07/12/2026 : connexion par redirection seule + laissez-passer de 30 jours émis par le script ; messages dans
+     un encart en bas à droite ; un seul crayon dans le tableau (choix séquence puis colonne) ; « Modifier » en fenêtre ;
+     motif retiré ; colonnes QUESTIONS au même niveau que l'onglet QUESTIONS ; onglet « Propositions (N) » (admins),
+     Historique (ex-Journal) réservé aux admins ; plan de tournage replié ; cellules fusionnées dans l'Excel ; bulle retirée.
    Rien n'est deviné : les cellules arrivent telles qu'affichées dans le dépouillement. */
 (function () {
   'use strict';
@@ -76,6 +80,14 @@
     hideLogin();
     refresh(true);
   }
+  W.setJeton = setJeton;
+  // retours du 07/12/2026 : après une connexion Google, le script renvoie un laissez-passer de 30 jours (« S1.… ») ;
+  // l'app le garde et s'en sert à la place du jeton Google (qui expire au bout d'une heure)
+  function garderSession(t) {
+    if (!t || t === W.jeton) return;
+    W.jeton = t; ls.set('jeton', JSON.stringify({ t, exp: claims(t).exp || 0 }));
+    log('connexion gardée 30 jours');
+  }
   function savedJeton() {
     try { const o = JSON.parse(ls.get('jeton') || 'null'); if (o && o.t && o.exp * 1000 > Date.now() + 60000) return o.t; } catch (e) {}
     return null;
@@ -104,35 +116,21 @@
     const q = { client_id: C.CLIENT_ID, redirect_uri: location.origin + location.pathname, response_type: 'id_token', scope: 'openid email', nonce, prompt: 'select_account' };
     location.href = 'https://accounts.google.com/o/oauth2/v2/auth?' + Object.keys(q).map(k => k + '=' + encodeURIComponent(q[k])).join('&');
   }
-  let gisInit = false;
-  function initGoogle(silent) {
-    if (!(window.google && google.accounts && google.accounts.id)) return false;
-    if (!gisInit) {
-      google.accounts.id.initialize({ client_id: C.CLIENT_ID, callback: r => setJeton(r.credential, 'bouton Google'), auto_select: true, ux_mode: 'popup', itp_support: true });
-      gisInit = true;
-    }
-    const el = document.getElementById('gbtn');
-    if (el && !el.firstChild) google.accounts.id.renderButton(el, { theme: 'outline', size: 'large', text: 'signin_with', locale: 'fr', shape: 'pill' });
-    if (silent) { try { google.accounts.id.prompt(); } catch (e) {} }
-    return true;
-  }
-  function whenGoogle(f) { let n = 0; (function w() { if (initGoogle(false)) return f(); if (++n < 60) setTimeout(w, 200); else log('bibliothèque Google non chargée'); })(); }
+  // retours du 07/12/2026 : la connexion par redirection est la seule (plus de fenêtre Google ni de bibliothèque Google)
 
   // ---------- écran de connexion ----------
   function showLogin(msg) {
     let box = document.getElementById('webLogin');
     if (!box) {
       box = document.createElement('div'); box.id = 'webLogin'; box.className = 'lock';
-      box.innerHTML = '<form onsubmit="return false"><h2 id="wlTitle">Dépouillement déco</h2><p class="hint" style="margin:0">Connecte-toi avec ton compte Google. L’app ne demande que ton adresse e-mail.</p>'
-        + '<div id="gbtn" style="min-height:44px"></div><p class="hint" style="margin:4px 0 0">Si le bouton ne réagit pas (iPhone notamment) :</p>'
-        + '<button class="btn" type="button" id="wlRedir">Connexion par redirection Google</button><p class="err" id="wlErr"></p><div id="wlDemande"></div></form>';
+      box.innerHTML = '<form onsubmit="return false"><h2 id="wlTitle">Dépouillement déco</h2><p class="hint" style="margin:0">Connecte-toi avec ton compte Google. L’app ne demande que ton adresse e-mail, et garde la connexion 30 jours sur cet appareil.</p>'
+        + '<button class="btn primary" type="button" id="wlRedir">Se connecter avec Google</button><p class="err" id="wlErr"></p><div id="wlDemande"></div></form>';
       document.body.appendChild(box);
       box.querySelector('#wlRedir').addEventListener('click', redirection);
     }
     box.hidden = false;
     box.querySelector('#wlErr').textContent = msg || '';
     dessinerDemande();
-    whenGoogle(() => {});
   }
   function hideLogin() { const b = document.getElementById('webLogin'); if (b) b.hidden = true; DEM.jeton = null; }
 
@@ -170,6 +168,7 @@
     const r = await fetch(C.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ action, idToken: W.jeton }, extra || {})), redirect: 'follow' });
     if (!r.ok) throw new Error('HTTP ' + r.status);
     const rep = await r.json();
+    if (rep.session) garderSession(rep.session);
     if (rep.attente && W.payload && action !== 'projet') W.payload.attente = rep.attente;
     log(action + ' : ' + (rep.ok ? 'OK' : rep.code) + ' en ' + Math.round(performance.now() - t0) + ' ms (script ' + rep.dureeScriptMs + ' ms, ' + rep.version + ')');
     W.diag.script = rep.version;
@@ -188,7 +187,7 @@
     }
     if (e.code === 'JETON_EXPIRE' || e.code === 'JETON_INVALIDE' || e.code === 'NON_CONNECTE') {
       dropJeton();
-      if (W.payload) { setMsg('Connexion expirée : reconnecte-toi pour mettre à jour.', 'warn', true); whenGoogle(() => initGoogle(true)); }
+      if (W.payload) setMsg('Connexion expirée : reconnecte-toi pour mettre à jour.', 'warn', true);
       else showLogin(e.code === 'JETON_INVALIDE' ? e.message : '');
       return true;
     }
@@ -198,7 +197,7 @@
   // ---------- lecture du Sheet ----------
   async function refresh(force) {
     if (!C.SCRIPT_URL || !C.CLIENT_ID) { setMsg('Réglages manquants : CLIENT_ID et SCRIPT_URL dans config.js.', 'ko'); return; }
-    if (!W.jeton) { if (W.payload) { setMsg('Connecte-toi pour mettre à jour.', 'warn', true); whenGoogle(() => initGoogle(true)); } else showLogin(W.msg); return; }
+    if (!W.jeton) { if (W.payload) setMsg('Connecte-toi pour mettre à jour.', 'warn', true); else showLogin(W.msg); return; }
     if (W.ecritures > 0) { W.relireApres = true; return; }   // écritures en cours : on relira après (sinon l'affichage reviendrait en arrière)
     if (W.fetching || (!force && Date.now() - W.lastFetch < 60000)) return;
     W.fetching = true; setMsg(W.payload ? 'Mise à jour depuis le dépouillement…' : 'Lecture du dépouillement…', 'busy');
@@ -349,6 +348,7 @@
   const subs = new Set();
   let readyRes; const ready = new Promise(r => { readyRes = r; });
   function publish() {
+    majOngletProp();
     if (W.payload) {
       const pr = params();
       const asset = W.payload.empreinte + '.' + Object.values(W.scen).map(s => s.cle).sort().join('.') + (W.rev ? '.r' + W.rev : '');
@@ -374,14 +374,14 @@
   const user = { isOwner: async () => false, canEdit: async () => false, can: async () => false };
   window.claude = { use: async n => n === 'db' ? db : n === 'user' ? user : null };
 
-  // ---------- bandeau d'état (sous l'en-tête) ----------
+  // ---------- encart d'état (retours du 07/12/2026 : en bas à droite, ne fait plus sauter l'écran) ----------
   function setMsg(t, kind, sticky) { W.msg = t; W.msgKind = kind; W.sticky = !!sticky; renderMsg(); }
   function renderMsg() {
     let el = document.getElementById('webMsg');
     if (!el) {
       const hd = document.querySelector('header.top'); if (!hd) return;
       el = document.createElement('div'); el.id = 'webMsg'; el.setAttribute('role', 'status');
-      hd.insertAdjacentElement('afterend', el);
+      document.body.appendChild(el);
     }
     const t = W.msg || W.scenBusy;
     // jalon 4 : première ouverture (rien sur l'appareil) = étapes nommées et barre qui avance
@@ -401,13 +401,16 @@
       el.innerHTML = t ? `<span class="wltxt">${esc(t)}${maj}</span>` + (!W.jeton && W.payload ? ' <button class="btn small" type="button" data-act="webLogin">Se connecter</button>' : '') + ko
         + (W.msgKind === 'busy' || !W.msg ? '<span class="wlbar ind" aria-hidden="true"><i></i></span>' : '') : '';
     }
-    // administrateurs : propositions à valider (jalon 3)
-    let at = document.getElementById('webAtt');
-    if (!at) { at = document.createElement('a'); at.id = 'webAtt'; at.className = 'webmsg warn webatt'; at.href = '#propositions'; el.insertAdjacentElement('afterend', at); }
-    const n = W.peut('valider') && W.payload && W.payload.attente ? W.payload.attente.length : 0;
-    at.hidden = !n;
-    at.textContent = n ? n + ' proposition' + (n > 1 ? 's' : '') + ' à valider ›' : '';
+    majOngletProp();
   }
+  // retours du 07/12/2026 : onglet « Propositions (N) » dans la barre, administrateurs seulement, titre en rouge
+  function majOngletProp() {
+    const a = document.getElementById('tabProp'); if (!a) return;
+    const admin = W.peut('valider'), n = admin && W.payload && W.payload.attente ? W.payload.attente.length : 0;
+    a.hidden = !admin;
+    const lab = a.querySelector('.plab'); if (lab) lab.textContent = 'Propositions' + (n ? ' (' + n + ')' : '');
+  }
+  W.majOngletProp = majOngletProp;
 
   // ---------- onglet Projet : connexion, source, scénarios, appareil ----------
   W.projetHTML = function () {
@@ -416,15 +419,14 @@
     const rule = /^FILM/i.test(pr.episodes || '') ? 'FILM : un seul épisode' : /^COL/i.test(pr.episodes || '') ? 'COLONNE : épisode écrit dans la colonne ÉPISODE' : 'CENTAINES : 1 à 199 = ép. 1, 200 à 299 = ép. 2…' + (pr.episodes ? '' : ' (par défaut)');
     let h = `<section class="panel webpanel"><h2>Connexion</h2><p style="margin:0">${W.email ? `<b>${esc(W.email)}</b>${roleLab ? ` · <span class="chip ink">${esc(roleLab)}</span>` : ''}` : 'Non connecté'}</p>
       ${W.role ? `<p class="hint" style="margin:8px 0 0" id="webRoleTxt">${esc(ROLE_TXT[W.role] || '')}</p>` : ''}
-      ${W.peut('personnes') || W.peut('journal') ? `<div class="row">${W.peut('personnes') ? '<a class="btn small primary" href="#personnes" id="webPersLink">Personnes et rôles ›</a>' : ''}${W.peut('journal') ? `<a class="btn small" href="#propositions" id="webPropLink">Propositions${W.payload && W.payload.attente && W.payload.attente.length ? ' · ' + W.payload.attente.length + ' en attente' : ''} ›</a><a class="btn small" href="#journal" id="webJLink">Journal ›</a>` : ''}</div>` : ''}
-      <div class="row"><button class="btn small" type="button" data-act="webReload">Relire le dépouillement maintenant</button>${W.payload ? '<a class="btn small" href="#excel" id="webXlLink">Excel : télécharger' + (W.peut('proposerCellule') ? ', réimporter' : '') + ' ›</a>' : ''}${W.email ? '<button class="btn small" type="button" data-act="webLogout">Se déconnecter</button>' : '<button class="btn small primary" type="button" data-act="webLogin">Se connecter</button>'}</div></section>`;
+      ${W.peut('personnes') ? `<div class="row">${W.peut('personnes') ? '<a class="btn small primary" href="#personnes" id="webPersLink">Personnes et rôles ›</a>' : ''}</div>` : ''}
+      <div class="row">${rafraichir('webReload', W.fetching, 'webReloadBtn')}${W.payload ? '<a class="btn small" href="#excel" id="webXlLink">Excel : télécharger' + (W.peut('proposerCellule') ? ', réimporter' : '') + ' ›</a>' : ''}${W.email ? '<button class="btn small" type="button" data-act="webLogout">Se déconnecter</button>' : '<button class="btn small primary" type="button" data-act="webLogin">Se connecter</button>'}</div></section>`;
     h += emailsHTML();
     h += `<section class="panel webpanel"><h2>Source : Google Sheets</h2><div class="form ro">
       <div class="f"><span class="label">Dépouillement</span><span class="val">${esc((p.sheet && p.sheet.nom) || '?')}</span></div>
       <div class="f"><span class="label">Lu le</span><span class="val">${esc(luLabel())}</span></div>
       <div class="f"><span class="label">Épisodes</span><span class="val">${esc(rule)}${pr.nbEpisodes ? ' · ' + esc(pr.nbEpisodes) + ' épisodes' : ''}</span></div>
       ${pr.filigrane ? '<div class="f"><span class="label">Filigrane</span><span class="val">retiré des PDF à la lecture</span></div>' : ''}</div>
-      <p class="hint" style="margin:10px 0 0">L’app affiche ce qui est écrit dans le dépouillement. Pour mettre à jour toute l’équipe : modifier le dépouillement${W.peut('proposerCellule') ? ', ou ouvrir une séquence et appuyer sur Modifier (crayon bleu)' : ''}. L’app relit le dépouillement à chaque ouverture et toutes les 5 minutes.</p>
       <p class="hint" style="margin:6px 0 0">Photos du dépouillement : ${(p.photos || []).length ? (p.photos || []).length + ' dans le dossier VERSIONS du Drive (section « Version lue et photos du dépouillement » plus haut, bouton Comparer).' : 'aucune pour l’instant (une par nuit quand le dépouillement change).'}</p>
       ${W.peut('valider') ? '<div class="row"><button class="btn small" type="button" data-act="webPhoto" id="webPhotoBtn">Prendre une photo maintenant</button><span class="hint" id="webPhotoMsg"></span></div>' : ''}</section>`;
     const rows = sc.fichiers.map(f => {
@@ -440,9 +442,9 @@
     return h;
   };
   const ROLE_TXT = {
-    lecteur: 'Lecteur : tu consultes tout (dépouillement, scénarios, décors, FDS), tu poses des questions, tu complètes les fiches décors et tu envoies des remarques.',
-    contributeur: 'Contributeur : comme un lecteur, plus : tu proposes des modifications du dépouillement et des réponses aux questions (validées par un administrateur), et tu écris les notes des fiches décors.',
-    administrateur: 'Administrateur : tu consultes tout, tu modifies directement, tu réponds directement, tu valides les propositions, tu annules depuis le journal, tu déposes les FDS, tu modifies les informations du projet et tu gères les personnes.'
+    lecteur: 'Lecteur : tu consultes tout, tu peux poser des questions et compléter les fiches décors.',
+    contributeur: 'Contributeur : comme lecteur, plus : tu proposes des modifications (cellules déco, contexte, ajout ou suppression de séquence) et des réponses aux questions.',
+    administrateur: 'Administrateur : tout, plus : tu modifies et réponds directement, tu valides, corriges ou refuses les propositions, tu annules depuis l’historique, tu déposes les FDS, tu gères les informations du projet, les personnes et les rôles.'
   };
 
   // ---------- écran « Personnes » (administrateurs) ----------
@@ -502,12 +504,12 @@
       <section class="panel webpanel"><h2>Liste · ${L.length} personne${L.length > 1 ? 's' : ''}</h2>
         <p class="hint" style="margin:0 0 10px">${n('administrateur')} administrateur${n('administrateur') > 1 ? 's' : ''} · ${n('contributeur')} contributeur${n('contributeur') > 1 ? 's' : ''} · ${n('lecteur')} lecteur${n('lecteur') > 1 ? 's' : ''}</p>
         <div class="list" id="pList">${rows}</div>
-        <div class="row"><button class="btn small" type="button" data-act="webPReload"${dis}>Relire la liste</button></div>
-        <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du dépouillement ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne. Le propriétaire du dépouillement reste toujours administrateur, et il reste toujours au moins un administrateur.</p></section>
-      <section class="panel webpanel"><h2>Les trois rôles</h2><div class="form ro">
-        <div class="f"><span class="label">Lecteur</span><span class="val">Consulte tout, pose des questions, complète les fiches décors (sauf les notes), envoie des remarques.</span></div>
-        <div class="f"><span class="label">Contributeur</span><span class="val">Comme lecteur, plus : proposer des modifications (cellules déco, contexte, ajout ou suppression de séquence) et des réponses aux questions, validées par un administrateur ; notes des fiches décors ; commenter les propositions ; voir le journal. La date de tournage vient des FDS : personne ne la modifie dans l’app.</span></div>
-        <div class="f"><span class="label">Administrateur</span><span class="val">Tout, plus : modifier et répondre directement, valider / corriger / refuser les propositions, annuler depuis le journal, déposer les FDS, informations du projet, personnes et rôles. À venir : colonnes, dépôt des scénarios, projets.</span></div></div></section></div>`;
+        <div class="row">${rafraichir('webPReload', PERS.busy)}</div>
+        <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du dépouillement ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne.</p></section>
+      <section class="panel webpanel"><h2>Rôles</h2><div class="form ro">
+        <div class="f"><span class="label">Lecteur</span><span class="val">Consulte tout, peut poser des questions et compléter les fiches décors.</span></div>
+        <div class="f"><span class="label">Contributeur</span><span class="val">Comme lecteur, plus : proposer des modifications (cellules déco, contexte, ajout ou suppression de séquence) et des réponses aux questions.</span></div>
+        <div class="f"><span class="label">Administrateur</span><span class="val">Tout, plus : modifier et répondre directement, valider / corriger / refuser les propositions, annuler depuis l’historique, déposer les FDS, informations du projet, personnes et rôles.</span></div></div></section></div>`;
   };
   // jalon 4b : demandes d'accès envoyées depuis l'écran de connexion (onglet DEMANDES du Sheet)
   function demandesHTML() {
@@ -573,18 +575,16 @@
     const peutSeq = W.peut('proposerSequence');
     const att = attenteDe(seq).filter(a => a.type !== 'réponse à une question');
     const o = PROP.open && PROP.open.seq === s.id ? PROP.open : null;
-    const enMod = MOD && MOD.seq === s.id;
-    if (!att.length && !(PROP.ok && PROP.okSeq === s.id) && !o && !(enMod && peutSeq)) return '';
+    if (!att.length && !(PROP.ok && PROP.okSeq === s.id) && !o) return '';
     let h = `<div class="propzone" id="propZone">`;
-    if (att.length) h += `<p class="hint" style="margin:0 0 8px"><span class="chip warn">${att.length} en attente</span> ${att.map(a => esc(a.type === 'cellule' ? a.colonne : a.type) + ' (' + esc(a.email) + ')').join(' · ')} · <a href="#propositions">voir</a></p>`;
+    if (att.length) h += `<p class="hint" style="margin:0 0 8px"><span class="chip warn">${att.length} en attente</span> ${att.map(a => esc(a.type === 'cellule' ? a.colonne : a.type) + ' (' + esc(a.email) + ')').join(' · ')}${estAdmin() ? ' · <a href="#propositions">voir</a>' : ''}</p>`;
     if (PROP.ok && PROP.okSeq === s.id) h += `<p class="log" id="propOk" style="margin:0 0 8px">${esc(PROP.ok)}</p>`;
     if (!o) {
-      if (enMod && peutSeq) h += `<div class="row"><button class="btn small" type="button" data-act="webPropAjout">${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après</button><button class="btn small" type="button" data-act="webPropSuppr">${estAdmin() ? 'Supprimer' : 'Proposer la suppression de'} cette séquence</button></div>`;
       return h + '</div>';
     }
     const dis = PROP.busy ? ' disabled' : '';
     const err = PROP.err ? `<p class="log err" id="propErr" style="margin:8px 0 0">${esc(PROP.err)}</p>` : '';
-    const motif = `<label class="pl"><span class="label">Motif (facultatif)</span><input id="propMotif" value="${esc(PROP.motif)}" placeholder="Pourquoi ce changement ?" autocomplete="off"></label>`;
+    const motif = '';   // retours du 07/12/2026 : plus de motif
     const envoi = lab1 => `<div class="row"><button class="btn primary" type="button" data-act="webPropSend" id="propSend"${dis}>${lab1}</button><button class="btn" type="button" data-act="webPropClose"${dis}>Annuler</button>${PROP.busy ? '<span class="hint">Envoi au dépouillement…</span>' : ''}</div>`;
     if (o.mode === 'ajout') {
       h += `<div class="propform"><h3>${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après la séq. ${esc(seq || s.label)}</h3>
@@ -639,6 +639,10 @@
       out[(r >= idx + (delta < 0 ? 1 : 0) ? r + delta : r) + ':' + i] = f[k];
     }
     W.payload.dep.fonds = out;
+    // cellules fusionnées « ligne:colonne:lignes:colonnes » décalées de la même façon (une fusion sur la ligne supprimée est oubliée)
+    const fu = W.payload.dep.fusions;
+    if (fu) W.payload.dep.fusions = fu.map(x => x.split(':').map(Number)).filter(m => !(delta < 0 && m[0] === idx))
+      .map(m => (m[0] >= idx + (delta < 0 ? 1 : 0) ? [m[0] + delta].concat(m.slice(1)) : m).join(':'));
   }
   function majLocale() {
     W.rev++;
@@ -680,16 +684,16 @@
   function ouvrir(s, mode, colKey) {
     const d = dep(); if (!d || !s) return;
     PROP.open = { seq: s.id, mode, col: colKey || '' }; PROP.err = ''; PROP.ok = ''; PROP.motif = ''; PROP.vals = {};
-    MOD = null;   // le formulaire d'ajout / suppression remplace le mode Modifier (un seul bouton d'envoi à l'écran)
+    MOD = null; modal('');   // le formulaire d'ajout / suppression remplace la fenêtre Modifier (un seul bouton d'envoi à l'écran)
     rerenderSeq();
-    setTimeout(() => { const el = document.getElementById(mode === 'ajout' ? 'propZone' : 'propMotif'); if (el) el.scrollIntoView({ block: 'center' }); }, 0);
+    setTimeout(() => { const el = document.getElementById('propZone'); if (el) el.scrollIntoView({ block: 'center' }); }, 0);
   }
   const seqCourante = () => { const A = W.app; if (!A || A.view() !== 'seq') return null; const h = (location.hash || '').slice(1); return (A.seqs() || []).find(s => s.hash === h) || null; };
   // ajout ou suppression d'une séquence (depuis le mode Modifier)
   async function envoyer() {
     const s = seqCourante(), d = dep(), o = PROP.open;
     if (!s || !d || !o || PROP.busy) return;
-    const seq = seqText(s), base = { seqColonne: seqColName(), motif: PROP.motif };
+    const seq = seqText(s), base = { seqColonne: seqColName() };
     let extra;
     if (o.mode === 'ajout') {
       const valeurs = {};
@@ -703,7 +707,7 @@
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
       PROP.ok = rep.fait === 'ecrit' ? (o.mode === 'ajout' ? 'Séquence ajoutée dans le dépouillement.' : 'Séquence supprimée du dépouillement.')
-        : 'Proposition envoyée : un administrateur va la valider. Suivi dans Propositions.';
+        : 'Proposition envoyée : un administrateur va la valider.';
       PROP.okSeq = s.id; PROP.open = null; PROP.liste = null; MOD = null;
       if (rep.fait === 'ecrit' && !appliquer(rep)) refresh(true);   // ancien script : relecture complète
     } catch (e) {
@@ -831,17 +835,18 @@
     finally { lot.busy = false; PROP.lotMsg = lot.msg; renderMsg(); quandLibre(rerenderSeq); }
   }
   W.propositionsHTML = function () {
-    const head = '<div class="view-title"><h1>Propositions</h1><a class="btn small" href="#journal">Journal ›</a></div>';
-    if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux contributeurs et administrateurs</h2><p>Les lecteurs consultent le dépouillement ; demande à un administrateur si tu dois proposer des modifications.</p></div>';
+    const head = `<div class="view-title"><h1 class="hprop">Propositions</h1><span class="vtbtns">${W.peut('journal') ? `${rafraichir('webPList', PROP.lbusy)}<a class="btn small" href="#journal" id="pHistLink">Historique ›</a>` : ''}</span></div>`;
+    if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2><p>Les propositions sont validées par un administrateur.</p></div>';
     if (!PROP.liste) { setTimeout(() => chargerPropositions(false), 0); return head + `<div class="empty"><h2>${PROP.lerr ? 'Liste indisponible' : 'Lecture des propositions…'}</h2><p>${esc(PROP.lerr || 'Onglet SOUMISSIONS du dépouillement.')}</p>${PROP.lerr ? '<div class="tips"><button class="btn" type="button" data-act="webPList">Réessayer</button></div>' : ''}</div>`; }
-    const L = PROP.liste, att = L.filter(p => p.statut === 'en attente'), faites = L.filter(p => p.statut !== 'en attente');
+    // retours du 07/12 : plus de liste « Décidées récemment » ; une proposition décidée ici reste visible avec son résultat
+    // jusqu'au prochain « Rafraîchir »
+    const L = PROP.liste, nAtt = L.filter(p => p.statut === 'en attente').length, att = L.filter(p => p.statut === 'en attente' || PROP.msg[p.id]);
     const admin = estAdmin();
     return head + `<div class="grid2" style="grid-template-columns:1fr">
-      <section class="panel webpanel"><h2>${admin ? 'À valider' : 'En attente'} · ${att.length}</h2>
+      <section class="panel webpanel"><h2>${admin ? 'À valider' : 'En attente'} · ${nAtt}</h2>
         ${PROP.lotMsg ? `<p class="log${/^⚠/.test(PROP.lotMsg) ? ' err' : ''}" id="pLotMsg" style="margin:0 0 10px">${esc(PROP.lotMsg)}</p>` : ''}
         ${att.length ? `<div class="plist" id="pAtt">${groupes(att).map(g => g.imp ? groupeImport(g) : carte(g.p)).join('')}</div>` : '<p class="hint" style="margin:0">Aucune proposition en attente.</p>'}
-        <div class="row"><button class="btn small" type="button" data-act="webPList"${PROP.busy ? ' disabled' : ''}>Relire</button><span class="hint">${admin ? 'Valider écrit le texte tel quel dans la cellule du dépouillement et le note dans JOURNAL. Si la cellule a changé depuis la proposition, rien n’est écrit : un conflit s’affiche.' : 'Pour proposer : ouvre une séquence, bouton Modifier (crayon bleu).' + (PROP.limite != null ? ' Limite : ' + PROP.limite + ' envois par jour.' : '')}</span></div></section>
-      <section class="panel webpanel"><h2>Décidées récemment</h2>${faites.length ? `<details${faites.length < 6 ? ' open' : ''}><summary class="hint">${faites.length} proposition${faites.length > 1 ? 's' : ''}</summary><div class="plist">${faites.slice(0, 60).map(carte).join('')}</div></details>` : '<p class="hint" style="margin:0">Rien pour l’instant.</p>'}</section></div>`;
+      </section></div>`;
   };
 
   // écran Journal (#journal) : toutes les écritures ; un administrateur annule une écriture de cellule
@@ -888,9 +893,9 @@
   }
   const court = t => t.length > 160 ? t.slice(0, 160) + '…' : t;
   W.journalHTML = function () {
-    const head = '<div class="view-title"><h1>Journal</h1><a class="btn small" href="#propositions">Propositions ›</a></div>';
-    if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux contributeurs et administrateurs</h2></div>';
-    if (!PROP.journal) { setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Journal indisponible' : 'Lecture du journal…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du dépouillement.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
+    const head = `<div class="view-title"><h1>Historique</h1><span class="vtbtns">${W.peut('journal') ? rafraichir('webJList', PROP.jbusy) : ''}<a class="btn small" href="#propositions">‹ Propositions</a></span></div>`;
+    if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2></div>';
+    if (!PROP.journal) { setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Historique indisponible' : 'Lecture de l’historique…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du dépouillement.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
     const rows = PROP.journal.map(e => {
       const conf = PROP.jconf[e.n], dis = PROP.jEnCours[e.n] ? ' disabled' : '';
       return `<div class="li jrow" data-n="${e.n}"><span class="label">${esc(quand(e.date))}</span><span><b>${esc(e.action)}</b>${e.seq ? ' · séq. ' + seqLink(e.seq) : ''}${e.colonne && e.colonne[0] !== '(' ? ' · ' + esc(e.colonne) : ''} · <span class="hint">${esc(e.email)}</span>
@@ -902,7 +907,6 @@
     return head + `<section class="panel webpanel"><h2>${PROP.journal.length} dernières écritures</h2>
       ${PROP.jmsg ? `<p class="log${/^⚠/.test(PROP.jmsg) ? ' err' : ''}" id="jMsg" style="margin:0 0 10px">${esc(PROP.jmsg)}</p>` : ''}
       ${rows ? `<div class="list" id="jList">${rows}</div>` : '<p class="hint">Aucune écriture pour l’instant.</p>'}
-      <div class="row"><button class="btn small" type="button" data-act="webJList"${PROP.jbusy ? " disabled" : ""}>Relire</button></div>
       <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du dépouillement. ${estAdmin() ? 'Annuler remet le texte d’avant (cellule du dépouillement, champ d’une fiche décor, réponse à une question, informations du projet) si personne ne l’a modifié depuis ; une question sans réponse est retirée ; une séquence ajoutée est retirée, une séquence supprimée revient à sa place avec ses couleurs. L’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture : cellule, séquence ajoutée ou supprimée, fiche décor, question, réponse ou informations du projet.'}</p></section>`;
   };
 
@@ -961,7 +965,7 @@
     if (a === 'webReload') refresh(true);
     else if (a === 'webPhoto') prendrePhoto();
     else if (a === 'webLogin') { if (W.payload) showLogin(''); else showLogin(''); }
-    else if (a === 'webLogout') { dropJeton(); try { google.accounts.id.disableAutoSelect(); } catch (x) {} W.email = ''; W.role = ''; log('déconnecté'); showLogin('Déconnecté.'); }
+    else if (a === 'webLogout') { dropJeton(); W.email = ''; W.role = ''; log('déconnecté'); showLogin('Déconnecté.'); }
     else if (a === 'webWipe') { if (b.dataset.armed) { wipeLocal().then(() => { dropJeton(); location.reload(); }); } else { b.dataset.armed = '1'; b.textContent = 'Confirmer : effacer'; b.classList.add('primary'); } }
     else if (a === 'webPReload') { PERS.ok = ''; chargerPersonnes(true); }
     else if (a === 'webPAdd') {
@@ -1003,6 +1007,10 @@
     clearTimeout(toastQ[0]); toastQ[0] = setTimeout(() => { el.hidden = true; }, 4000);
   }
   W.toast = toast;
+  // retours du 07/12/2026 : « Relire » devient « Rafraîchir », avec la flèche qui tourne
+  const fleche = '<svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 12a8 8 0 1 1-2.34-5.66"/><path d="M20 4v5h-5"/></svg>';
+  function rafraichir(act, busy, id) { return `<button class="btn small rafr" type="button" data-act="${act}"${id ? ` id="${id}"` : ''}${busy ? ' disabled' : ''}>${fleche}<span>Rafraîchir</span></button>`; }
+  W.rafraichir = rafraichir;
   const crayon = '<svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 20h4L19 9a2.8 2.8 0 0 0-4-4L4 16v4z"/><path d="M13.5 6.5l4 4"/></svg>';
 
   // ---------- page séquence : un seul bouton « Modifier » (maquettes M1 validées le 04/12/2026) ----------
@@ -1012,23 +1020,38 @@
   let MOD = null;
   W.mod = () => MOD;
   const enModSeq = s => !!(MOD && s && s.cells && MOD.seq === s.id);
-  W.enModSeq = enModSeq;
-  W.enMod = (s, c) => enModSeq(s) && !!c;
+  // retours du 07/12/2026 : la modification s'ouvre dans une fenêtre ; la page séquence reste en lecture
+  W.enModSeq = () => false;
+  W.enMod = () => false;
   const modCols = () => { const d = dep(); return d ? d.columns.filter(peutCol) : []; };
   W.modBtn = function (s) {
-    if (!s || !s.cells || !modCols().length || enModSeq(s)) return '';
-    return `<button class="btn modbtn" type="button" data-act="webModOn" id="modOn" aria-label="Modifier cette séquence" title="Modifier">${crayon}</button>`;
+    if (!s || !s.cells || !modCols().length) return '';
+    return `<div class="modrow"><button class="btn modbtn" type="button" data-act="webModOn" id="modOn" aria-label="Modifier cette séquence" title="Modifier">${crayon}</button></div>`;
   };
   function modOuvrir(s) {
     if (!s || !s.cells) return;
     const avant = {}; modCols().forEach(c => { avant[c.key] = String(s.cells[c.key] || ''); });
-    MOD = { seq: s.id, avant, vals: Object.assign({}, avant), motif: '', err: '', conflits: {} };
+    MOD = { seq: s.id, avant, vals: Object.assign({}, avant), err: '', conflits: {} };
     PROP.open = null; PROP.ok = '';
     rerenderSeq();
-    setTimeout(() => { const t = document.querySelector('.deppanel textarea[data-mod]'); if (t) { t.closest('.deppanel').scrollIntoView({ block: 'start' }); } }, 0);
+    dessinerMod();
+  }
+  // fenêtre « Modifier » : tous les champs permis, puis « Écrire dans le dépouillement » (admin) ou « Envoyer » (contributeur)
+  function dessinerMod() {
+    const s = MOD && ((W.app && W.app.seqs()) || []).find(x => x.id === MOD.seq);
+    if (!s) return modal('');
+    const peutSeq = W.peut('proposerSequence'), admin = estAdmin();
+    modal(`<div class="wmhead"><div><b>Modifier · Séq. ${esc(seqText(s) || s.label)}</b><span class="hint">${esc([s.decor, s.sous, effLab(s)].filter(Boolean).join(' · '))}</span></div><button class="wmx" type="button" data-act="webModCancel" aria-label="Fermer">×</button></div>
+      <p class="hint" style="margin:0">${admin ? 'Rien n’est écrit avant « Écrire dans le dépouillement ».' : 'Rien n’est envoyé avant « Envoyer » : chaque champ modifié devient une proposition, validée par un administrateur.'}</p>
+      ${MOD.err ? `<p class="log err" id="modErr" style="margin:0">${esc(MOD.err)}</p>` : ''}
+      <dl class="fields modfields">${dep().columns.map(c => modDD(s, c)).join('')}</dl>
+      ${peutSeq ? `<div class="row"><button class="btn small" type="button" data-act="webPropAjout">${admin ? 'Ajouter' : 'Proposer'} une séquence après</button><button class="btn small" type="button" data-act="webPropSuppr">${admin ? 'Supprimer' : 'Proposer la suppression de'} cette séquence</button></div>` : ''}
+      <div class="row wmfoot modbar" id="modBar"><span class="modcount" id="modCount">${esc(modBarTxt())}</span><span class="modbtns"><button class="btn" type="button" data-act="webModCancel">Annuler</button><button class="btn primary" type="button" data-act="webModSend" id="modSend">${admin ? 'Écrire dans le dépouillement' : 'Envoyer'}</button></span></div>`);
+    setTimeout(() => { const t = document.querySelector('#webModal [data-mod]'); if (t && !document.activeElement.closest('#webModal')) t.focus(); }, 30);
   }
   const modChanges = () => MOD ? Object.keys(MOD.vals).filter(k => nettoyer(MOD.vals[k]) !== nettoyer(MOD.avant[k])) : [];
-  W.modDD = function (s, c) {
+  W.modDD = () => '';   // la page séquence reste en lecture (champs modifiables dans la fenêtre)
+  function modDD(s, c) {
     if (!enModSeq(s)) return '';
     const k = champ(c), d = dep();
     const ro = (txt, note) => `<dt>${esc(c.name)}${note ? ` <span class="modnote">· ${note}</span>` : ''}</dt><dd class="modro">${txt ? esc(txt) : '<span class="hint">(vide)</span>'}</dd>`;
@@ -1049,17 +1072,7 @@
     const n = modChanges().length;
     return n ? n + (estAdmin() ? ' champ' + (n > 1 ? 's' : '') + ' modifié' + (n > 1 ? 's' : '') : ' proposition' + (n > 1 ? 's' : '')) : 'Aucun champ modifié';
   }
-  W.modHead = function (s) {
-    if (!enModSeq(s)) return '';
-    return `<div class="modhead" role="note"><b>Mode Modifier · Séq. ${esc(seqText(s) || s.label)}</b> <span>${estAdmin() ? 'Tous les champs sont modifiables. Rien n’est écrit avant d’appuyer sur « Écrire dans le dépouillement ».' : 'Rien n’est envoyé avant « Envoyer ». Chaque champ modifié devient une proposition, validée par un administrateur.'}</span></div>
-      ${MOD.err ? `<p class="log err" id="modErr" style="margin:8px 0 0">${esc(MOD.err)}</p>` : ''}`;
-  };
-  W.modBar = function (s) {
-    if (!enModSeq(s)) return '';
-    return `<div class="modbar" id="modBar"><span class="modcount" id="modCount">${esc(modBarTxt())}</span>
-      <input id="modMotif" value="${esc(MOD.motif)}" placeholder="Motif (facultatif)" autocomplete="off" aria-label="Motif">
-      <span class="modbtns"><button class="btn" type="button" data-act="webModCancel">Annuler</button><button class="btn primary" type="button" data-act="webModSend" id="modSend">${estAdmin() ? 'Écrire dans le dépouillement' : 'Envoyer'}</button></span></div>`;
-  };
+  // retours du 07/12/2026 : en-tête et barre du mode Modifier dans la fenêtre (dessinerMod), plus de motif
   function modMaj(key) {
     const ch = nettoyer(MOD.vals[key]) !== nettoyer(MOD.avant[key]);
     const t = document.querySelector(`[data-modtag="${CSS.escape(key)}"]`), a = document.querySelector(`[data-modavant="${CSS.escape(key)}"]`);
@@ -1074,12 +1087,12 @@
     if (!keys.length) { MOD.err = 'Aucun champ modifié.'; rerenderSeq(); return; }
     const seq = seqText(s), admin = estAdmin(), m = MOD;
     const cols = keys.map(k => d.columns.find(c => c.key === k)).filter(Boolean);
-    const lot = cols.map(c => ({ type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: m.avant[c.key], texte: nettoyer(m.vals[c.key]), motif: m.motif }));
+    const lot = cols.map(c => ({ type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: m.avant[c.key], texte: nettoyer(m.vals[c.key]) }));
     // A : affichage immédiat (admin) ; propositions comptées tout de suite (contributeur)
     const ess = admin ? cols.map(c => essayer(s.row, colIdx(c.key), nettoyer(m.vals[c.key]))) : [];
     const tmp = admin ? [] : cols.map((c, i) => ({ id: 'envoi-' + Date.now() + '-' + i, type: 'cellule', seq, colonne: c.name, email: W.email }));
     if (tmp.length && W.payload) { W.payload.attente = (W.payload.attente || []).concat(tmp); }
-    MOD = null; PROP.ok = ''; rerenderSeq();
+    MOD = null; PROP.ok = ''; modal(''); rerenderSeq();
     setMsg('Enregistrement dans le dépouillement… ' + cols.length + ' modification' + (cols.length > 1 ? 's' : '') + ' · Séq. ' + seq, 'busy');
     let rep;
     try {
@@ -1089,7 +1102,7 @@
       ess.forEach(x => revenir(x, null));
       if (refusal(e)) return;
       MOD = Object.assign(m, { err: 'Le dépouillement ne répond pas (' + e.message + '). Ta modification n’a pas été écrite ; ta saisie est gardée. Réessaie.' });
-      renderMsg(); quandLibre(rerenderSeq); return;
+      renderMsg(); quandLibre(rerenderSeq); dessinerMod(); return;
     }
     if (setWho(rep)) publish();
     if (W.payload && rep.attente) W.payload.attente = rep.attente;
@@ -1105,10 +1118,10 @@
       modCols().forEach(c => { const cur = String((s.cells || {})[c.key] || ''); avant[c.key] = cur; vals[c.key] = cur; });
       const conflits = {};
       ko.forEach(({ c, r }) => { vals[c.key] = m.vals[c.key]; if (r.code === 'CONFLIT' && r.actuel != null) { avant[c.key] = r.actuel; conflits[c.key] = 1; } });
-      MOD = { seq: s.id, avant, vals, motif: m.motif, conflits, err: ko.map(({ c, r }) => c.name + ' : ' + r.message).join(' ') + (ko.some(x => x.r.code === 'CONFLIT') ? ' L’état actuel de la cellule est affiché sous « Avant » ; ta saisie est gardée.' : '') };
+      MOD = { seq: s.id, avant, vals, conflits, err: ko.map(({ c, r }) => c.name + ' : ' + r.message).join(' ') + (ko.some(x => x.r.code === 'CONFLIT') ? ' L’état actuel de la cellule est affiché sous « Avant » ; ta saisie est gardée.' : '') };
     }
     PROP.okSeq = s.id; PROP.liste = null;
-    renderMsg(); quandLibre(rerenderSeq);
+    renderMsg(); quandLibre(rerenderSeq); if (MOD) dessinerMod();
     if (ok.length) toast(admin ? `✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · noté dans le journal` : `✓ <b>Proposition${ok.length > 1 ? 's' : ''} envoyée${ok.length > 1 ? 's' : ''}</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · un administrateur va valider`, 'ok');
   }
 
@@ -1136,21 +1149,45 @@
       ${q.reponse ? `<div class="qrep"><span class="label">Réponse · ${esc(q.rpar || '?')}${q.rle ? ' · ' + esc(q.rle) : ''}</span><div>${esc(q.reponse)}</div>${W.peut('valider') ? `<button class="btn small" type="button" data-act="webQRep" data-id="${esc(q.id)}">Modifier la réponse</button>` : ''}</div>` : ''}</div>`;
   }
   const effLab = s => [s.ie, s.mo].filter(Boolean).join(' · ');
+  // retours du 07/12/2026 (option B) : les colonnes QUESTIONS du dépouillement (QUESTIONS MES, QUESTIONS DECO…) sont des questions
+  // comme celles de l'onglet QUESTIONS, au même niveau ; étiquette MES ou DÉCO d'après le nom de la colonne ; texte tel qu'écrit.
+  // Elles n'ont pas de réponse enregistrée dans l'app : elles comptent comme ouvertes et se répondent dans le dépouillement.
+  const pourCol = nom => { const f = ' ' + P.fold(nom).toUpperCase().replace(/[^A-Z]+/g, ' ') + ' '; return / MES /.test(f) ? 'MES' : / DECO /.test(f) ? 'DECO' : ''; };
+  function colQs(L) {
+    const d = dep(); if (!d) return [];
+    const out = [];
+    (L || (W.app && W.app.seqs ? W.app.seqs() : [])).forEach(s => (s.questions || []).forEach(x => {
+      const c = d.columns.find(y => y.key === x.k); if (!c || !String(x.v || '').trim()) return;
+      out.push({ col: true, s, seq: seqText(s) || s.label, colonne: c.name, pour: pourCol(c.name), question: String(x.v).trim() });
+    }));
+    return out;
+  }
+  W.colQs = colQs;
+  function qColItem(q, avecSeq) {
+    const s = q.s;
+    return `<div class="qitem ouv qcol">
+      ${avecSeq ? `<div class="qseq">Séq. ${seqLink(q.seq)}${s ? ` <span class="hint">${esc([s.decor, s.sous, effLab(s)].filter(Boolean).join(' · '))}</span>` : ''}</div>` : ''}
+      <div class="qline">${q.pour ? pourTags(q) : ''}<span class="qtxt">${esc(q.question)}</span></div>
+      <div class="qmeta hint">Écrite dans le dépouillement · colonne ${esc(q.colonne)}</div></div>`;
+  }
+  const qItemTout = (q, avecSeq) => q.col ? qColItem(q, avecSeq) : qItem(q, avecSeq);
   W.questionsSeqHTML = function (s) {
     if (!s || !W.payload) return '';
-    const L = qDe(s), ouv = L.filter(q => !q.reponse).length;
+    const L = qDe(s).concat(colQs([s])), ouv = L.filter(q => !q.reponse).length;
     if (!L.length && !W.peut('poserQuestion')) return '';
-    return `<div class="qblock${enModSeq(s) ? ' enmod' : ''}" id="qBlock"><div class="qhead"><h3>Questions${L.length ? ` · ${ouv} ouverte${ouv > 1 ? 's' : ''} · ${L.length - ouv} répondue${L.length - ouv > 1 ? 's' : ''}` : ''}</h3>
+    return `<div class="qblock" id="qBlock"><div class="qhead"><h3>Questions${L.length ? ` · ${ouv} ouverte${ouv > 1 ? 's' : ''} · ${L.length - ouv} répondue${L.length - ouv > 1 ? 's' : ''}` : ''}</h3>
       ${W.peut('poserQuestion') ? '<button class="btn small" type="button" data-act="webQPoser" id="qPoser">+ Ajouter une question</button>' : ''}</div>
-      ${L.length ? L.map(q => qItem(q, false)).join('') : '<p class="hint" style="margin:0">Aucune question sur cette séquence.</p>'}
-      ${enModSeq(s) ? '<p class="hint" style="margin:6px 0 0">Questions et réponses ne passent pas par les boutons du bas : « + Ajouter » et « Répondre » ouvrent une fenêtre.</p>' : ''}</div>`;
+      ${L.length ? L.map(q => qItemTout(q, false)).join('') : '<p class="hint" style="margin:0">Aucune question sur cette séquence.</p>'}</div>`;
   };
   // écran Questions : questions de l'onglet QUESTIONS (filtres), puis les colonnes QUESTIONS du dépouillement telles qu'écrites
   const QF = { etat: 'ouvertes', pour: '' };
   W.questionsHTML = function (ancien) {
     const epSeqs = W.app && W.app.seqsEp ? W.app.seqsEp() : [];
     const dansEp = q => { const s = seqOf(q.seq); return !s || !epSeqs.length || epSeqs.indexOf(s) >= 0; };
-    const all = questions().filter(dansEp);
+    // onglet QUESTIONS et colonnes QUESTIONS du dépouillement, au même niveau, dans l'ordre des séquences
+    const ordre = {}; ((W.app && W.app.seqs && W.app.seqs()) || []).forEach((s, i) => { ordre[normSeq(seqText(s) || s.label)] = i; });
+    const rang = q => ordre[normSeq(q.seq)] != null ? ordre[normSeq(q.seq)] : 1e9;
+    const all = questions().filter(dansEp).concat(colQs(epSeqs.length ? epSeqs : null)).map((q, i) => ({ q, i })).sort((a, b) => rang(a.q) - rang(b.q) || a.i - b.i).map(x => x.q);
     const pourDe = q => (q.pour || '').split(/[,;\/]+/).map(x => P.fold(x).trim().toUpperCase());
     const n = f => all.filter(f).length;
     const L = all.filter(q => (QF.etat === 'toutes' || (QF.etat === 'ouvertes' ? !q.reponse : !!q.reponse)) && (!QF.pour || pourDe(q).indexOf(QF.pour) >= 0));
@@ -1158,12 +1195,7 @@
     let h = `<div class="view-title"><h1>Questions</h1><span class="hint num">${n(q => !q.reponse)} ouverte${n(q => !q.reponse) > 1 ? 's' : ''} · ${n(q => !!q.reponse)} répondue${n(q => !!q.reponse) > 1 ? 's' : ''}</span></div>
       <div class="filters"><div class="seg" role="group" aria-label="État">${b('etat', 'toutes', 'Toutes · ' + all.length)}${b('etat', 'ouvertes', 'Ouvertes · ' + n(q => !q.reponse))}${b('etat', 'repondues', 'Répondues · ' + n(q => !!q.reponse))}</div>
       <div class="seg" role="group" aria-label="Pour">${b('pour', '', 'Tout le monde')}${b('pour', 'MES', 'Pour la MES · ' + n(q => pourDe(q).indexOf('MES') >= 0))}${b('pour', 'DECO', 'Pour la DÉCO · ' + n(q => pourDe(q).indexOf('DECO') >= 0))}</div></div>`;
-    h += L.length ? `<div class="qlist" id="qList">${L.map(q => qItem(q, true)).join('')}</div>` : `<div class="empty"><h2>Aucune question ${QF.etat === 'repondues' ? 'répondue' : QF.etat === 'ouvertes' ? 'ouverte' : ''}</h2><p>${W.peut('poserQuestion') ? 'Pour poser une question : ouvre une séquence, « + Ajouter une question ».' : 'Les questions sont posées depuis la page d’une séquence.'}</p></div>`;
-    const d = dep();
-    if (d && d.columns.some(c => /question/i.test(c.name)) && typeof ancien === 'function') {
-      const t = ancien().replace(/<div class="view-title">.*?<\/div>/, '');
-      if (!/Aucune question ouverte|Pas de colonne/.test(t)) h += `<section class="qold"><h2 class="label">Colonnes QUESTIONS du dépouillement (telles qu’écrites)</h2>${t}</section>`;
-    }
+    h += L.length ? `<div class="qlist" id="qList">${L.map(q => qItemTout(q, true)).join('')}</div>` : `<div class="empty"><h2>Aucune question ${QF.etat === 'repondues' ? 'répondue' : QF.etat === 'ouvertes' ? 'ouverte' : ''}</h2><p>${W.peut('poserQuestion') ? 'Pour poser une question : ouvre une séquence, « + Ajouter une question ».' : 'Les questions sont posées depuis la page d’une séquence.'}</p></div>`;
     return h;
   };
 
@@ -1175,7 +1207,7 @@
     bg.hidden = !html; bg.innerHTML = html ? `<div class="wmodal" role="dialog" aria-modal="true">${html}</div>` : '';
     document.body.classList.toggle('wmodal-open', !!html);
   }
-  function fermerModal() { QM.mode = ''; CM.s = null; modal(''); }
+  function fermerModal() { QM.mode = ''; CM.open = false; CM.s = null; MOD = null; modal(''); }
   function dessinerModal() {
     if (!QM.mode) return modal('');
     const s = seqOf(QM.seq), titre = `Séq. ${esc(QM.seq)}${s && s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}`;
@@ -1192,7 +1224,7 @@
         <div class="qmq"><div>${pourTags(q)} <span class="hint">posée par ${esc(q.par || '?')}${q.le ? ' · ' + esc(q.le) : ''}</span></div><p>${esc(q.question || '')}</p></div>
         ${QM.avant ? `<div class="pl"><span class="label">Réponse actuelle</span>${bloc(QM.avant)}</div>` : ''}
         <label class="pl"><span class="label">Ta réponse</span><textarea id="qmTexte" rows="4"${dis}>${esc(QM.texte)}</textarea></label>
-        <p class="hint">${estAdmin() ? 'Tu es administrateur : ta réponse est écrite tout de suite dans le dépouillement, signée à ton nom.' : 'Tu es contributeur : ta réponse part aux administrateurs et s’affiche ici une fois validée.'}</p>${err}
+        ${estAdmin() ? '' : '<p class="hint">Tu es contributeur : ta réponse part aux administrateurs et s’affiche ici une fois validée.</p>'}${err}
         <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la réponse'}</button></div>`);
     }
     if (!QM.busy) setTimeout(() => { const t = document.getElementById('qmTexte'); if (t && document.activeElement !== t) t.focus(); }, 30);
@@ -1336,7 +1368,6 @@
   document.addEventListener('input', e => {
     const t = e.target;
     if (t.dataset && t.dataset.mod != null && MOD) { MOD.vals[t.dataset.mod] = t.value; modMaj(t.dataset.mod); }
-    else if (t.id === 'modMotif' && MOD) MOD.motif = t.value;
     else if (t.id === 'qmTexte') QM.texte = t.value;
     else if (t.id === 'infoTitre') INFO.titre = t.value;
     else if (t.dataset && t.dataset.il != null) { INFO.lignes[+t.dataset.il].label = t.value; }
@@ -1351,7 +1382,7 @@
     const b = e.target.closest('[data-act^="webMod"],[data-act^="webQ"],[data-act^="webInfo"]'); if (!b) return;
     const a = b.dataset.act;
     if (a === 'webModOn') modOuvrir(seqCourante());
-    else if (a === 'webModCancel') { MOD = null; PROP.open = null; rerenderSeq(); }
+    else if (a === 'webModCancel') { MOD = null; PROP.open = null; modal(''); rerenderSeq(); }
     else if (a === 'webModSend') modEnvoyer();
     else if (a === 'webQPoser') { const s = seqCourante(); if (!s) return; Object.assign(QM, { mode: 'poser', seq: seqText(s) || s.label, id: '', texte: '', pour: { MES: false, DECO: false }, avant: '', err: '' }); dessinerModal(); }
     else if (a === 'webQRep') { const q = questions().find(x => x.id === b.dataset.id); if (!q) return; Object.assign(QM, { mode: 'repondre', seq: q.seq, id: q.id, texte: q.reponse || '', avant: q.reponse || '', err: '' }); dessinerModal(); }
@@ -1422,15 +1453,29 @@
   function majAlerte(sel, c, v) { const el = document.querySelector(sel); if (!el) return; const t = alerteTexte(c, v); el.innerHTML = t; el.hidden = !t; }
 
   // ---------- questions comptées : seulement l'onglet QUESTIONS (les colonnes du tableau restent visibles, non comptées) ----------
-  const qOuvertesDe = L => { const set = new Set((L || []).map(s => normSeq(seqText(s) || s.label))); return questions().filter(q => !q.reponse && set.has(normSeq(q.seq))); };
+  // retours du 07/12/2026 : questions ouvertes = onglet QUESTIONS sans réponse + colonnes QUESTIONS remplies (même niveau)
+  const qOuvertesDe = L => { const set = new Set((L || []).map(s => normSeq(seqText(s) || s.label))); return questions().filter(q => !q.reponse && set.has(normSeq(q.seq))).concat(colQs(L || [])); };
   W.qOuvertes = L => qOuvertesDe(L).length;
-  W.plusQ = () => { const n = questions().filter(q => !q.reponse).length; return n ? n + ' question' + (n > 1 ? 's' : '') + ' ouverte' + (n > 1 ? 's' : '') + ' (onglet QUESTIONS)' : 'Questions et réponses (onglet QUESTIONS)'; };
-  W.needQ = function (seqs, colItems) {
+  W.plusQ = () => { const n = questions().filter(q => !q.reponse).length + colQs().length; return n ? n + ' question' + (n > 1 ? 's' : '') + ' ouverte' + (n > 1 ? 's' : '') : 'Questions et réponses'; };
+  W.needQ = function (seqs) {
     const qs = qOuvertesDe(seqs);
-    let h = qs.length ? `<div class="needq"><h3>Questions ouvertes · ${qs.length}</h3><ul>${qs.map(q => `<li><span class="nt">${pourTags(q)} ${esc(q.question)}</span><span class="ns">${seqLink(q.seq)}</span></li>`).join('')}</ul></div>` : '';
-    if (colItems && colItems.length) h += `<details class="needqcol"><summary class="hint">Colonnes QUESTIONS du dépouillement, telles qu’écrites (non comptées) · ${colItems.length}</summary><ul>${colItems.join('')}</ul></details>`;
-    return h;
+    return qs.length ? `<div class="needq"><h3>Questions ouvertes · ${qs.length}</h3><ul>${qs.map(q => `<li><span class="nt">${q.pour ? pourTags(q) : ''} ${esc(q.question)}</span><span class="ns">${seqLink(q.seq)}</span></li>`).join('')}</ul></div>` : '';
   };
+
+  // ---------- retours du 07/12/2026 : plan de tournage (Chiffres) replié ----------
+  // Le jour même (ou, à défaut, le prochain jour de tournage) est ouvert ; les jours passés et à venir sont repliés.
+  // Une date sans année est comparée au jour et au mois d'aujourd'hui ; une date illisible est rangée « à venir ».
+  W.planJours = function (tgs, ligne) {
+    const t = new Date(), p2 = n => String(n).padStart(2, '0');
+    const auj = t.getFullYear() + '-' + p2(t.getMonth() + 1) + '-' + p2(t.getDate());
+    const cmp = k => /^\d{4}-\d\d-\d\d$/.test(k) ? (k.slice(0, 4) === '0000' ? k.slice(5) < auj.slice(5) ? -1 : k.slice(5) > auj.slice(5) ? 1 : 0 : k < auj ? -1 : k > auj ? 1 : 0) : 1;
+    const passes = tgs.filter(g => cmp(g.key) < 0), suite = tgs.filter(g => cmp(g.key) >= 0);
+    const jour = suite.length && /^\d/.test(suite[0].key) ? suite[0] : null, avenir = jour ? suite.slice(1) : suite;
+    const repli = (id, lab, L) => L.length ? `<details class="pjrs" id="${id}"><summary><span class="label">${lab} · ${L.length} jour${L.length > 1 ? 's' : ''}</span></summary><div class="plan">${L.map(ligne).join('')}</div></details>` : '';
+    return `<div class="pjour" id="planJour"><span class="label">${jour ? (cmp(jour.key) === 0 ? 'Aujourd’hui' : 'Prochain jour de tournage') : 'Aucun jour de tournage à venir'}</span>${jour ? `<div class="plan">${ligne(jour)}</div>` : ''}</div>`
+      + repli('planPasses', 'Jours passés', passes) + repli('planAvenir', 'À venir', avenir);
+  };
+  W.nAttente = () => W.peut('valider') && W.payload && W.payload.attente ? W.payload.attente.length : 0;
 
   // ---------- fiche d'intervention : un PDF par décor dans le dossier FICHES INTERVENTION, nommé « LIEU - DÉCOR.pdf » ----------
   const ficheCle = t => P.fold(String(t || '')).replace(/\.pdf$/i, '').replace(/\s*[-–—]\s*/g, ' - ').replace(/\s+/g, ' ').trim().toUpperCase();
@@ -1455,37 +1500,51 @@
     } catch (e) { try { if (w) w.close(); } catch (x) {} if (!refusal(e)) toast('⚠ ' + esc(e.message), 'ko'); }
   }
 
-  // ---------- crayon du tableau : « Demander une modification » (contributeur) / « Modifier une cellule » (admin, direct) ----------
-  const CM = { s: null, col: '', texte: '', motif: '', actuel: null, busy: false, err: '' };
+  // ---------- crayon du tableau (retours du 07/12/2026 : un seul, à côté du bouton Excel) ----------
+  // « Modifier une cellule » (admin, écrit tout de suite) / « Demander une modification » (contributeur, validée par un admin) :
+  // on choisit la séquence, puis la colonne.
+  const CM = { open: false, s: null, seqTxt: '', col: '', texte: '', actuel: null, busy: false, err: '' };
   W.cm = CM;
-  W.crayonTab = function (s) {
-    if (!s || !s.cells || !dep() || !modCols().length) return '';
-    const lab = (estAdmin() ? 'Modifier une cellule' : 'Demander une modification') + ' · séq. ' + s.label;
-    return `<button class="tabpen" type="button" data-act="webCrayon" data-h="${esc(s.hash)}" aria-label="${esc(lab)}" title="${esc(lab)}">${crayon}</button>`;
+  W.crayonTab = function () {
+    if (!dep() || !modCols().length) return '';
+    const lab = estAdmin() ? 'Modifier une cellule' : 'Demander une modification';
+    return `<button class="btn modbtn tabpen" type="button" data-act="webCrayon" id="crOpen" aria-label="${esc(lab)}" title="${esc(lab)}">${crayon}</button>`;
   };
+  const seqsAvecLigne = () => ((W.app && W.app.seqs()) || []).filter(x => x.cells);
   function crayonOuvrir(hash) {
-    const s = ((W.app && W.app.seqs()) || []).find(x => x.hash === hash); if (!s) return;
-    Object.assign(CM, { s, col: '', texte: '', motif: '', actuel: null, busy: false, err: '' });
+    const s = hash ? seqsAvecLigne().find(x => x.hash === hash) || null : null;
+    Object.assign(CM, { open: true, s, seqTxt: s ? seqText(s) || s.label : '', col: '', texte: '', actuel: null, busy: false, err: '' });
     dessinerCrayon();
+    setTimeout(() => { const t = document.getElementById(s ? 'crCol' : 'crSeq'); if (t) t.focus(); }, 30);
+  }
+  function choisirSeq(t) {
+    const v = normSeq(t), s = v ? seqsAvecLigne().find(x => normSeq(seqText(x) || x.label) === v) || null : null;
+    if (s === CM.s) return;
+    CM.s = s; CM.actuel = null; CM.err = '';
+    if (s && CM.col) CM.texte = String(s.cells[CM.col] || '');
+    dessinerCrayon();
+    setTimeout(() => { const el = document.getElementById(s && !CM.col ? 'crCol' : 'crSeq'); if (el && document.activeElement !== el) el.focus(); }, 30);
   }
   function dessinerCrayon() {
-    const s = CM.s; if (!s) return modal('');
-    const cols = modCols(), c = cols.find(x => x.key === CM.col);
-    const actuel = CM.actuel != null ? CM.actuel : c ? String(s.cells[c.key] || '') : '';
+    if (!CM.open) return modal('');
+    const s = CM.s, cols = modCols(), c = cols.find(x => x.key === CM.col);
+    const actuel = !s || !c ? '' : CM.actuel != null ? CM.actuel : String(s.cells[c.key] || '');
     const dis = CM.busy ? ' disabled' : '', admin = estAdmin();
     const saisie = c && estSugg(c) ? `<input id="crTexte" list="sg-${esc(c.key)}" value="${esc(CM.texte)}" autocomplete="off"${dis}>${datalist(c)}` : `<textarea id="crTexte" rows="4"${dis}>${esc(CM.texte)}</textarea>`;
-    modal(`<div class="wmhead"><div><b>${admin ? 'Modifier une cellule' : 'Demander une modification'}</b><span class="hint">Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}</span></div><button class="wmx" type="button" data-act="webCrClose" aria-label="Fermer">×</button></div>
+    modal(`<div class="wmhead"><div><b>${admin ? 'Modifier une cellule' : 'Demander une modification'}</b><span class="hint">${s ? `Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}` : 'Choisis la séquence et la colonne'}</span></div><button class="wmx" type="button" data-act="webCrClose" aria-label="Fermer">×</button></div>
+      <label class="pl"><span class="label">Séquence</span><input id="crSeq" list="crSeqs" value="${esc(CM.seqTxt)}" placeholder="N° de séquence" autocomplete="off" inputmode="text"${dis}><datalist id="crSeqs">${seqsAvecLigne().map(x => `<option value="${esc(seqText(x) || x.label)}">${esc(x.decor || '')}</option>`).join('')}</datalist></label>
+      ${CM.seqTxt && !s ? `<p class="hint" id="crSeqKo" style="margin:0">Aucune séquence « ${esc(CM.seqTxt)} » dans le dépouillement.</p>` : ''}
       <label class="pl"><span class="label">Colonne</span><select id="crCol"${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-      ${c ? `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>
+      ${c && s ? `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>
       <label class="pl"><span class="label">Nouveau texte</span>${saisie}</label>${alerteHTML(c, CM.texte, 'id="crWarn"')}` : ''}
-      <label class="pl"><span class="label">Motif (facultatif)</span><input id="crMotif" value="${esc(CM.motif)}" placeholder="Pourquoi ce changement ?" autocomplete="off"${dis}></label>
-      <p class="hint">${admin ? 'Tu es administrateur : le texte est écrit tout de suite dans le dépouillement, noté dans le journal.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS : elle ne se modifie pas.'}</p>
+      <p class="hint">${admin ? 'Tu es administrateur : le changement est effectif immédiatement.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS : elle ne se modifie pas.'}</p>
       ${CM.err ? `<p class="log err" id="crErr">${esc(CM.err)}</p>` : ''}
       <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`);
   }
   async function crayonEnvoyer() {
     const s = CM.s, c = modCols().find(x => x.key === CM.col);
-    if (!s || CM.busy) return;
+    if (CM.busy) return;
+    if (!s) { CM.err = 'Choisis la séquence (son numéro).'; return dessinerCrayon(); }
     if (!c) { CM.err = 'Choisis la colonne à modifier.'; return dessinerCrayon(); }
     const actuel = CM.actuel != null ? CM.actuel : String(s.cells[c.key] || ''), texte = nettoyer(CM.texte);
     if (texte === nettoyer(actuel)) { CM.err = 'Le nouveau texte est identique à celui d’aujourd’hui.'; return dessinerCrayon(); }
@@ -1493,16 +1552,16 @@
     const admin = estAdmin(), seq = seqText(s);
     const ess = admin ? essayer(s.row, colIdx(c.key), texte) : null;
     try {
-      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte, motif: CM.motif }));
+      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte }));
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      CM.busy = false; CM.s = null; modal(''); renderMsg();
+      CM.busy = false; CM.open = false; CM.s = null; modal(''); renderMsg();
       if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(c.name)} · noté dans le journal`); }
       else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
     } catch (e) {
       revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
       CM.busy = false;
-      if (refusal(e)) { CM.s = null; modal(''); return; }
+      if (refusal(e)) { CM.open = false; CM.s = null; modal(''); return; }
       CM.err = e.message;
       if (e.code === 'CONFLIT' && e.rep && e.rep.actuel != null) { CM.actuel = e.rep.actuel; CM.err += ' Le texte d’aujourd’hui est mis à jour ; ta saisie est gardée.'; }
       dessinerCrayon();
@@ -1510,13 +1569,18 @@
   }
   document.addEventListener('input', e => {
     const t = e.target;
-    if (t.id === 'crTexte' && CM.s) { CM.texte = t.value; const c = modCols().find(x => x.key === CM.col); if (c) majAlerte('#crWarn', c, t.value); }
-    else if (t.id === 'crMotif') CM.motif = t.value;
+    if (t.id === 'crTexte' && CM.open) { CM.texte = t.value; const c = modCols().find(x => x.key === CM.col); if (c) majAlerte('#crWarn', c, t.value); }
+    else if (t.id === 'crSeq' && CM.open) {
+      // numéro complet et sans suite possible (ou choisi dans la liste) : la séquence est prise tout de suite
+      CM.seqTxt = t.value; const v = normSeq(t.value), L = seqsAvecLigne().map(x => normSeq(seqText(x) || x.label)).filter(k => v && k.indexOf(v) === 0);
+      if (L.length === 1 && L[0] === v) choisirSeq(t.value);
+    }
   });
   document.addEventListener('change', e => {
-    if (e.target.id !== 'crCol' || !CM.s) return;
+    if (e.target.id === 'crSeq' && CM.open) { CM.seqTxt = e.target.value; choisirSeq(e.target.value); if (!CM.s) dessinerCrayon(); return; }
+    if (e.target.id !== 'crCol' || !CM.open) return;
     CM.col = e.target.value; CM.actuel = null; CM.err = '';
-    CM.texte = String(CM.s.cells[CM.col] || '');
+    CM.texte = CM.s ? String(CM.s.cells[CM.col] || '') : '';
     dessinerCrayon();
     setTimeout(() => { const t = document.getElementById('crTexte'); if (t) t.focus(); }, 30);
   });
@@ -1542,10 +1606,9 @@
     return `<section class="panel webpanel" id="emPanel">${titre}
       <label class="emopt"><input type="checkbox" id="emRecap"${f.recap ? ' checked' : ''}${dis}><span><b>Récap du matin</b><span class="hint">Vers 8 h : ce qui a changé depuis la veille${W.peut('valider') ? ', les propositions à valider' : ''} et les questions ouvertes. Rien ne part s’il n’y a rien de nouveau.</span></span></label>
       <fieldset class="emal"><legend class="label">Alertes</legend>
-        ${radio('toutes', 'Toutes', 'Chaque nouveauté : propositions, modifications, questions, réponses, remarques, fiches décors (jamais tes propres actions).')}
+        ${radio('toutes', 'Toutes', 'Chaque nouveauté : propositions, modifications, questions, réponses, fiches décors (jamais tes propres actions).')}
         ${radio('concerne', 'Seulement ce qui me concerne', 'Les réponses à tes questions, tes propositions validées ou refusées.')}
         ${radio('aucune', 'Aucune', 'Pas d’alerte.')}</fieldset>
-      <p class="hint" style="margin:8px 0 0">Les alertes sont groupées : un e-mail part 10 minutes après la dernière nouveauté, au plus tard 30 minutes après la première. L’e-mail d’invitation (quand on t’ajoute à la liste) part toujours.${EM.prefs.defaut ? ' Tu as les choix par défaut de ton rôle.' : ''}</p>
       ${W.peut('personnes') ? `<p class="hint" style="margin:6px 0 0">Pour changer les choix de quelqu’un d’autre : colonnes RECAP (OUI / NON) et ALERTES (TOUTES / ME CONCERNE / AUCUNE) de l’onglet UTILISATEURS du dépouillement ; case vide = choix par défaut du rôle.${EM.quota != null ? ` Quota Gmail : encore ${EM.quota} e-mail${EM.quota > 1 ? 's' : ''} possible${EM.quota > 1 ? 's' : ''} aujourd’hui.` : ''}${EM.perdus ? ` ⚠ ${EM.perdus} e-mail${EM.perdus > 1 ? 's' : ''} non envoyé${EM.perdus > 1 ? 's' : ''} aujourd’hui (quota atteint).` : ''}</p>` : ''}
       ${EM.err ? `<p class="log err" id="emErr" style="margin:8px 0 0">${esc(EM.err)}</p>` : ''}${EM.ok ? `<p class="log" id="emOk" style="margin:8px 0 0">${esc(EM.ok)}</p>` : ''}
       ${change ? `<div class="row"><button class="btn primary" type="button" data-act="webEmSave" id="emSave"${dis}>${EM.busy ? 'Enregistrement…' : 'Enregistrer mes choix'}</button><button class="btn" type="button" data-act="webEmCancel"${dis}>Annuler</button></div>` : ''}</section>`;
@@ -1589,7 +1652,7 @@
   const lettre = i => { let s = ''; i++; while (i > 0) { const m = (i - 1) % 26; s = String.fromCharCode(65 + m) + s; i = Math.floor((i - 1) / 26); } return s; };
   const NS = 'xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"';
   // grille (texte affiché), fonds {"ligne:colonne": "#rrggbb"}, ligne d'en-tête h ; toutes les cellules en texte (format @)
-  function fichierXlsx(grille, fonds, h, origine) {
+  function fichierXlsx(grille, fonds, h, origine, fusions) {
     const larg = grille.reduce((m, r) => Math.max(m, r.length), 0);
     const coul = [...new Set(Object.values(fonds || {}).map(c => String(c).replace('#', '').toUpperCase()).filter(c => /^[0-9A-F]{6}$/.test(c)))];
     const iCoul = {}; coul.forEach((c, i) => { iCoul[c] = i; });
@@ -1612,7 +1675,7 @@
       rows += `<row r="${i + 1}">${cells}</row>`;
     });
     const feuille = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet ${NS}><sheetViews><sheetView workbookViewId="0">${h >= 0 ? `<pane ySplit="${h + 1}" topLeftCell="A${h + 2}" activePane="bottomLeft" state="frozen"/>` : ''}</sheetView></sheetViews>`
-      + `<cols>${largeurs.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData></worksheet>`;
+      + `<cols>${largeurs.map((w, c) => `<col min="${c + 1}" max="${c + 1}" width="${w}" customWidth="1"/>`).join('')}</cols><sheetData>${rows}</sheetData>${fusionsXml(fusions)}</worksheet>`;
     const json = JSON.stringify(origine), morceaux = [];
     for (let i = 0; i < json.length; i += 30000) morceaux.push(json.slice(i, i + 30000));
     const cachee = `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>\n<worksheet ${NS}><sheetData>${morceaux.map((m, i) => `<row r="${i + 1}"><c r="A${i + 1}" t="inlineStr"><is><t xml:space="preserve">${xesc(m)}</t></is></c></row>`).join('')}</sheetData></worksheet>`;
@@ -1625,6 +1688,11 @@
       { nom: 'xl/worksheets/sheet1.xml', data: feuille },
       { nom: 'xl/worksheets/sheet2.xml', data: cachee }]);
   }
+  // retours du 07/12/2026 : cellules fusionnées du dépouillement reprises dans le fichier Excel
+  function fusionsXml(fusions) {
+    const L = (fusions || []).map(x => String(x).split(':').map(Number)).filter(m => m.length === 4 && m.every(n => n >= 0) && (m[2] > 1 || m[3] > 1));
+    return L.length ? `<mergeCells count="${L.length}">${L.map(([r, c, nr, nc]) => `<mergeCell ref="${lettre(c)}${r + 1}:${lettre(c + nc - 1)}${r + nr}"/>`).join('')}</mergeCells>` : '';
+  }
   const ntx = v => String(v == null ? '' : v).replace(/\r/g, '').trim();
   const cleCol = t => P.fold(ntx(t)).toUpperCase().replace(/\s+/g, ' ').trim();
   const nomCol = t => ntx(t).replace(/\s+/g, ' ');
@@ -1633,7 +1701,7 @@
     const p = W.payload; if (!p || !p.dep) return;
     const grille = p.dep.valeurs, sc = seqColName(), h = ligneTete(grille, sc), maintenant = new Date();
     const origine = { app: 'depouillement-deco', v: 1, telecharge: maintenant.toISOString(), sheet: (p.sheet && p.sheet.nom) || '', lu: p.lu, seqColonne: sc, grille };
-    const blob = fichierXlsx(grille, p.dep.fonds, h, origine);
+    const blob = fichierXlsx(grille, p.dep.fonds, h, origine, p.dep.fusions);
     const titre = (params().title || (p.sheet && p.sheet.nom) || 'Depouillement').replace(/[\\/:*?"<>|#%]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60);
     const nom = 'Depouillement ' + titre + ' ' + maintenant.toISOString().slice(0, 10) + '.xlsx';
     const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = nom; document.body.appendChild(a); a.click();
@@ -1736,11 +1804,11 @@
     if (!choisis.length) { XL.err = 'Aucun changement coché.'; return rerenderXl(); }
     XL.busy = true; XL.err = ''; rerenderXl();
     try {
-      const rep = await enchainer(() => call('importer', { fichier: XL.fichier, telecharge: a.telecharge, motif: nettoyer(XL.motif), seqColonne: a.seqColonne, changements: choisis }));
+      const rep = await enchainer(() => call('importer', { fichier: XL.fichier, telecharge: a.telecharge, seqColonne: a.seqColonne, changements: choisis }));
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
       PROP.liste = null;
-      XL.ok = rep.n + ' changement' + (rep.n > 1 ? 's' : '') + ' envoyé' + (rep.n > 1 ? 's' : '') + ' en propositions' + (estAdmin() ? ' : à valider dans Propositions (« Tout valider » possible).' : ' : un administrateur va les valider. Suivi dans Propositions.');
+      XL.ok = rep.n + ' changement' + (rep.n > 1 ? 's' : '') + ' envoyé' + (rep.n > 1 ? 's' : '') + ' en propositions' + (estAdmin() ? ' : à valider dans Propositions (« Tout valider » possible).' : ' : un administrateur va les valider.');
       XL.okIgn = rep.ignores || []; XL.analyse = null; XL.motif = '';
       renderMsg();
       toast('✓ <b>Fichier réimporté</b> · ' + rep.n + ' proposition' + (rep.n > 1 ? 's' : ''));
@@ -1758,7 +1826,7 @@
       <div class="row"><button class="btn primary" type="button" data-act="webXlDown" id="xlDown">Télécharger (.xlsx)</button></div></section>`;
     if (!peutImp) return h + `<section class="panel webpanel"><h2>Réimporter un fichier modifié</h2><p class="hint" style="margin:0">Réservé aux contributeurs et aux administrateurs.</p></section></div>`;
     h += `<section class="panel webpanel" id="xlImp"><h2>Réimporter un fichier modifié</h2>
-      <p class="hint" style="margin:0">Modifie le fichier téléchargé depuis l’app, puis réimporte-le. L’app le compare à la version que tu as téléchargée, cellule par cellule (clé : numéro de séquence) : chaque changement devient une proposition${estAdmin() ? ' (même pour un administrateur : tu vois tout avant que ce soit écrit)' : ', validée par un administrateur'}. Les colonnes sont reconnues par leur titre : déplacée, elle est reconnue ; renommée ou ajoutée, elle est ignorée. La date de tournage est ignorée (elle vient des FDS). Un réimport compte pour un seul envoi.</p>
+      <p class="hint" style="margin:0">Modifie le fichier téléchargé depuis l’app, puis réimporte-le. L’app le compare à la version que tu as téléchargée, cellule par cellule (clé : numéro de séquence) : chaque changement devient une proposition${estAdmin() ? ' (même pour un administrateur : tu vois tout avant que ce soit écrit)' : ', validée par un administrateur'}. Les colonnes sont reconnues par leur titre : déplacée, elle est reconnue ; renommée ou ajoutée, elle est ignorée.</p>
       <div class="row"><label class="btn${XL.analyse ? '' : ' primary'}"><input type="file" id="xlFile" accept=".xlsx,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" hidden${dis}>Choisir le fichier…</label>${XL.busy && !XL.analyse ? '<span class="hint">Lecture du fichier…</span>' : ''}</div>
       ${XL.err ? `<p class="log err" id="xlErr" style="margin:10px 0 0">${esc(XL.err)}</p>` : ''}
       ${XL.ok ? `<p class="log" id="xlOk" style="margin:10px 0 0">${esc(XL.ok)} <a href="#propositions">Propositions ›</a></p>${XL.okIgn.length ? `<ul class="xlign">${XL.okIgn.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}` : ''}`;
@@ -1775,7 +1843,6 @@
         ${a.sansOrigine ? '<p class="log err" style="margin:0 0 8px">Ce fichier ne vient pas de l’app (ou sa feuille cachée APP_ORIGINE a été supprimée) : il est comparé au dépouillement tel qu’il est maintenant. Vérifie chaque ligne.</p>' : `<p class="hint" style="margin:0 0 8px">Comparé à la version téléchargée le ${esc(quand(a.telecharge))}.</p>`}
         ${a.ignores.length ? `<details class="xlign"${a.ignores.length < 5 ? ' open' : ''}><summary class="hint">${a.ignores.length} élément${a.ignores.length > 1 ? 's' : ''} ignoré${a.ignores.length > 1 ? 's' : ''}</summary><ul>${a.ignores.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>` : ''}
         ${a.changements.length ? `<div class="xllist" id="xlList">${a.changements.slice(0, 400).map(lig).join('')}</div>${a.changements.length > 400 ? `<p class="hint">… et ${a.changements.length - 400} autres (tous envoyés s’ils restent cochés).</p>` : ''}
-          <label class="pl"><span class="label">Motif (facultatif)</span><input id="xlMotif" value="${esc(XL.motif)}" placeholder="Ex. : relu en réunion de prépa" autocomplete="off"${dis}></label>
           <div class="row"><button class="btn primary" type="button" data-act="webXlSend" id="xlSend"${dis || (!n ? ' disabled' : '')}>${XL.busy ? 'Envoi…' : 'Envoyer ' + n + ' changement' + (n > 1 ? 's' : '') + ' en propositions'}</button><button class="btn" type="button" data-act="webXlCancel"${dis}>Annuler</button></div>`
           : '<p class="hint">Rien n’a changé par rapport à la version téléchargée.</p>'}</div>`;
     }
@@ -1793,7 +1860,7 @@
     const b = e.target.closest('[data-act^="webCr"],[data-act^="webEm"],[data-act^="webXl"],[data-act="webFicheInt"]'); if (!b) return;
     const a = b.dataset.act;
     if (a === 'webCrayon') { e.preventDefault(); e.stopPropagation(); crayonOuvrir(b.dataset.h); }
-    else if (a === 'webCrClose') { if (!CM.busy) { CM.s = null; modal(''); } }
+    else if (a === 'webCrClose') { if (!CM.busy) { CM.open = false; CM.s = null; modal(''); } }
     else if (a === 'webCrEnvoyer') crayonEnvoyer();
     else if (a === 'webEmSave') emailsEnregistrer();
     else if (a === 'webEmCancel') { EM.form = null; rerender(); }
@@ -1802,7 +1869,7 @@
     else if (a === 'webXlCancel') { XL.analyse = null; XL.err = ''; rerenderXl(); }
     else if (a === 'webFicheInt') ouvrirFiche(b.dataset.id);
   }, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && CM.s && !CM.busy) { CM.s = null; modal(''); } });
+  document.addEventListener('keydown', e => { if (e.key === 'Escape' && CM.open && !CM.busy) { CM.open = false; CM.s = null; modal(''); } });
 
   // ---------- app installable (icône sur l'écran d'accueil) ----------
   if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js?v=' + APPV).catch(() => {}); } catch (e) {} }
