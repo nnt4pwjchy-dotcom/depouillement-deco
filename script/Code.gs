@@ -43,7 +43,7 @@
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'jalon4b-2';
+var VERSION = 'retours4-1';
 var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL', soum: 'SOUMISSIONS',
   questions: 'QUESTIONS', remarques: 'REMARQUES', demandes: 'DEMANDES' };
 var ROLES = ['administrateur', 'contributeur', 'lecteur'];
@@ -57,12 +57,13 @@ var ROLES = ['administrateur', 'contributeur', 'lecteur'];
  * colonnes, deposerScenario, projets : plus tard.
  */
 var DROITS_LECTEUR = ['consulter', 'ficheDecor', 'remarque', 'poserQuestion'];
-var DROITS_CONTRIBUTEUR = DROITS_LECTEUR.concat(['journal', 'proposerCellule', 'proposerContexte',
+// retours du 07/12/2026 : propositions et historique (journal) réservés aux administrateurs
+var DROITS_CONTRIBUTEUR = DROITS_LECTEUR.concat(['proposerCellule', 'proposerContexte',
   'proposerSequence', 'repondreQuestion', 'noteFiche', 'commenter']);
 var DROITS = {
   lecteur: DROITS_LECTEUR,
   contributeur: DROITS_CONTRIBUTEUR,
-  administrateur: DROITS_CONTRIBUTEUR.concat(['valider', 'colonnes', 'deposerScenario', 'deposerFds', 'personnes', 'projets', 'enregistrerLecture', 'infosProjet'])
+  administrateur: DROITS_CONTRIBUTEUR.concat(['journal', 'valider', 'colonnes', 'deposerScenario', 'deposerFds', 'personnes', 'projets', 'enregistrerLecture', 'infosProjet'])
 };
 /** Droit demandé par chaque action. Une action absente de ce tableau est refusée. */
 var ACTIONS = {
@@ -122,6 +123,13 @@ function traiter_(corps) {
   MEMO_ = {};
   var id = verifierJeton_(corps.idToken);
   if (!id.ok) return id;
+  var rep = traiterConnecte_(corps, id);
+  // connexion gardée 30 jours : après un jeton Google accepté, l'app reçoit un laissez-passer signé par le script
+  if (id.google && rep && rep.ok) rep.session = creerSession_(id.email);
+  return rep;
+}
+
+function traiterConnecte_(corps, id) {
 
   var role = roleDe_(id.email);
   if (!role) {
@@ -183,11 +191,42 @@ function traiter_(corps) {
   return { ok: false, code: 'ACTION_INCONNUE', message: 'Action inconnue : ' + corps.action };
 }
 
-/** Vérifie un jeton d'identité Google (JWT) auprès de Google. */
+/**
+ * Laissez-passer (retours du 07/12/2026) : « S1.<données>.<signature> », données = {email, exp} (30 jours),
+ * signature HMAC-SHA256 avec une clé secrète tirée au hasard et gardée dans les propriétés du script (SESSION_SECRET).
+ * Le rôle est toujours relu dans UTILISATEURS à chaque appel : une personne retirée est bloquée tout de suite.
+ * Pour déconnecter tout le monde : supprimer la propriété SESSION_SECRET (Paramètres du projet › Propriétés du script).
+ */
+var DUREE_SESSION_JOURS = 30;
+function cleSession_() {
+  var props = PropertiesService.getScriptProperties();
+  var k = props.getProperty('SESSION_SECRET');
+  if (!k) { k = Utilities.getUuid() + Utilities.getUuid(); props.setProperty('SESSION_SECRET', k); }
+  return k;
+}
+function signerSession_(donnees) {
+  return Utilities.base64EncodeWebSafe(Utilities.computeHmacSha256Signature(donnees, cleSession_()));
+}
+function creerSession_(email) {
+  var d = Utilities.base64EncodeWebSafe(JSON.stringify({ email: email, exp: Math.floor(Date.now() / 1000) + DUREE_SESSION_JOURS * 86400 }));
+  return 'S1.' + d + '.' + signerSession_(d);
+}
+function verifierSession_(jeton) {
+  var p = jeton.split('.');
+  if (p.length !== 3 || signerSession_(p[1]) !== p[2]) return { ok: false, code: 'JETON_INVALIDE', message: 'Connexion non reconnue, reconnecte-toi.' };
+  var info;
+  try { info = JSON.parse(Utilities.newBlob(Utilities.base64DecodeWebSafe(p[1])).getDataAsString()); } catch (e) { info = null; }
+  if (!info || !info.email) return { ok: false, code: 'JETON_INVALIDE', message: 'Connexion non reconnue, reconnecte-toi.' };
+  if (!(Number(info.exp) > Math.floor(Date.now() / 1000))) return { ok: false, code: 'JETON_EXPIRE', message: 'Connexion expirée (30 jours), reconnecte-toi.' };
+  return { ok: true, email: String(info.email).trim().toLowerCase() };
+}
+
+/** Vérifie un laissez-passer du script, ou un jeton d'identité Google (JWT) auprès de Google. */
 function verifierJeton_(jeton) {
   if (!jeton || typeof jeton !== 'string') {
     return { ok: false, code: 'NON_CONNECTE', message: 'Aucun jeton de connexion reçu.' };
   }
+  if (jeton.indexOf('S1.') === 0) return verifierSession_(jeton);
   if (CLIENT_ID.indexOf('COLLER_ICI') === 0) {
     return { ok: false, code: 'CONFIG', message: 'CLIENT_ID non renseigné dans le script.' };
   }
@@ -223,7 +262,7 @@ function verifierJeton_(jeton) {
     if (reste > 30) cache.put(cle, JSON.stringify({ aud: info.aud, iss: info.iss, email: info.email,
                                                      email_verified: info.email_verified, exp: info.exp }), reste);
   }
-  return { ok: true, email: String(info.email).trim().toLowerCase() };
+  return { ok: true, google: true, email: String(info.email).trim().toLowerCase() };
 }
 
 /** Rôle écrit dans UTILISATEURS (colonne A = e-mail, B = rôle), ou null. */
@@ -2011,7 +2050,8 @@ function installerAutomatismes() {
 
 /**
  * Un onglet tel qu'affiché : valeurs = texte affiché (dates, nombres comme dans le Sheet),
- * fonds = couleurs de fond autres que le blanc, {"ligne:colonne": "#rrggbb"} (0 = première ligne).
+ * fonds = couleurs de fond autres que le blanc, {"ligne:colonne": "#rrggbb"} (0 = première ligne) ;
+ * fusions (s'il y en a) = cellules fusionnées, ["ligne:colonne:lignes:colonnes"].
  */
 function lireOnglet_(nom, avecFonds) {
   var f = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(nom);
@@ -2020,15 +2060,23 @@ function lireOnglet_(nom, avecFonds) {
   var valeurs = plage.getDisplayValues();
   // retire les lignes vides en fin d'onglet (mise en forme sans texte)
   while (valeurs.length && valeurs[valeurs.length - 1].join('') === '') valeurs.pop();
-  var fonds = {};
+  var fonds = {}, fusions = [];
   if (avecFonds && valeurs.length) {
+    // retours du 07/12/2026 : cellules fusionnées, reprises dans l'export Excel (« ligne:colonne:lignes:colonnes », 0 = première)
+    try {
+      f.getRange(1, 1, valeurs.length, valeurs[0].length).getMergedRanges().forEach(function (m) {
+        fusions.push((m.getRow() - 1) + ':' + (m.getColumn() - 1) + ':' + m.getNumRows() + ':' + m.getNumColumns());
+      });
+    } catch (e) {}
     var bg = f.getRange(1, 1, valeurs.length, valeurs[0].length).getBackgrounds();
     for (var r = 0; r < bg.length; r++) for (var c = 0; c < bg[r].length; c++) {
       var h = String(bg[r][c] || '').toLowerCase();
       if (h && h !== '#ffffff' && h !== 'white') fonds[r + ':' + c] = h;
     }
   }
-  return { onglet: nom, valeurs: valeurs, fonds: fonds };
+  var out = { onglet: nom, valeurs: valeurs, fonds: fonds };
+  if (fusions.length) out.fusions = fusions;
+  return out;
 }
 
 /** Tout ce qu'il faut à l'app, avec une empreinte : si l'app a déjà cette version, rien n'est renvoyé. */
