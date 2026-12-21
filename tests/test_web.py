@@ -1477,6 +1477,36 @@ async def main():
         await ctx.close()
         del S.users['contrib@test.fr']
 
+        # ---------- version 15 : épisode lu dans le nom du PDF, numéros d'un PDF qui repart à 1, épisode d'un tableau ----------
+        S.pdfs.append({'id': 'PDF7xxxxxxxxxxxxxxxxxxxx', 'nom': 'BRI-EPISODE7.pdf', 'maj': 1733300000099, 'path': FIX / 'ep1.pdf'})
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1500)
+        noms = await pg.evaluate("['BRI-EPISODE7.pdf', 'BRI 03 EP 2 v3.pdf', 'Ep.08_final.pdf', 'ÉPISODE 1.pdf', 'TEST episode 3.pdf', 'Dépouillement.pdf', 'BRI saison 3.pdf'].map(n => window.__web.epDuNom(n))")
+        check('v15 · épisode lu dans le nom du PDF (EPISODE7, EP 2, Ep.08, ÉPISODE 1), rien sans numéro d’épisode', noms == [7, 2, 8, 1, 3, 0, 0], noms)
+        dec = await pg.evaluate("['1', '12 A', '75', '701', 'L3'].map(x => window.__web.decaler(x, 7))")
+        check('v15 · règle des centaines pour l’ép. 7 : 1 → 701, 12 A → 712 A, 701 et sans numéro inchangés', dec == ['701', '712 A', '775', '701', 'L3'], dec)
+        await pg.goto(base + '#projet'); ok = await wait_text(pg, '#main', r'BRI-EPISODE7[\s\S]*du PDF = séquences 701')
+        t = await pg.inner_text('#main')
+        check('v15 · Projet › Scénarios : PDF de l’ép. 7 numéroté à partir de 1 relié aux séquences 701…, épisode lu dans le nom', ok and re.search(r'Numéros 1 à \d+ du PDF = séquences 701 à 7\d\d', t.replace('\u202f', ' ')) and 'Épisode lu dans le nom du fichier' in t and 'Ignoré' not in t, t[t.find('Scénarios'):][:900])
+        sub = await pg.inner_text('#projSub')
+        check('v15 · ép. 1 et ép. 7 comptés séparément (4 épisodes)', re.search(r'4\s*épisodes', sub) is not None, sub)
+        await pg.goto(base + '#sequences'); await pg.wait_for_timeout(400)
+        n701 = await pg.locator('table.dep tr[data-h] td.first', has_text=re.compile(r'^\s*701\s*$')).count()
+        check('v15 · séquence 701 (séq. 1 du PDF de l’ép. 7) affichée', n701 == 1, n701)
+        # import : tableau d'un épisode numéroté à partir de 1
+        x15 = xlsx([['SEQUENCE', 'NOTES'], ['1', 'Note de l’ép. 2.']], 'ep2.xlsx')
+        await pg.goto(base + '#excel'); await pg.wait_for_selector('#xlFile', state='attached')
+        await pg.set_input_files('#xlFile', str(x15)); await pg.wait_for_selector('#impMap', timeout=8000)
+        check('v15 · import : choix « Numéros du tableau » (tels quels par défaut)', await pg.locator('#impEp').count() == 1 and await pg.eval_on_selector('#impEp', 'e => e.value') == '0')
+        await pg.select_option('#impEp', '2'); await pg.wait_for_timeout(150)
+        await pg.click('#impApercu'); await pg.wait_for_selector('#impApercuBox')
+        t = await pg.inner_text('#impApercuBox')
+        check('v15 · import ép. 2 : la ligne « 1 » du tableau est comparée à la séquence 201', '201' in t and 'Note de l’ép. 2.' in t and re.search(r'1\s*case différente', t) and not re.search(r'[1-9]\d*\s*séquences? absentes?', t), t[:600])
+        check('v15 · admin : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+        S.pdfs.pop()
+
         # ---------- retours du 07/12/2026 ----------
         ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))

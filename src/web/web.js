@@ -309,6 +309,24 @@
   }
 
   // ---------- assemblage : Sheet + scénarios -> snapshot de l'outil ----------
+  // version 15 : épisode écrit dans le nom du PDF (« BRI-EPISODE7 », « EP 7 », « ÉP.07 ») ; 0 = pas de numéro d'épisode dans le nom
+  function epDuNom(nom) {
+    const m = /(?:^|[^A-Z])(?:EPISODES?|EPI|EP)[\s._\-]*0*(\d{1,2})(?!\d)/.exec(P.fold(String(nom || '').replace(/\.pdf$/i, '')).toUpperCase());
+    return m && +m[1] ? +m[1] : 0;
+  }
+  // règle des épisodes, comme dans l'outil : PARAMETRES › EPISODES, sinon COLONNE s'il y a une colonne ÉPISODE, sinon CENTAINES
+  function modeEp(pr, dep) {
+    const raw = P.fold(pr.episodes || '').toUpperCase().trim();
+    return /^FILM/.test(raw) ? 'FILM' : /^COL/.test(raw) ? 'COLONNE' : /^CENT/.test(raw) ? 'CENTAINES' : dep && dep.roles && dep.roles.episode ? 'COLONNE' : 'CENTAINES';
+  }
+  // règle des centaines : un numéro de 1 à 99 de l'ép. N (N ≥ 2) devient N01 à N99 (« 12A » de l'ép. 7 → « 712A ») ; le reste ne bouge pas
+  function decaler(id, ep) {
+    if (!(ep >= 2)) return id;
+    const m = /^(\d+)(.*)$/.exec(String(id || ''));
+    if (!m || +m[1] >= 100) return id;
+    return String(ep * 100 + +m[1]) + m[2];
+  }
+  W.epDuNom = epDuNom; W.decaler = decaler;
   function epOfPdf(scenes, pr, dep) {
     const mode = P.fold(pr.episodes || '').toUpperCase();
     if (/^FILM/.test(mode)) return 1;
@@ -330,13 +348,21 @@
     const seen = {};
     W.dupes = [];
     const lus = Object.values(W.scen).filter(s => s.scenes && s.scenes.length).sort((a, b) => b.maj - a.maj);
+    const mode = modeEp(pr, dep);
+    W.epColonneManque = mode === 'COLONNE' && !(dep.roles && dep.roles.episode);
     for (const s of lus) {
-      const ep = epOfPdf(s.scenes, pr, dep);
+      // version 15 : l'épisode écrit dans le nom du fichier passe avant celui déduit des numéros de séquence
+      const epNom = mode === 'FILM' ? 0 : epDuNom(s.nom);
+      const ep = epNom || epOfPdf(s.scenes, pr, dep);
       if (seen[ep]) { W.dupes.push({ ep, garde: seen[ep], ignore: s.nom }); continue; }
       seen[ep] = s.nom;
-      parts.push({ ep, name: s.nom, numPages: s.numPages, count: s.scenes.length, removed: s.removed });
+      // PDF numéroté à partir de 1 alors que le dépouillement suit la règle des centaines : « 1 » de l'ép. 7 = séquence 701
+      const nums = s.scenes.map(x => P.leadNum(x.id)).filter(n => isFinite(n));
+      const dec = mode === 'CENTAINES' && epNom >= 2 && nums.length && nums.every(n => n < 100) ? epNom * 100 : 0;
+      parts.push({ ep, name: s.nom, numPages: s.numPages, count: s.scenes.length, removed: s.removed, epNom: !!epNom,
+        decalage: dec ? { de: Math.min(...nums), a: Math.max(...nums) } : null });
       // jalon 4b : aucune estimation (durée en huitièmes, personnages repérés dans le PDF) : l'outil ne devine rien
-      scenes.push(...s.scenes.map(x => Object.assign({}, x, { ep, eighths: 0, characters: [] })));
+      scenes.push(...s.scenes.map(x => Object.assign({}, x, { ep, eighths: 0, characters: [] }, dec ? { id: decaler(x.id, ep), label: decaler(x.label, ep), numPdf: x.label } : {})));
     }
     parts.sort((a, b) => a.ep - b.ep);
     const scen = parts.length ? { name: parts.map(x => x.name).join(' + '), numPages: parts.reduce((a, x) => a + (x.numPages || 0), 0), scenes, parts } : null;
@@ -433,10 +459,14 @@
       const s = W.scen[f.id], err = W.scenErr[f.id];
       const st = s ? (s.scenes.length ? `${s.scenes.length} séquences · ${s.numPages} pages${s.removed ? ' · filigrane retiré ' + s.removed + ' fois' : ''}` : (s.vide ? 'aucun texte lisible (scan ?)' : 'aucun intitulé de séquence reconnu')) : err ? 'erreur : ' + err : 'pas encore lu';
       const dupe = (W.dupes || []).find(d => d.ignore === f.nom);
-      return `<div class="li"><span class="label">${s && s.scenes.length ? esc(epName(s)) : '—'}</span><span><b>${esc(f.nom)}</b><br><span class="hint">${esc(st)}</span>${dupe ? `<br><span class="chip warn">Ignoré : même épisode que ${esc(dupe.garde)}</span>` : ''}${s && s.diag ? `<details><summary class="hint">Diagnostic de lecture (texte masqué)</summary><pre class="log" style="max-height:200px;overflow:auto;font-size:11px">${esc(s.diag.join('\n'))}</pre></details>` : ''}</span></div>`;
+      const part = ((lastSnap && lastSnap.scen && lastSnap.scen.parts) || []).find(x => x.name === f.nom);
+      const dec = part && part.decalage, epTxt = part && part.epNom ? 'Épisode lu dans le nom du fichier.' : '';
+      const decTxt = dec ? ` Numéros ${dec.de} à ${dec.a} du PDF = séquences ${decaler(String(dec.de), part.ep)} à ${decaler(String(dec.a), part.ep)} du dépouillement (règle des centaines).` : '';
+      return `<div class="li"><span class="label">${s && s.scenes.length ? esc(epName(s)) : '—'}</span><span><b>${esc(f.nom)}</b><br><span class="hint">${esc(st)}</span>${epTxt || decTxt ? `<br><span class="hint scdec">${esc(epTxt + decTxt)}</span>` : ''}${dupe ? `<br><span class="chip warn">Ignoré : même épisode que ${esc(dupe.garde)}</span>` : ''}${s && s.diag ? `<details><summary class="hint">Diagnostic de lecture (texte masqué)</summary><pre class="log" style="max-height:200px;overflow:auto;font-size:11px">${esc(s.diag.join('\n'))}</pre></details>` : ''}</span></div>`;
     }).join('');
-    h += `<section class="panel webpanel"><h2>Scénarios (PDF)</h2>${!sc.dossier ? '<p class="hint" style="margin:0">Dossier SCENARIOS introuvable à côté du dépouillement (ou dossier indiqué dans PARAMETRES).</p>' : rows ? `<div class="list">${rows}</div>` : '<p class="hint" style="margin:0">Aucun PDF dans le dossier ' + esc(sc.nom || 'SCENARIOS') + '.</p>'}
-      <p class="hint" style="margin:10px 0 0">Un PDF par épisode dans le dossier SCENARIOS. Chaque PDF est lu une fois${W.role === 'administrateur' ? ' ; ta lecture est gardée sur le Drive pour toute l’équipe' : ''}.</p></section>`;
+    const avertEp = W.epColonneManque ? '<p class="hint warnline" id="epColManque" style="margin:0 0 8px">⚠ PARAMETRES › EPISODES vaut COLONNE, mais le dépouillement n’a pas de colonne ÉPISODE. Si tes numéros suivent la règle des centaines (201 = ép. 2), écris CENTAINES dans PARAMETRES › EPISODES.</p>' : '';
+    h += `<section class="panel webpanel"><h2>Scénarios (PDF)</h2>${avertEp}${!sc.dossier ? '<p class="hint" style="margin:0">Dossier SCENARIOS introuvable à côté du dépouillement (ou dossier indiqué dans PARAMETRES).</p>' : rows ? `<div class="list">${rows}</div>` : '<p class="hint" style="margin:0">Aucun PDF dans le dossier ' + esc(sc.nom || 'SCENARIOS') + '.</p>'}
+      <p class="hint" style="margin:10px 0 0">Un PDF par épisode dans le dossier SCENARIOS, avec le numéro d’épisode dans son nom (ex. « EPISODE7 »). Chaque PDF est lu une fois${W.role === 'administrateur' ? ' ; ta lecture est gardée sur le Drive pour toute l’équipe' : ''}.</p></section>`;
     h += `<section class="panel webpanel"><h2>Sur cet appareil</h2><p class="hint" style="margin:0 0 10px">Une copie du dépouillement est gardée sur cet appareil pour s’afficher tout de suite. Elle est effacée si ton adresse est retirée de la liste.</p>
       <div class="row"><button class="btn small" type="button" data-act="webWipe">Effacer la copie de cet appareil</button><button class="btn small" type="button" data-act="webDiag">Copier le diagnostic</button><span class="hint" id="webDiagMsg"></span></div></section>`;
     return h;
@@ -1886,12 +1916,12 @@
   // faite à la main par un administrateur (mémorisée par membre), aperçu, garder / remplacer / ajouter / ignorer, annulation
   // en un clic ; un contributeur envoie son tableau tel quel (proposition « tableau à importer »).
   // =====================================================================================
-  const IMP = { etape: '', busy: false, err: '', ok: '', nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0,
+  const IMP = { etape: '', busy: false, err: '', ok: '', nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0, ep: 0,
     membre: '', soumission: '', corr: {}, origine: {}, memo: null, choix: {}, apercu: null, resultat: null, armed: false };
   W.imp = IMP;
   const TYPE_TABLEAU = 'tableau à importer';
   const NON_REPRISE = '(non reprise)';
-  const impReset = () => Object.assign(IMP, { etape: '', busy: false, err: '', ok: '', nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0,
+  const impReset = () => Object.assign(IMP, { etape: '', busy: false, err: '', ok: '', nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0, ep: 0,
     membre: '', soumission: '', corr: {}, origine: {}, choix: {}, apercu: null, resultat: null, armed: false });
   // grille d'une feuille SheetJS : texte affiché, lignes et colonnes vides de la fin retirées
   function grilleFeuille(ws) {
@@ -1996,7 +2026,7 @@
     const vus = new Set(), changements = [], notes = [];
     let identiques = 0, vides = 0, sansNum = 0, ordre = [];
     for (let r = IMP.titres + 1; r < F.length; r++) {
-      const row = F[r] || [], s = ntx(row[fSeq.i]);
+      const row = F[r] || [], s = decaler(ntx(row[fSeq.i]), IMP.ep);   // version 15 : épisode choisi (1 → 701 pour l'ép. 7)
       if (!s) { if (row.some(x => ntx(x))) sansNum++; continue; }
       if (vus.has(s)) { notes.push('Séq. ' + s + ' en double dans le tableau : seule la première ligne est lue.'); continue; }
       vus.add(s); ordre.push(s);
@@ -2112,6 +2142,9 @@
       return h;
     }
     const D = colonnesDep().cols.filter(c => !c.tournage), seqNom = (D.find(c => c.seq) || {}).nom;
+    // version 15 : épisode du tableau (règle des centaines) : un tableau numéroté 1, 2… pour l'ép. 7 est relié aux séquences 701, 702…
+    const prE = params(), centaines = modeEp(prE, dep()) === 'CENTAINES', nbE = Math.max(parseInt(prE.nbEpisodes, 10) || 0, IMP.ep || 0, 2);
+    const epHTML = centaines ? `<label class="pl"><span class="label">Numéros du tableau</span><select id="impEp"${dis}><option value="0"${IMP.ep ? '' : ' selected'}>Tels quels (201 = ép. 2…)</option>${Array.from({ length: nbE - 1 }, (_, k) => k + 2).map(e => `<option value="${e}"${IMP.ep === e ? ' selected' : ''}>Ép. ${e} : 1, 2… = ${e}01, ${e}02…</option>`).join('')}</select></label>` : '';
     const rows = T.map(t => {
       const v = IMP.corr[t.i] || '', absente = !D.some(c => c.cle === t.cle);
       const ex = F.slice(IMP.titres + 1).map(r => ntx((r || [])[t.i])).find(x => x) || '';
@@ -2120,6 +2153,7 @@
     }).join('');
     h += `<h3 style="margin-top:14px">Colonnes : tableau → dépouillement</h3>
       <p class="hint" style="margin:0 0 6px">Relie chaque colonne du tableau à une colonne du dépouillement, ou laisse « ${NON_REPRISE} ». La colonne des numéros va sur « ${esc(seqNom || seqColName())} ». ${IMP.membre ? 'Ces choix sont gardés pour les prochains tableaux de ' + esc(IMP.membre) + '.' : ''} La date de tournage n’est pas proposée (elle vient des FDS).</p>
+      ${epHTML ? `<div class="impgrid">${epHTML}</div><p class="hint" style="margin:4px 0 8px">Si le tableau d’un épisode repart à 1, choisis son épisode : ses numéros 1 à 99 sont reliés aux séquences de cet épisode (règle des centaines). Les numéros déjà en centaines ne changent pas.</p>` : ''}
       <div class="tablewrap"><table class="impmap" id="impMap"><thead><tr><th>Colonne du tableau</th><th>Colonne du dépouillement</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="row"><button class="btn primary" type="button" data-act="webImpApercu" id="impApercu"${dis}>Voir l’aperçu</button><button class="btn" type="button" data-act="webImpReset"${dis}>Annuler</button></div></div>`;
     return h;
@@ -2138,7 +2172,7 @@
       ? `<div class="impli" data-impi="${i}"><b>Séq. ${esc(c.seq)} · ${esc(c.colonne)}</b><span class="pcols"><span><span class="label">Dans le dépouillement</span>${bloc(c.avant)}</span><span><span class="label">Dans le tableau</span>${bloc(c.texte, 'new')}</span></span><span class="impchs">${radio(i, 'garder', 'Garder l’actuel')}${radio(i, 'remplacer', 'Remplacer')}</span></div>`
       : `<div class="impli" data-impi="${i}"><b>Séq. ${esc(c.seq)} · nouvelle séquence</b>${bloc(Object.keys(c.valeurs).map(k => k + ' : ' + c.valeurs[k]).join('\n'), 'new')}<span class="impchs">${radio(i, 'ajouter', 'Ajouter')}${radio(i, 'ignorer', 'Ignorer')}</span></div>`;
     return `<div class="impstep" id="impApercuBox"><h3>Aperçu · ${esc(IMP.nom)}</h3>
-      <p class="hint" style="margin:0">Comparé au dépouillement tel qu’il est maintenant (clé : ${esc(a.seqFichier)} → numéro de séquence) · ${a.liens} colonne${a.liens > 1 ? 's' : ''} reliée${a.liens > 1 ? 's' : ''}${IMP.membre ? ' · tableau de ' + esc(IMP.membre) : ''}.</p>
+      <p class="hint" style="margin:0">Comparé au dépouillement tel qu’il est maintenant (clé : ${esc(a.seqFichier)} → numéro de séquence${IMP.ep ? ', ép. ' + IMP.ep + ' : 1 = ' + IMP.ep + '01' : ''}) · ${a.liens} colonne${a.liens > 1 ? 's' : ''} reliée${a.liens > 1 ? 's' : ''}${IMP.membre ? ' · tableau de ' + esc(IMP.membre) : ''}.</p>
       <ul class="impsum"><li><b>${nCel}</b> case${nCel > 1 ? 's' : ''} différente${nCel > 1 ? 's' : ''} (séquences déjà présentes)</li><li><b>${nAj}</b> séquence${nAj > 1 ? 's' : ''} absente${nAj > 1 ? 's' : ''} du dépouillement</li>
         <li>${a.identiques} case${a.identiques > 1 ? 's' : ''} identique${a.identiques > 1 ? 's' : ''} · ${a.vides} case${a.vides > 1 ? 's' : ''} vide${a.vides > 1 ? 's' : ''} dans le tableau (une case vide n’efface jamais rien)</li></ul>
       ${a.absentes.length ? `<p class="ecartbox" id="impAbsentes" role="note"><b>Colonnes du dépouillement absentes du tableau</b> (rien n’y change) : ${a.absentes.map(esc).join(', ')}</p>` : ''}
@@ -2183,6 +2217,7 @@
     if (t.id === 'xlFile' && t.files && t.files[0]) impFichier(t.files[0]);
     else if (t.id === 'impOnglet') { if (IMP.wb) { impChoisirOnglet(t.value); rerenderXl(); } else impDrive(t.value); }
     else if (t.id === 'impTitres') { IMP.titres = +t.value; impPreremplir(); rerenderXl(); }
+    else if (t.id === 'impEp') { IMP.ep = +t.value || 0; IMP.apercu = null; rerenderXl(); }
     else if (t.id === 'impMembre') { IMP.membre = t.value.trim(); impPreremplir(); rerenderXl(); }
     else if (t.dataset && t.dataset.impcol != null) { IMP.corr[+t.dataset.impcol] = t.value; IMP.origine[+t.dataset.impcol] = ''; }
     else if (t.dataset && t.dataset.impch != null) { IMP.choix[+t.dataset.impch] = t.value; majImpGo(); }

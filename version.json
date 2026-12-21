@@ -1,5 +1,5 @@
 {
- "n": 14,
+ "n": 15,
  "date": "2026-12-21",
- "note": "Version 14 : deux rôles, heure du récap et décors suivis, bouton Drive, barre fixe, barre d'onglets en verre, Excel sous Dépouillement, import de tableaux (Excel, Google Sheets, ordinateur ou Drive) avec correspondance des colonnes, aperçu, garder / remplacer, annulation"
+ "note": "Import et annulation écrits par blocs (plus de dépassement des 6 minutes), épisode lu dans le nom du PDF, PDF numéroté à partir de 1 relié aux centaines (1 de l'ép. 7 = 701), épisode choisi à l'import d'un tableau"
 }

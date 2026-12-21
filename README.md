@@ -4,6 +4,14 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Version 15 (21 décembre 2026, script v15-1) : import rapide, épisodes des scénarios
+
+- **Import d'un tableau et son annulation écrits par blocs** (`importerTableau_`, `annulerImport_`) : les séquences ajoutées sont placées dans la grille gardée en mémoire, puis insérées par blocs de lignes consécutives (`insertRowsAfter` + un `setValues` par bloc) ; les cases voisines d'une même ligne partent ensemble (`ecrireCases_`) ; le JOURNAL est écrit en une fois ; une seule attente de Google (`flush`) à la fin. Avant : une insertion, une écriture au journal, une attente et une relecture du dépouillement par séquence (358 s pour 189 séquences, Google coupe à 6 min). L'annulation retire les lignes de bas en haut par blocs (`deleteRows`). Garde-fou : au-delà de 4 min 30 (`TEMPS_IMPORT_MS`), ce qui reste n'est pas écrit et est signalé (relancer l'aperçu, ou « Annuler l'import » une seconde fois).
+- **Épisode lu dans le nom du PDF** (`epDuNom` dans web.js : « EPISODE7 », « EP 2 », « Ep.08 », « ÉPISODE 1 ») : passe avant l'épisode déduit des numéros. Sans numéro d'épisode dans le nom, règle d'avant.
+- **PDF numéroté à partir de 1 avec la règle des centaines** : si EPISODES = CENTAINES, que le nom donne l'ép. N ≥ 2 et que tous les numéros du PDF sont sous 100, la séquence « 1 » du PDF est reliée à N01 (`decaler`). Affiché dans Projet › Scénarios (« Numéros 1 à 75 du PDF = séquences 701 à 775 du dépouillement »).
+- **EPISODES = COLONNE sans colonne ÉPISODE** : avertissement dans Projet › Scénarios (écrire CENTAINES si les numéros suivent les centaines).
+- **Import : « Numéros du tableau »** (règle des centaines seulement) : tels quels par défaut, ou « Ép. N : 1, 2… = N01, N02… » pour le tableau d'un épisode qui repart à 1.
+
 ## Version 14 (21 décembre 2026, script v14-1) : import de tableaux, deux rôles, Drive, heure du récap, barre fixe, barre d'onglets en verre
 
 Points 1 à 13 de la liste de Corentin (le 14, passe de simplification, viendra à part) :
