@@ -45,7 +45,7 @@
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'v14-1';
+var VERSION = 'v15-1';
 var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL', soum: 'SOUMISSIONS',
   questions: 'QUESTIONS', remarques: 'REMARQUES', demandes: 'DEMANDES' };
 // version 14 (décision du 20/12/2026) : plus que deux rôles. Une ligne « lecteur » restée dans UTILISATEURS = rôle illisible, sans accès.
@@ -2196,11 +2196,16 @@ function importerTableau_(base, corps) {
     memoriserCorrespondance_(base, membre, corps.correspondance || []);
     idImport = 'I' + Utilities.formatDate(new Date(), fuseau_(), 'yyMMddHHmmss') + ('00' + Math.floor(Math.random() * 46656).toString(36).toUpperCase()).slice(-3);
     MEMO_.importEnCours = idImport;
-    // 1. séquences ajoutées, dans l'ordre du fichier (chacune sous la séquence qui la précède dans le fichier, sinon en bas)
+    // 1. séquences ajoutées, dans l'ordre du fichier (chacune sous la séquence qui la précède dans le fichier, sinon en bas).
+    // Version 15 : placées d'abord dans la grille gardée en mémoire, puis écrites par blocs (une insertion et une écriture par
+    // bloc de lignes qui se suivent), sans relire le dépouillement ni attendre Google après chaque séquence.
+    var g = grilleDep_(), journal = [], maintenant = new Date(), debut = Date.now();
+    if (!g) return refus_('CONFLIT', 'Onglet DEPOUILLEMENT introuvable.');
+    var h = enTete_(g.v, [sc]);
+    if (h < 0) return refus_('CONFLIT', 'Colonne « ' + sc + ' » introuvable dans le dépouillement.');
+    var cs = colonne_(g.v, h, sc); if (cs.err) return refus_('CONFLIT', cs.err);
+    var largeur = Math.max(g.v[h].length, 1), nouvelles = [];
     ch.filter(function (c) { return c.type === 'ajout'; }).forEach(function (c) {
-      var g = grilleDep_(); if (!g) return;
-      var h = enTete_(g.v, [sc]); if (h < 0) return;
-      var cs = colonne_(g.v, h, sc); if (cs.err) { conflits.push(cs.err); return; }
       var seq = norm_(c.seq);
       if (!seq) return;
       if (existeSeq_(g.v, h, cs.i, seq)) { conflits.push('Séq. ' + seq + ' : déjà dans le dépouillement, pas ajoutée.'); return; }
@@ -2213,17 +2218,42 @@ function importerTableau_(base, corps) {
       }
       vals[sc.replace(/\s+/g, ' ')] = seq;
       var ap = norm_(c.apres) ? ligneSeq_(g.v, h, cs.i, c.apres, 0) : { err: 'en bas' };
-      var n = ap.err ? g.v.length : ap.n;
-      ajouterSequence_(base, g, h, n, vals, seq, soum ? soum.p.id : '', '');
-      ajoutees++; ecrits++;
+      var n = ap.err ? g.v.length : ap.n;   // n = ligne du dépouillement sous laquelle elle va
+      var row = [];
+      for (var i = 0; i < largeur; i++) row.push('');
+      g.v[h].forEach(function (nom, i) { var kk = norm_(nom).replace(/\s+/g, ' '); if (kk && vals[kk] != null) row[i] = brut_(vals[kk]); });
+      var affichee = row.map(function (x) { return String(x).charAt(0) === "'" ? String(x).slice(1) : String(x); });
+      var marque = { seq: seq, vals: vals, row: row };
+      affichee.__nouvelle = marque;
+      g.v.splice(n, 0, affichee);
+      nouvelles.push(marque);
     });
-    // 2. cellules (grille lue une fois, tenue à jour en mémoire)
-    var g2 = grilleDep_(), journal = [], maintenant = new Date(), events = 0;
-    if (!g2) return refus_('CONFLIT', 'Onglet DEPOUILLEMENT introuvable.');
-    var h2 = enTete_(g2.v, [sc]);
-    if (h2 < 0) return refus_('CONFLIT', 'Colonne « ' + sc + ' » introuvable dans le dépouillement.');
-    var cs2 = colonne_(g2.v, h2, sc); if (cs2.err) return refus_('CONFLIT', cs2.err);
+    if (nouvelles.length) {
+      // lignes finales des séquences ajoutées, puis blocs de lignes consécutives (écrits de haut en bas)
+      var finales = [];
+      for (var r = 0; r < g.v.length; r++) if (g.v[r].__nouvelle) { g.v[r].__nouvelle.ligne = r + 1; finales.push(g.v[r].__nouvelle); delete g.v[r].__nouvelle; }
+      var blocs = [];
+      finales.forEach(function (m) {
+        var dernier = blocs[blocs.length - 1];
+        if (dernier && dernier.debut + dernier.lignes.length === m.ligne) dernier.lignes.push(m); else blocs.push({ debut: m.ligne, lignes: [m] });
+      });
+      blocs.forEach(function (b) {
+        g.f.insertRowsAfter(b.debut - 1, b.lignes.length);
+        var plage = g.f.getRange(b.debut, 1, b.lignes.length, largeur);
+        plage.setValues(b.lignes.map(function (m) { return m.row; }));
+        plage.setBackground(null);       // pas de couleur devinée : l'administrateur colore les lignes dans le dépouillement
+      });
+      finales.forEach(function (m) {
+        journal.push({ DATE: maintenant, EMAIL: base.email, ACTION: 'séquence ajoutée', ONGLET: ONGLETS.dep, LIGNE: m.ligne, COLONNE: '(ligne entière)',
+          AVANT: '', APRES: resumeLigne_(m.vals), SOUMISSION: soum ? soum.p.id : '', 'TEXTE PROPOSE': '', SEQUENCE: m.seq, IMPORT: idImport,
+          DONNEES: JSON.stringify({ valeurs: m.vals }) });
+        ajoutees++; ecrits++;
+      });
+    }
+    // 2. cellules (même grille, tenue à jour en mémoire ; les cases d'une même ligne qui se touchent sont écrites ensemble)
+    var g2 = g, h2 = h, cs2 = cs, aEcrire = [], restees = 0;
     ch.filter(function (c) { return c.type === 'cellule'; }).forEach(function (c) {
+      if (Date.now() - debut > TEMPS_IMPORT_MS) { restees++; return; }
       var seq = norm_(c.seq), col = norm_(c.colonne).replace(/\s+/g, ' ');
       if (!seq || !col) return;
       if (estTournage_(col)) { conflits.push('Séq. ' + seq + ' · ' + col + ' : la date de tournage vient des FDS.'); return; }
@@ -2234,12 +2264,14 @@ function importerTableau_(base, corps) {
       if (!norm_(texte) || texte.length > MAX_TEXTE) return;   // une case vide du fichier ne vide jamais une case
       if (actuel !== norm_(c.avant)) { conflits.push('Séq. ' + seq + ' · ' + col + ' : la case a changé depuis l’aperçu, rien n’est écrit.'); return; }
       if (norm_(texte) === actuel) return;
-      g2.f.getRange(l.n, cc.i + 1).setValue(brut_(texte));
+      aEcrire.push({ n: l.n, c: cc.i, v: brut_(texte) });
       g2.v[l.n - 1][cc.i] = texte;
       journal.push({ DATE: maintenant, EMAIL: base.email, ACTION: 'import', ONGLET: ONGLETS.dep, LIGNE: l.n, COLONNE: col, AVANT: actuel, APRES: texte,
         SOUMISSION: soum ? soum.p.id : '', SEQUENCE: seq, IMPORT: idImport, DONNEES: JSON.stringify({ membre: membre, fichier: fichier }) });
       ecrits++;
     });
+    ecrireCases_(g2.f, aEcrire);
+    if (restees) conflits.push(restees + ' case' + (restees > 1 ? 's' : '') + ' pas écrite' + (restees > 1 ? 's' : '') + ' : import trop long pour Google (6 min). Relance l’aperçu et importe le reste.');
     if (journal.length) ajouterLignes_(table_(ONGLETS.journal, JOURNAL_COLS), journal);
     depChange_();
     if (soum) majProposition_(soum.s, soum.i, { STATUT: ecrits ? STATUTS.validee : STATUTS.refusee, 'DECIDE PAR': base.email, 'DECIDE LE': new Date(),
@@ -2248,6 +2280,20 @@ function importerTableau_(base, corps) {
   } finally { MEMO_.importEnCours = ''; verrou.releaseLock(); }
   if (ecrits) evenement_({ type: 'importTableau', auteur: base.email, cible: EMAIL_RE.test(membre) ? membre : '', n: ecrits, texte: fichier, membre: membre });
   return extend_(base, { fait: 'importe', import: idImport, ecrits: ecrits, ajoutees: ajoutees, conflits: conflits, attente: enAttente_() });
+}
+/** Temps laissé à un import ou à son annulation avant de s'arrêter proprement (Google coupe à 6 minutes). */
+var TEMPS_IMPORT_MS = 270000;
+/** Écrit des cases [{n (ligne), c (index de colonne), v}] : les cases voisines d'une même ligne partent en une seule écriture. */
+function ecrireCases_(f, cases) {
+  var tri = cases.slice().sort(function (a, b) { return a.n - b.n || a.c - b.c; }), i = 0;
+  while (i < tri.length) {
+    var j = i;
+    while (j + 1 < tri.length && tri[j + 1].n === tri[i].n && tri[j + 1].c === tri[j].c + 1) j++;
+    var vals = tri.slice(i, j + 1).map(function (x) { return x.v; });
+    if (vals.length === 1) f.getRange(tri[i].n, tri[i].c + 1).setValue(vals[0]);
+    else f.getRange(tri[i].n, tri[i].c + 1, 1, vals.length).setValues([vals]);
+    i = j + 1;
+  }
 }
 /**
  * Annuler tout un import (numéro I…) : chaque écriture est défaite, de la plus récente à la plus ancienne, si la case (ou la séquence
@@ -2268,12 +2314,52 @@ function annulerImport_(base, corps) {
       lignes.push({ n: k + 1, action: norm_(a[x.ACTION]), ligne: norm_(a[x.LIGNE]), colonne: norm_(a[x.COLONNE]), avant: norm_(a[x.AVANT]), apres: norm_(a[x.APRES]), seq: norm_(a[x.SEQUENCE]) });
     }
     if (!lignes.length) return refus_('INTROUVABLE', 'Rien à annuler : cet import est déjà annulé (ou n’a rien écrit).');
+    // version 15 : tout est vérifié sur la grille gardée en mémoire, puis écrit en une fois (cases, puis lignes retirées de bas en haut)
+    var g = grilleDep_(), sc = norm_(corps.seqColonne), debut = Date.now(), maintenant = new Date();
+    if (!g) return refus_('CONFLIT', 'Onglet DEPOUILLEMENT introuvable.');
+    var h = enTete_(g.v, [sc]);
+    var cs = h < 0 ? { err: 'Colonne « ' + sc + ' » introuvable.' } : colonne_(g.v, h, sc);
+    if (cs.err) return refus_('CONFLIT', cs.err);
+    var cases = [], retirer = [], journal = [], restees = 0, laisse = function (e, m) {
+      laisses.push('Séq. ' + e.seq + (e.colonne && e.colonne.charAt(0) !== '(' ? ' · ' + e.colonne : '') + ' : ' + m);
+    };
     lignes.forEach(function (e) {
-      var r = e.action === 'séquence ajoutée' ? annulerAjout_(base, e, { seqColonne: corps.seqColonne })
-        : e.action === 'séquence supprimée' ? { ok: false, message: 'séquence supprimée : à annuler ligne par ligne dans l’Historique' }
-        : annulerCellule_(base, e, { seqColonne: corps.seqColonne });
-      if (r.ok) defaits++; else laisses.push('Séq. ' + e.seq + (e.colonne && e.colonne.charAt(0) !== '(' ? ' · ' + e.colonne : '') + ' : ' + (r.message || 'a changé depuis'));
+      if (Date.now() - debut > TEMPS_IMPORT_MS) { restees++; return; }
+      if (e.action === 'séquence supprimée') return laisse(e, 'séquence supprimée : à annuler ligne par ligne dans l’Historique');
+      var l = ligneSeq_(g.v, h, cs.i, e.seq, e.ligne);
+      if (l.err) return laisse(e, l.err);
+      if (e.action === 'séquence ajoutée') {
+        var actuel = resumeLigne_(ligneTexte_(g, h, l.n));
+        if (resumeTrie_(actuel) !== resumeTrie_(e.apres)) return laisse(e, 'modifiée depuis son ajout');
+        retirer.push({ ligne: l.n, marque: g.v[l.n - 1] });
+        g.v[l.n - 1].__retiree = true;
+        journal.push({ e: e, AVANT: actuel, APRES: '(séquence retirée)', COLONNE: '(ligne entière)' });
+      } else {
+        var cc = colonne_(g.v, h, e.colonne);
+        if (cc.err) return laisse(e, cc.err);
+        var avant = norm_(g.v[l.n - 1][cc.i]);
+        if (avant !== e.apres) return laisse(e, 'a changé depuis');
+        cases.push({ n: l.n, c: cc.i, v: brut_(e.avant) });
+        g.v[l.n - 1][cc.i] = e.avant;
+        journal.push({ e: e, AVANT: avant, APRES: e.avant, COLONNE: e.colonne, ligneCase: l.n });
+      }
+      defaits++;
     });
+    ecrireCases_(g.f, cases);
+    // lignes retirées : de bas en haut, par blocs de lignes qui se suivent
+    var nums = retirer.map(function (x) { return x.ligne; }).sort(function (a, b) { return b - a; }), i = 0;
+    while (i < nums.length) {
+      var j = i;
+      while (j + 1 < nums.length && nums[j + 1] === nums[j] - 1) j++;
+      g.f.deleteRows(nums[j], i === j ? 1 : j - i + 1);
+      i = j + 1;
+    }
+    depChange_();
+    if (restees) laisses.push(restees + ' écriture' + (restees > 1 ? 's' : '') + ' pas encore défaite' + (restees > 1 ? 's' : '') + ' : annulation trop longue pour Google (6 min). Relance « Annuler l’import » pour finir.');
+    if (journal.length) ajouterLignes_(table_(ONGLETS.journal, JOURNAL_COLS), journal.map(function (x) {
+      return { DATE: maintenant, EMAIL: base.email, ACTION: 'annulation', ONGLET: ONGLETS.dep, LIGNE: x.ligneCase || x.e.ligne, COLONNE: x.COLONNE,
+        AVANT: x.AVANT, APRES: x.APRES, SOUMISSION: 'J' + x.e.n, SEQUENCE: x.e.seq };
+    }));
     SpreadsheetApp.flush();
   } finally { verrou.releaseLock(); }
   return extend_(base, extend_({ fait: 'importAnnule', defaits: defaits, laisses: laisses }, lireJournal_()));

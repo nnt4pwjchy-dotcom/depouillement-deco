@@ -28,6 +28,7 @@ const p2 = n => String(n).padStart(2, '0');
 const affiche = x => x instanceof Date ? p2(x.getDate()) + '/' + p2(x.getMonth() + 1) + '/' + x.getFullYear() + ' ' + p2(x.getHours()) + ':' + p2(x.getMinutes()) + ':' + p2(x.getSeconds())
   : typeof x === 'string' && x[0] === "'" ? x.slice(1) : String(x == null ? '' : x);
 const BGDEP = {};
+const APPELS = { insert: 0, del: 0, flush: 0 };   // version 15 : l'import écrit par blocs
 const MERGES = [];   // cellules fusionnées de DEPOUILLEMENT [ligne, colonne, lignes, colonnes] (1 = première)    // couleurs posées par le script sur DEPOUILLEMENT ("ligne:colonne" -> null = effacée)
 function sheet(n) {
   const v = () => SHEETS[n];
@@ -48,8 +49,10 @@ function sheet(n) {
     }),
     getLastRow: () => v().length,
     appendRow: row => { v().push(row.slice()); },
-    deleteRow: r => { v().splice(r - 1, 1); },
-    insertRowAfter: r => { v().splice(r, 0, Array(w()).fill('')); },
+    deleteRow: r => { APPELS.del++; v().splice(r - 1, 1); },
+    insertRowAfter: r => { APPELS.insert++; v().splice(r, 0, Array(w()).fill('')); },
+    insertRowsAfter: (r, k) => { APPELS.insert++; const l = w(); v().splice(r, 0, ...Array.from({ length: k }, () => Array(l).fill(''))); },
+    deleteRows: (r, k) => { APPELS.del++; v().splice(r - 1, k); },
   };
 }
 // ---------- Drive simulé : dossier TEST > (Sheet, SCENARIOS > 3 PDF) ----------
@@ -106,7 +109,7 @@ const ctx = {
   JSON, Math, Date, String, Number, Object, Array, encodeURIComponent,
   SpreadsheetApp: { getActiveSpreadsheet: () => ({ getName: () => 'TEST Jalon 1', getId: () => SHEET_FILE.id, getSpreadsheetTimeZone: () => 'Europe/Paris',
     getSheets: () => Object.keys(SHEETS).map(n => ({ getName: () => n })), getSheetByName: n => SHEETS[n] ? sheet(n) : null,
-    insertSheet: n => { SHEETS[n] = []; return sheet(n); } }), flush: () => {},
+    insertSheet: n => { SHEETS[n] = []; return sheet(n); } }), flush: () => { APPELS.flush++; },
     openById: id => { const x = AUTRES[id]; if (!x) throw new Error('introuvable'); return { getSheets: () => Object.keys(x).map(n => ({ getName: () => n, getDataRange: () => ({ getDisplayValues: () => x[n] }) })),
       getSheetByName: n => x[n] ? { getName: () => n, getDataRange: () => ({ getDisplayValues: () => x[n] }) } : null }; } },
   DriveApp: {
@@ -152,7 +155,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version v14', r.ok === true && /^v14/.test(r.version));
+test('doGet répond avec la version v15', r.ok === true && /^v15/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -1008,6 +1011,37 @@ test('v14 · annuler un import : une case changée depuis est laissée et signal
 SHEETS.DEPOUILLEMENT[lig('201') - 1][ci('NOTES')] = '';
 r = post({ action: 'importerTableau', idToken: 'contrib', fichier: 'x', membre: 'contrib@test.fr', seqColonne: 'SEQUENCE', changements: [] });
 test('v14 · import direct : refusé à un contributeur', !r.ok && r.code === 'REFUSE');
+
+// ---------- version 15 : import et annulation écrits par blocs (plus de relecture ni d'attente après chaque séquence) ----------
+{
+  const avantLignes = SHEETS.DEPOUILLEMENT.length, nJ15 = SHEETS.JOURNAL.length;
+  const ch15 = [];
+  for (let k = 0; k < 30; k++) ch15.push({ type: 'ajout', seq: String(10 + k), apres: k ? String(9 + k) : '3', valeurs: { DECOR: 'BLOC A ' + k } });
+  for (let k = 0; k < 12; k++) ch15.push({ type: 'ajout', seq: String(260 + k), apres: k ? String(259 + k) : '201', valeurs: { DECOR: 'BLOC B ' + k } });
+  ch15.push({ type: 'ajout', seq: '3', apres: '2', valeurs: { DECOR: 'DOUBLON' } });
+  ch15.push({ type: 'cellule', seq: '2', colonne: 'ACCESSOIRES', avant: affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('ACCESSOIRES')]), texte: 'Valise.' });
+  ch15.push({ type: 'cellule', seq: '2', colonne: 'NOTES', avant: affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('NOTES')]), texte: 'Note v15.' });
+  Object.assign(APPELS, { insert: 0, del: 0, flush: 0 });
+  r = post({ action: 'importerTableau', idToken: 'admin', fichier: 'Gros tableau.xlsx', membre: 'admin@test.fr', seqColonne: 'SEQUENCE', correspondance: [{ fichier: 'N', colonne: 'SEQUENCE' }], changements: ch15 });
+  const I15 = r.import;
+  test('v15 · import : 42 séquences ajoutées en 2 insertions (une par bloc), une seule attente de Google', r.ok && r.ajoutees === 42 && APPELS.insert === 2 && APPELS.flush <= 1 && SHEETS.DEPOUILLEMENT.length === avantLignes + 42, [r.ajoutees, APPELS]);
+  test('v15 · import : chaque séquence sous celle qui la précède dans le fichier, contenu juste', lig('10') === lig('3') + 1 && lig('39') === lig('10') + 29 && lig('260') === lig('201') + 1 && lig('271') === lig('260') + 11
+    && affiche(SHEETS.DEPOUILLEMENT[lig('25') - 1][ci('DECOR')]) === 'BLOC A 15' && affiche(SHEETS.DEPOUILLEMENT[lig('265') - 1][ci('DECOR')]) === 'BLOC B 5');
+  test('v15 · import : séquence déjà présente pas ajoutée (signalée), cellules écrites', r.conflits.some(c => /Séq\. 3 : déjà/.test(c)) && affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('ACCESSOIRES')]) === 'Valise.' && affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('NOTES')]) === 'Note v15.');
+  const j15 = SHEETS.JOURNAL.slice(nJ15), hj = SHEETS.JOURNAL[0].map(String);
+  test('v15 · import : 44 lignes de journal avec le numéro d’import et la bonne ligne', j15.length === 44 && j15.every(l => l[hj.indexOf('IMPORT')] === I15)
+    && j15.filter(l => l[hj.indexOf('ACTION')] === 'séquence ajoutée').every(l => lig(affiche(l[hj.indexOf('SEQUENCE')])) === Number(affiche(l[hj.indexOf('LIGNE')]))));
+  SHEETS.DEPOUILLEMENT[lig('12') - 1][ci('NOTES')] = 'Retouchée.';
+  Object.assign(APPELS, { insert: 0, del: 0, flush: 0 });
+  r = post({ action: 'annulerImport', idToken: 'admin', import: I15, seqColonne: 'SEQUENCE' });
+  test('v15 · annuler l’import : lignes retirées par blocs, séquence retouchée laissée', r.ok && r.defaits === 43 && r.laisses.length === 1 && /Séq\. 12/.test(r.laisses[0]) && APPELS.del <= 3 && APPELS.flush <= 1
+    && SHEETS.DEPOUILLEMENT.length === avantLignes + 1 && lig('12') > 0 && lig('13') === 0 && lig('265') === 0, [r.defaits, r.laisses, APPELS]);
+  test('v15 · annuler l’import : cellules remises, annulations notées au journal', affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('ACCESSOIRES')]) !== 'Valise.' && affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('NOTES')]) !== 'Note v15.'
+    && SHEETS.JOURNAL.slice(nJ15 + 44).filter(l => l[hj.indexOf('ACTION')] === 'annulation').length === 43);
+  r = post({ action: 'annulerImport', idToken: 'admin', import: I15, seqColonne: 'SEQUENCE' });
+  test('v15 · annuler encore : seule la séquence retouchée reste (laissée)', r.ok && r.defaits === 0 && r.laisses.length === 1);
+  SHEETS.DEPOUILLEMENT.splice(lig('12') - 1, 1);
+}
 
 // ---------- jalon 0 gardé ----------
 r = post({ action: 'lignes', idToken: 'admin' });
