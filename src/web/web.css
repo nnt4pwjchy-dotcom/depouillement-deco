@@ -222,3 +222,100 @@ h1.hprop { color: var(--siren, #D7263D); }
 .pjrs summary { cursor: pointer; list-style: revert; }
 .wmodal:has(.modfields) { width: min(760px, 100%); }
 #main > .dlegend:last-child { margin-top: 20px; }
+/* ---------- version 14 ---------- */
+/* barre fixe en haut (ordinateur) : recherche, crayon et Excel (vue Dépouillement), Drive ▾ */
+.hbtns { display: inline-flex; gap: 8px; align-items: stretch; flex: none; }
+.hbtns:empty { display: none; }
+.hbtns .hseq { display: inline-flex; gap: 8px; align-items: stretch; }
+.hbtns .btn { min-height: 40px; }
+.hbtns .tabpen { width: 40px; height: auto; min-height: 40px; margin: 0; border-radius: var(--r); }
+.hbtns .tabpen svg { width: 18px; height: 18px; }
+.hbtns .xlbtn { display: inline-flex; align-items: center; text-decoration: none; }
+.hdrive { position: relative; display: inline-flex; }
+.drivebtn { display: inline-flex; align-items: center; gap: 6px; }
+.drivebtn svg { flex: none; }
+.drivebg { display: none; }
+.drivemenu { position: absolute; right: 0; top: calc(100% + 6px); z-index: 70; width: 300px; max-height: 70vh; overflow-y: auto; background: var(--surface); color: var(--fg);
+  border: 1px solid var(--line); border-top: 3px solid var(--ink); border-radius: 10px; box-shadow: 0 14px 40px rgb(17 20 24 / .22); padding: 6px; }
+.dmhead { display: grid; gap: 2px; padding: 6px 10px 8px; }
+.dmhead b { font-family: var(--f-cond); font-weight: 700; font-size: 15px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+.dmi { display: flex; align-items: center; gap: 10px; min-height: 42px; padding: 0 10px; border-radius: 8px; text-decoration: none; color: var(--fg); font-weight: 600; }
+.dmi:hover, .dmi:focus-visible { background: var(--ink-soft, #E3EAFF); }
+.dmi svg { color: var(--ink); fill: #E3EAFF; flex: none; }
+.dmi span:nth-child(2) { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.dmi .dmx { color: var(--muted); }
+.dmi.dmroot { border-bottom: 1px solid var(--line); border-radius: 8px 8px 0 0; margin-bottom: 4px; }
+
+/* import d'un tableau */
+.impsrc { display: grid; gap: 12px; margin-top: 12px; }
+@media (min-width: 761px) { .impsrc { grid-template-columns: 1fr 1.4fr; } }
+.impopt { display: grid; gap: 6px; align-content: start; border: 1px solid var(--line); border-radius: 10px; padding: 10px 12px; background: var(--surface); }
+.impopt .btn { justify-self: start; min-height: 44px; }
+.implien { display: flex; gap: 8px; }
+.implien input { flex: 1; min-width: 0; min-height: 44px; font: inherit; font-size: 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); }
+.impstep { margin-top: 14px; padding-top: 12px; border-top: 1px solid var(--line); display: grid; gap: 8px; }
+.impstep h3 { margin: 0; font-size: 15px; text-transform: uppercase; }
+.impgrid { display: grid; gap: 10px; }
+@media (min-width: 761px) { .impgrid { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+.impmap { width: 100%; border-collapse: collapse; }
+.impmap th, .impmap td { text-align: left; vertical-align: top; padding: 8px; border-bottom: 1px solid var(--line); }
+.impmap select { min-height: 44px; font: inherit; font-size: 16px; padding: 6px 10px; border: 1px solid var(--line); border-radius: 8px; background: var(--surface); color: var(--fg); width: 100%; max-width: 380px; }
+.impori { display: block; margin-top: 2px; }
+table.impraw { border-collapse: collapse; font-size: 13px; }
+.impraw { overflow-x: auto; }
+table.impraw th, table.impraw td { border: 1px solid var(--line); padding: 4px 6px; white-space: nowrap; }
+table.impraw th { background: var(--sunk); }
+.impsum { margin: 4px 0; padding-left: 18px; font-size: 14px; }
+.impli { display: grid; gap: 6px; border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; background: var(--surface); }
+.impli .pcols { display: grid; gap: 6px; }
+.impchs { display: flex; gap: 6px 16px; flex-wrap: wrap; }
+.impch { display: inline-flex; gap: 6px; align-items: center; min-height: 40px; cursor: pointer; font-weight: 600; }
+.impch input { width: 20px; height: 20px; }
+.impstep .ecartbox { margin: 0; }
+
+/* Mes e-mails : heure du récap, décors suivis */
+.emheure { max-width: 220px; margin: 4px 0 8px; }
+.emdec { margin-top: 8px; }
+.emdec summary { cursor: pointer; min-height: 40px; display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.emdeclist { display: grid; gap: 0 14px; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); max-height: 320px; overflow: auto; padding: 4px 0; }
+.emdecl { display: flex; gap: 8px; align-items: center; min-height: 40px; cursor: pointer; }
+.emdecl input { width: 20px; height: 20px; flex: none; }
+
+/* téléphone : barre d'onglets en verre (pilule flottante, onglet actif élargi avec son nom), bouton Drive rond */
+@media (max-width: 760px) {
+  nav.tabs { left: 16px; right: 16px; bottom: calc(14px + env(safe-area-inset-bottom, 0px)); height: 64px; box-sizing: border-box; padding: 7px; border-radius: 32px;
+    display: flex; align-items: center; justify-content: space-between; gap: 4px;
+    background: linear-gradient(180deg, rgb(222 228 238 / .78), rgb(200 208 222 / .72)); -webkit-backdrop-filter: blur(22px) saturate(170%); backdrop-filter: blur(22px) saturate(170%);
+    border: 1px solid rgb(255 255 255 / .85); box-shadow: inset 0 1px 0 rgb(255 255 255 / .95), inset 0 -2px 6px rgb(17 20 24 / .08), 0 14px 36px rgb(17 20 24 / .28), 0 2px 6px rgb(17 20 24 / .12); }
+  nav.tabs a { flex: 0 0 48px; width: 48px; height: 48px; min-height: 48px; padding: 0; border-radius: 24px; flex-direction: row; gap: 8px; font-size: 0 !important; color: #3A4049;
+    border: 1px solid rgb(255 255 255 / .6); background: radial-gradient(120% 120% at 30% 20%, rgb(255 255 255 / .75), rgb(205 212 224 / .55));
+    box-shadow: inset 0 1px 1px rgb(255 255 255 / .9), inset 0 -2px 3px rgb(17 20 24 / .06); transition: flex-basis .22s ease, background .22s ease; overflow: hidden; }
+  nav.tabs a[aria-current="page"] { flex: 1 1 auto; width: auto; max-width: 150px; font-size: 15px !important; color: #1F4FD8; padding: 0 14px;
+    border-color: rgb(255 255 255 / .95); background: linear-gradient(180deg, rgb(255 255 255 / .95), rgb(226 232 242 / .85));
+    box-shadow: inset 0 1px 1px #fff, inset 0 -2px 4px rgb(31 79 216 / .10), 0 4px 12px rgb(17 20 24 / .14); }
+  nav.tabs a[aria-current="page"]::before { display: none; }
+  nav.tabs a[aria-current="page"] svg { color: #1F4FD8; filter: none; }
+  nav.tabs a svg { width: 21px; height: 21px; flex: none; }
+  nav.tabs a span { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  nav.tabs a.tabprop[aria-current="page"] { color: #B0161F; }
+  main { padding-bottom: calc(110px + env(safe-area-inset-bottom, 0px)); }
+  .seqbar { bottom: calc(86px + env(safe-area-inset-bottom, 0px)); }
+  body.has-seqbar main { padding-bottom: calc(170px + env(safe-area-inset-bottom, 0px)); }
+  #webMsg { bottom: calc(90px + env(safe-area-inset-bottom, 0px)); }
+  body.has-seqbar #webMsg { bottom: calc(146px + env(safe-area-inset-bottom, 0px)); }
+
+  .hbtns .btn.drivebtn { width: 44px; height: 44px; min-height: 44px; padding: 0; justify-content: center; border-radius: 50%; color: #1F4FD8;
+    border: 1px solid rgb(255 255 255 / .9); background: radial-gradient(120% 120% at 30% 20%, #fff 0%, #DDE2EA 70%);
+    box-shadow: inset 0 1px 1px #fff, inset 0 -2px 4px rgb(17 20 24 / .08), 0 3px 10px rgb(17 20 24 / .12); }
+  .hbtns .btn.drivebtn svg { width: 20px; height: 20px; }
+  .drivebg { display: block; position: fixed; inset: 0; z-index: 69; background: rgb(17 20 24 / .28); }
+  .drivemenu { position: fixed; left: 10px; right: 10px; top: auto; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); width: auto; max-height: 75vh; border-radius: 28px; padding: 8px 8px 10px;
+    background: rgb(244 246 250 / .86); -webkit-backdrop-filter: blur(24px) saturate(160%); backdrop-filter: blur(24px) saturate(160%);
+    border: 1px solid rgb(255 255 255 / .85); box-shadow: inset 0 1px 0 #fff, 0 20px 50px rgb(17 20 24 / .3); color: #111418; }
+  .drivemenu::before { content: ""; display: block; width: 40px; height: 5px; border-radius: 3px; background: #B9BEC9; margin: 4px auto 10px; }
+  .dmhead { padding: 0 12px 8px; }
+  .dmi { min-height: 48px; margin-bottom: 4px; border-radius: 16px; background: rgb(255 255 255 / .6); font-size: 16px; color: #111418; }
+  .dmi.dmroot { border-bottom: 0; border-radius: 16px; }
+  body.drive-open nav.tabs { display: none; }
+}
+.xlbtn { text-decoration: none; }

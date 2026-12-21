@@ -41,13 +41,13 @@ rep("$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'A
     "$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée' : '');")
 # jalon 2 : écran Personnes (#personnes, administrateurs ; rangé sous Projet / Plus)
 rep("'fds', 'projet', 'plus'].includes(h) ? h : 'recherche');", "'fds', 'projet', 'plus', 'personnes', 'propositions', 'journal', 'excel'].includes(h) ? h : 'recherche');")
-rep("S.view === 'decor' ? 'decors' : S.view;", "S.view === 'decor' ? 'decors' : ['personnes', 'excel'].includes(S.view) ? 'projet' : ['propositions', 'journal'].includes(S.view) ? 'propositions' : S.view;")
+rep("S.view === 'decor' ? 'decors' : S.view;", "S.view === 'decor' ? 'decors' : S.view === 'personnes' ? 'projet' : S.view === 'excel' ? 'sequences' : ['propositions', 'journal'].includes(S.view) ? 'propositions' : S.view;")
 rep("const inPlus = ['questions', 'projet', 'fds', 'plus'].includes(active);", "const inPlus = ['questions', 'projet', 'fds', 'plus', 'propositions'].includes(active);")
 # retours du 07/12/2026 : onglet « Propositions (N) » dans la barre, administrateurs seulement, titre en rouge (web.js : majOngletProp)
 rep('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Projet</a>', '<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/></svg>Projet</a>\n      <a href="#propositions" data-v="propositions" id="tabProp" class="nosm tabprop" hidden><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 11l3 3 8-8"/><path d="M20 12v7a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9"/></svg><span class="plab">Propositions</span></a>')
 rep("function go(v) {", "// app web : accès de src/web/web.js à la vue affichée, au rendu et aux séquences\nwindow.__web.app = { view: () => S.view, render: () => render(), seqs: () => S.all || [], seqsEp: () => S.seqs || [], loadFDS: () => loadFDS() };\nfunction go(v) {")
 rep("  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }", "  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }\n  if (S.view === 'personnes') { m.innerHTML = window.__web.personnesHTML(); return; }\n  if (S.view === 'propositions') { m.innerHTML = window.__web.propositionsHTML(); return; }\n  if (S.view === 'journal') { m.innerHTML = window.__web.journalHTML(); return; }\n  if (S.view === 'excel') { m.innerHTML = window.__web.excelHTML(); return; }")
-rep("    ${row('projet', 'Projet', 'Informations, versions publiées, version de l’outil')}", "    ${row('projet', 'Projet', 'Connexion, source, scénarios, version de l’outil')}\n    ${window.__web.peut('journal') ? row('propositions', 'Propositions' + (window.__web.nAttente() ? ' (' + window.__web.nAttente() + ')' : ''), 'À valider · historique') : ''}\n    ${window.__web.peut('personnes') ? row('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle, demandes d’accès') : ''}\n    ${row('excel', 'Excel', window.__web.peut('proposerCellule') ? 'Télécharger le dépouillement, réimporter un fichier modifié' : 'Télécharger le dépouillement')}")
+rep("    ${row('projet', 'Projet', 'Informations, versions publiées, version de l’outil')}", "    ${row('projet', 'Projet', 'Connexion, source, scénarios, version de l’outil')}\n    ${window.__web.peut('journal') ? row('propositions', 'Propositions' + (window.__web.nAttente() ? ' (' + window.__web.nAttente() + ')' : ''), 'À valider · historique') : ''}\n    ${window.__web.peut('personnes') ? row('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle, demandes d’accès') : ''}")
 # jalon 4 : un seul bouton « Modifier » (carré bleu) qui rend tous les champs permis modifiables d'un coup ;
 # en mode Modifier, tous les champs sont listés (y compris ceux du bandeau et les vides) ; bloc Questions sous le dépouillement
 rep("  const dd = c => `<dt>${esc(c.name)}</dt>", "  const dd = c => window.__web.modDD(s, c) || `<dt>${esc(c.name)}${window.__web.cellBtn(s, c)}</dt>")
@@ -100,7 +100,7 @@ rep(", { key: '_c', name: 'Personnages (estimé)' }];", "];")
 rep("  const pg = !!(S.snap && S.snap.scen);", "  const pg = false;")
 # jalon 4b : crayon du tableau (« Demander une modification » ; admin : écrit directement) et lien Excel
 # retours du 07/12/2026 : un seul crayon, à côté du bouton Excel, sur la ligne du titre ; plus de « N / N séquences » ni de « Colonnes vides masquées »
-rep("<h1>Dépouillement</h1><span class=\"hint num\">${S.ep !== '' ? esc(epName(+S.ep)) + ' · ' : ''}${rows.length} / ${S.seqs.length} séquences</span></div>", "<h1>Dépouillement</h1><span class=\"vtbtns\">${window.__web.excelLien()}${window.__web.crayonTab()}</span></div>")
+rep("<h1>Dépouillement</h1><span class=\"hint num\">${S.ep !== '' ? esc(epName(+S.ep)) + ' · ' : ''}${rows.length} / ${S.seqs.length} séquences</span></div>", "<h1>Dépouillement</h1><span class=\"vtbtns smonly\">${window.__web.crayonTab(true)}${window.__web.excelLien(true)}</span></div>")
 rep("      ${emptyNames.length ? `<span class=\"hint nosm\">Colonnes vides masquées : ${emptyNames.map(esc).join(', ')}</span>` : ''}\n", "")
 # jalon 4b : questions comptées = onglet QUESTIONS seulement (colonnes du tableau visibles, non comptées)
 rep("(onglet PARAMETRES du Sheet, ou colonne ÉPISODE)", "(onglet PARAMETRES du dépouillement, ou colonne ÉPISODE)")   # 4b : « Sheet » → « dépouillement »
@@ -133,6 +133,11 @@ rep("    if (e.target.id === 'decLieuSel' || e.target.id === 'decLieuSel2') { S.
 # Chiffres : plan de tournage replié (jour même ou prochain jour ouvert ; jours passés et à venir repliés)
 rep("      <div class=\"plan\">${tgs.map(g => `<div class=\"pday\">", "      ${window.__web.planJours(tgs, g => `<div class=\"pday\">")
 rep("<span class=\"seqs\">${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`).join('')}</div>", "<span class=\"seqs\">${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`)}")
+
+# ---------- version 14 ----------
+# Excel (télécharger, importer un tableau) rangé sous l'onglet Dépouillement (plus dans Projet ni Plus) ; barre fixe en haut :
+# recherche, crayon et Excel (vue Dépouillement, ordinateur), bouton Drive (dossiers racine du projet) ; web.js : majBarre()
+rep("function render() {", "function render() { render0(); if (window.__web && window.__web.apresRendu) window.__web.apresRendu(); }\nfunction render0() {")
 
 # polices intégrées (comme les autres builds)
 import base64, glob, os
