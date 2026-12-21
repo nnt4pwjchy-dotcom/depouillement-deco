@@ -37,17 +37,19 @@ def jwt(email, exp=None, nonce=None):
 class Script:
     def __init__(self):
         self.tabs = copy.deepcopy(SHEET0['tabs']); self.fonds = dict(SHEET0['fonds'])
-        self.users = {'admin@test.fr': 'administrateur', 'lect@test.fr': 'lecteur'}
+        self.users = {'admin@test.fr': 'administrateur', 'lect@test.fr': 'contributeur'}
         self.pdfs = [{'id': f'PDF{e}xxxxxxxxxxxxxxxxxxxx', 'nom': f'TEST episode {e}.pdf', 'maj': 1733300000000 + e, 'path': FIX / f'ep{e}.pdf'} for e in (1, 2, 3)]
         self.cache = {}; self.calls = []; self.delay = 0; self.down = False
         self.noms = {}; self.journal = []; self.proprio = 'admin@test.fr'
         self.soum = []; self.jrnl = []; self.photos = []; self.fds = []; self.fdslu = {}
         self.demandes = []; self.prefs = {}; self.imports = []; self.fiches = {'dossier': False, 'nom': '', 'fichiers': []}
         self.fusions = []; self.toks = []
+        self.drive = {'dossier': {'nom': 'TEST projet', 'url': 'https://drive.test/f/racine'}, 'dossiers': [{'nom': n, 'url': 'https://drive.test/f/' + n} for n in ('DECORS', 'FDS', 'SCENARIOS')]}
+        self.corr = {}; self.fichiersDrive = {}; self.tableaux = {}
     def projet(self, connu):
         d = {'sheet': {'nom': 'TEST Jalon 1', 'fuseau': 'Europe/Paris'},
              'dep': {'onglet': 'DEPOUILLEMENT', 'valeurs': self.tabs['DEPOUILLEMENT'], 'fonds': self.fonds},
-             'parametres': self.tabs['PARAMETRES'], 'decors': self.tabs['DECORS'], 'questions': self.tabs.get('QUESTIONS', []), 'fiches': self.fiches,
+             'parametres': self.tabs['PARAMETRES'], 'decors': self.tabs['DECORS'], 'drive': self.drive, 'questions': self.tabs.get('QUESTIONS', []), 'fiches': self.fiches,
              'scenarios': {'dossier': True, 'nom': 'SCENARIOS', 'fichiers': [{'id': p['id'], 'nom': p['nom'], 'maj': p['maj'], 'taille': 2000,
                 'lus': [k for k in self.cache if k.startswith(p['id'] + '-' + str(p['maj']) + '-')]} for p in self.pdfs]}}
         emp = hashlib.md5(json.dumps(d, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
@@ -63,6 +65,7 @@ class Script:
             return {'ok': False, 'code': 'NON_CONNECTE', 'message': 'Aucun jeton'}
         if p.get('exp', 0) < time.time(): return {'ok': False, 'code': 'JETON_EXPIRE', 'message': 'Connexion expirée'}
         email = p['email']; role = self.users.get(email)
+        if role not in DROITS: role = None   # version 14 : plus de rôle lecteur (une ligne « lecteur » restante = rôle illisible, sans accès)
         if not role:
             # jalon 4b : seule la demande d'accès est possible
             dem = next((d for d in self.demandes if d['email'] == email and d['statut'] == 'en attente'), None)
@@ -82,6 +85,7 @@ class Script:
         if a in J3: return getattr(self, 'j3_' + a)(base, c)
         if a in J4: return getattr(self, 'j4_' + a)(base, c)
         if a in J4B: return getattr(self, 'b4_' + a)(base, c)
+        if a in J14: return getattr(self, 'v14_' + a)(base, c)
         if a == 'projet': return {**base, **self.projet(c.get('connu'))}
         pdf = next((x for x in self.pdfs if x['id'] == c.get('id')), None)
         if a == 'scenarioPdf': return {**base, 'base64': base64.b64encode(pdf['path'].read_bytes()).decode(), 'maj': pdf['maj']}
@@ -102,6 +106,7 @@ class Script:
         return f[0] if len(f) == 1 else -1
     def attente(self): return [{'id': p['id'], 'type': p['type'], 'seq': p['seq'], 'colonne': p['colonne'], 'email': p['email'], 'question': p['donnees'].get('question', '')} for p in self.soum if p['statut'] == 'en attente']
     def jr(self, **o):
+        if 'import_' in o: o['import'] = o.pop('import_')
         o.update({'n': len(self.jrnl) + 2, 'date': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())}); self.jrnl.append(o); return o['n']
     def etat(self, p):
         p = dict(p)
@@ -346,11 +351,13 @@ class Script:
 
     # ---------- jalon 4b (mêmes règles que script/Code.gs, en plus simple) ----------
     def b4_mesEmails(self, base, c):
-        d = {'administrateur': (True, 'toutes'), 'contributeur': (False, 'concerne'), 'lecteur': (False, 'aucune')}[base['role']]
-        p = self.prefs.get(base['email'], {'recap': d[0], 'alertes': d[1], 'defaut': True})
-        if 'recap' in c or 'alertes' in c:
+        d = {'administrateur': (True, 'toutes'), 'contributeur': (False, 'concerne')}[base['role']]
+        p = self.prefs.get(base['email'], {'recap': d[0], 'alertes': d[1], 'heure': 8, 'decors': [], 'defaut': True})
+        if any(k in c for k in ('recap', 'alertes', 'heure', 'decors')):
             if c.get('alertes', p['alertes']) not in ('toutes', 'concerne', 'aucune'): return {'ok': False, 'code': 'INVALIDE', 'message': 'Choix d’alertes inconnu.'}
-            p = {'recap': bool(c.get('recap', p['recap'])), 'alertes': c.get('alertes', p['alertes']), 'defaut': False}; self.prefs[base['email']] = p
+            h = c.get('heure', p['heure'])
+            if not (isinstance(h, int) and 0 <= h <= 23): return {'ok': False, 'code': 'INVALIDE', 'message': 'Heure du récap : choisir une heure entre 0 et 23.'}
+            p = {'recap': bool(c.get('recap', p['recap'])), 'alertes': c.get('alertes', p['alertes']), 'heure': h, 'decors': list(c.get('decors', p['decors'])), 'defaut': False}; self.prefs[base['email']] = p
         return {**base, 'emails': p, **({'quota': 97, 'perdus': 0} if base['role'] == 'administrateur' else {})}
     def b4_importer(self, base, c):
         imp = 'I%d' % (len(self.soum) + 1); n0 = len(self.soum)
@@ -386,6 +393,80 @@ class Script:
         f = next((x for x in self.fiches['fichiers'] if x['id'] == c['id']), None)
         return {**base, 'id': f['id'], 'nom': f['nom'], 'base64': base64.b64encode((FIX / 'fds-test.pdf').read_bytes()).decode()} if f else {'ok': False, 'code': 'INTROUVABLE', 'message': 'Fiche introuvable.'}
 
+    # ---------- version 14 (mêmes règles que script/Code.gs, en plus simple) ----------
+    def v14_dossiersDrive(self, base, c): return {**base, **self.drive}
+    def v14_lireDrive(self, base, c):
+        m = re.search(r'/d/([-\w]{20,})', c.get('lien', '')) or re.match(r'^([-\w]{20,})$', c.get('lien', '').strip())
+        if not m: return {'ok': False, 'code': 'INVALIDE', 'message': 'Colle le lien du fichier Drive (Google Sheet ou Excel).'}
+        f = self.fichiersDrive.get(m.group(1))
+        if not f: return {'ok': False, 'code': 'INTROUVABLE', 'message': 'Fichier introuvable, ou pas partagé avec le compte propriétaire du dépouillement.'}
+        if f['type'] == 'sheet':
+            o = c.get('onglet') if c.get('onglet') in f['onglets'] else list(f['onglets'])[0]
+            return {**base, 'nom': f['nom'], 'type': 'sheet', 'onglets': list(f['onglets']), 'onglet': o, 'grille': f['onglets'][o]}
+        return {**base, 'nom': f['nom'], 'type': 'fichier', 'base64': base64.b64encode(f['bytes']).decode()}
+    def v14_envoyerTableau(self, base, c):
+        g = c.get('grille') or []
+        if len(g) < 2: return {'ok': False, 'code': 'INVALIDE', 'message': 'Le tableau est vide.'}
+        pid = 'P%d' % (len(self.soum) + 1); t = c.get('titres', 0)
+        self.tableaux[pid] = {'fichier': c['fichier'], 'onglet': c.get('onglet', ''), 'titres': t, 'grille': g}
+        cols = len([x for x in g[t] if str(x).strip()])
+        self.soum.append({'id': pid, 'date': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), 'email': base['email'], 'type': 'tableau à importer', 'motif': '', 'statut': 'en attente',
+                          'decidePar': '', 'decideLe': '', 'ecrit': '', 'commentaires': '', 'seq': '', 'ligne': '', 'colonne': '(tableau)', 'avant': '',
+                          'texte': c['fichier'] + ' · %d lignes · %d colonnes' % (len(g) - t - 1, cols), 'donnees': {'fichier': c['fichier']}})
+        return {**base, 'fait': 'propose', 'id': pid, 'attente': self.attente()}
+    def v14_tableauImport(self, base, c):
+        p = self.trouve(c['id'])
+        if not p or p['type'] != 'tableau à importer': return {'ok': False, 'code': 'INTROUVABLE', 'message': 'Tableau introuvable.'}
+        t = self.tableaux[p['id']]
+        return {**base, 'id': p['id'], 'membre': p['email'], 'fichier': t['fichier'], 'onglet': t['onglet'], 'titres': t['titres'], 'grille': t['grille'], 'correspondance': self.corr.get(p['email'], {})}
+    def v14_correspondances(self, base, c): return {**base, 'correspondances': self.corr}
+    @staticmethod
+    def plier(t): return ' '.join(str(t).split()).upper()
+    def v14_importerTableau(self, base, c):
+        membre = c.get('membre', '').strip().lower()
+        if not membre: return {'ok': False, 'code': 'INVALIDE', 'message': 'Indique de qui vient le tableau.'}
+        soum = self.trouve(c['soumission']) if c.get('soumission') else None
+        self.corr[membre] = {self.plier(x['fichier']): x['colonne'] or '(non reprise)' for x in c.get('correspondance', [])}
+        imp = 'I2612211200%02d' % (len(self.imports) + 1); self.imports.append(c)
+        ecrits = ajoutees = 0; conflits = []
+        for x in [x for x in c['changements'] if x['type'] == 'ajout']:
+            if self.ligne(x['seq']) >= 0: conflits.append('Séq. ' + x['seq'] + ' : déjà dans le dépouillement, pas ajoutée.'); continue
+            ap = self.ligne(x['apres']) if x.get('apres') else -1
+            row = [''] * len(self.dep()[0]); row[0] = x['seq']
+            for k, v in x['valeurs'].items():
+                if self.col(k) >= 0: row[self.col(k)] = v
+            at = ap + 1 if ap >= 0 else len(self.dep())
+            self.dep().insert(at, row); self.decaler(at, 1)
+            self.jr(email=base['email'], action='séquence ajoutée', onglet='DEPOUILLEMENT', ligne=str(at + 1), colonne='(ligne entière)', avant='', apres='\n'.join(k + ' : ' + v for k, v in x['valeurs'].items()), soumission=soum['id'] if soum else '', propose='', seq=x['seq'], import_=imp)
+            ajoutees += 1; ecrits += 1
+        for x in [x for x in c['changements'] if x['type'] == 'cellule']:
+            i, k = self.ligne(x['seq']), self.col(x['colonne'])
+            if i < 0 or k < 0: conflits.append('Séq. ' + x['seq'] + ' · introuvable'); continue
+            if re.match(r'^(DATE (DE )?TOURNAGE|TOURNAGE)', x['colonne'].upper()): conflits.append('tournage'); continue
+            actuel = self.dep()[i][k].strip()
+            if not x['texte'].strip(): continue
+            if actuel != x['avant'].strip(): conflits.append('Séq. ' + x['seq'] + ' · ' + x['colonne'] + ' : la case a changé depuis l’aperçu, rien n’est écrit.'); continue
+            self.ecrire(i, k, x['texte'])
+            self.jr(email=base['email'], action='import', onglet='DEPOUILLEMENT', ligne=str(i + 1), colonne=x['colonne'], avant=actuel, apres=x['texte'], soumission=soum['id'] if soum else '', propose='', seq=x['seq'], import_=imp)
+            ecrits += 1
+        if soum: soum.update(statut='validée' if ecrits else 'refusée', decidePar=base['email'], ecrit='%d écritures · import %s' % (ecrits, imp))
+        return {**base, 'fait': 'importe', 'import': imp, 'ecrits': ecrits, 'ajoutees': ajoutees, 'conflits': conflits, 'attente': self.attente()}
+    def v14_annulerImport(self, base, c):
+        annul = {e['soumission'][1:] for e in self.jrnl if e['action'] == 'annulation'}
+        L = [e for e in reversed(self.jrnl) if e.get('import') == c['import'] and str(e['n']) not in annul]
+        if not L: return {'ok': False, 'code': 'INTROUVABLE', 'message': 'Rien à annuler : cet import est déjà annulé (ou n’a rien écrit).'}
+        defaits = 0; laisses = []
+        for e in L:
+            if e['action'] == 'séquence ajoutée':
+                i = self.ligne(e['seq']); del self.dep()[i]; self.decaler(i, -1)
+            else:
+                i, k = self.ligne(e['seq']), self.col(e['colonne'])
+                if self.dep()[i][k].strip() != e['apres'].strip(): laisses.append('Séq. ' + e['seq'] + ' · ' + e['colonne'] + ' : a changé depuis'); continue
+                self.ecrire(i, k, e['avant'])
+            self.jr(email=base['email'], action='annulation', onglet='DEPOUILLEMENT', ligne=e['ligne'], colonne=e['colonne'], avant=e['apres'], apres=e['avant'], soumission='J%d' % e['n'], propose='', seq=e['seq'])
+            defaits += 1
+        return {**base, 'fait': 'importAnnule', 'defaits': defaits, 'laisses': laisses, **self.lj()}
+
     def liste(self):
         return {'demandes': [{'ligne': i + 2, 'email': d['email'], 'date': d['date'], 'message': d['message']} for i, d in enumerate(self.demandes) if d['statut'] == 'en attente' and d['email'] not in self.users],
                 'proprietaire': self.proprio, 'personnes': [{'ligne': i + 2, 'email': e, 'role': r, 'roleEcrit': r, 'nom': self.noms.get(e, ''), 'note': ''} for i, (e, r) in enumerate(self.users.items())]}
@@ -394,6 +475,7 @@ class Script:
         ko = lambda code, m: {'ok': False, 'code': code, 'message': m}
         if not re.match(r'^[^\s@]+@[^\s@]+\.[^\s@]+$', e): return ko('INVALIDE', 'Adresse e-mail invalide.')
         admins = [x for x, y in self.users.items() if y == 'administrateur']
+        if a != 'retirerPersonne' and r not in DROITS: return ko('INVALIDE', 'Rôle inconnu. Choisir administrateur ou contributeur.')
         if a == 'ajouterPersonne':
             if e in self.users: return ko('DOUBLON', e + ' est déjà dans la liste.')
             self.users[e] = r; self.noms[e] = c.get('nom', '')
@@ -411,18 +493,20 @@ class Script:
 
 DL = ['consulter', 'ficheDecor', 'remarque', 'poserQuestion']
 DC = DL + ['proposerCellule', 'proposerContexte', 'proposerSequence', 'repondreQuestion', 'noteFiche', 'commenter']
-DROITS = {'lecteur': DL, 'contributeur': DC, 'administrateur': DC + ['journal', 'valider', 'colonnes', 'deposerScenario', 'deposerFds', 'personnes', 'projets', 'enregistrerLecture', 'infosProjet']}
+DROITS = {'contributeur': DC, 'administrateur': DC + ['journal', 'valider', 'colonnes', 'deposerScenario', 'deposerFds', 'personnes', 'projets', 'enregistrerLecture', 'infosProjet']}
 J3 = {'proposer': 'proposerCellule', 'retirerProposition': 'proposerCellule', 'propositions': 'journal', 'commenterProposition': 'commenter',
       'journal': 'journal', 'decider': 'valider', 'annuler': 'valider', 'photo': 'consulter', 'prendrePhoto': 'valider'}
 J4 = {'proposerLot': 'proposerCellule', 'poserQuestion': 'poserQuestion', 'repondreQuestion': 'repondreQuestion', 'ficheDecor': 'ficheDecor', 'remarque': 'remarque',
       'modifierInfos': 'infosProjet', 'listeFds': 'consulter', 'fdsPdf': 'consulter', 'fdsLues': 'consulter', 'enregistrerFds': 'enregistrerLecture', 'deposerFds': 'deposerFds'}
 J4B = {'mesEmails': 'consulter', 'importer': 'proposerCellule', 'deciderLot': 'valider', 'accepterAcces': 'personnes', 'refuserAcces': 'personnes', 'ficheInterventionPdf': 'consulter'}
+J14 = {'dossiersDrive': 'consulter', 'lireDrive': 'proposerCellule', 'envoyerTableau': 'proposerCellule', 'tableauImport': 'valider', 'correspondances': 'valider',
+       'importerTableau': 'valider', 'annulerImport': 'valider'}
 ACTIONS = {'moi': 'consulter', 'lignes': 'consulter', 'projet': 'consulter', 'scenarioPdf': 'consulter', 'scenarioLu': 'consulter', 'enregistrerLecture': 'enregistrerLecture',
-           'personnes': 'personnes', 'ajouterPersonne': 'personnes', 'modifierPersonne': 'personnes', 'retirerPersonne': 'personnes', **J3, **J4, **J4B}
+           'personnes': 'personnes', 'ajouterPersonne': 'personnes', 'modifierPersonne': 'personnes', 'retirerPersonne': 'personnes', **J3, **J4, **J4B, **J14}
 # boutons réservés aux administrateurs : aucun ne doit être visible pour un contributeur
 MODIF_ADMIN = ('[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,#webPersLink,[data-act=webPValider],[data-act=webPForcer],'
                '[data-act=webPRefuser],[data-act=webJAnnuler],[data-act=webJForcer],[data-act=webPhoto],#webAtt:not([hidden]),[data-act=saveProj],[data-act=import],#btnImport,#propQueue,'
-               '#infoEdit,[data-act=webInfoEdit],.fdsdep,#fdsFile,[data-act=webPLot],[data-act=webDAccepter],[data-act=webDRefuser]')
+               '#infoEdit,[data-act=webInfoEdit],.fdsdep,#fdsFile,[data-act=webPLot],[data-act=webDAccepter],[data-act=webDRefuser],[data-act=webJImport],[data-act=webPTableau],#impMap,[data-act=webImpGo]')
 # boutons qui modifient quelque chose (données, personnes, fiches, propositions) : aucun ne doit être visible pour un lecteur
 # (jalon 4 : un lecteur complète les fiches décors, envoie des remarques et pose des questions : ces boutons-là lui restent)
 MODIF = ('[data-act^=webProp],[data-act=webPCommenter],[data-act=webPRetirer],textarea,#webPropLink,#webJLink,' + MODIF_ADMIN + ',[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,#webPersLink,'
@@ -467,7 +551,7 @@ NORM = [(r'Calculés sur (la version (publiée|enregistrée)|le Sheet|le dépoui
 async def view_text(pg, base, h):
     await pg.goto(base + '#' + h); await pg.wait_for_timeout(250)
     t = await pg.evaluate("""() => { const m = document.querySelector('#main').cloneNode(true);
-      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone,.qblock,.tabpen,#xlLien,.needqcol').forEach(x => x.remove()); return m.innerText; }""")
+      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone,.qblock,.tabpen,#xlLien,.xlbtn,.needqcol').forEach(x => x.remove()); return m.innerText; }""")
     for a, b in NORM: t = re.sub(a, b, t)
     return t.strip()
 
@@ -653,36 +737,36 @@ async def main():
         check('app ordinateur et téléphone : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
 
-        # lecteur sur un autre appareil : les scénarios viennent du CACHE, pas des PDF
+        # contributeur sur un autre appareil : les scénarios viennent du CACHE, pas des PDF
         ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         S.calls.clear()
         await pg.goto(base); await login(pg, 'lect@test.fr')
         await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1500)
-        check('lecteur : scénarios relus depuis CACHE, aucun PDF téléchargé', S.calls.count('scenarioLu') == 3 and S.calls.count('scenarioPdf') == 0, S.calls)
-        check('lecteur : n’écrit rien sur le Drive', S.calls.count('enregistrerLecture') == 0)
+        check('contributeur : scénarios relus depuis CACHE, aucun PDF téléchargé', S.calls.count('scenarioLu') == 3 and S.calls.count('scenarioPdf') == 0, S.calls)
+        check('contributeur : n’écrit rien sur le Drive', S.calls.count('enregistrerLecture') == 0)
         await pg.goto(base + '#projet'); await pg.wait_for_timeout(300)
-        check('lecteur : rôle affiché, aucun bouton de modification', 'lecteur' in (await pg.inner_text('#main')).lower() and await pg.locator('#btnImport').is_hidden() and await pg.locator('[data-act=saveProj]').count() == 0)
+        check('contributeur : rôle affiché, aucun bouton réservé aux administrateurs', 'contributeur' in (await pg.inner_text('#main')).lower() and await pg.locator('#btnImport').is_hidden() and await pg.locator('[data-act=saveProj]').count() == 0)
         # retiré de la liste : copie effacée, accès refusé
         del S.users['lect@test.fr']
         await pg.reload(); await pg.wait_for_timeout(1500)
         check('adresse retirée de UTILISATEURS : refus et message', await pg.locator('#webLogin').is_visible() and 'pas dans la liste' in await pg.inner_text('#wlErr'))
         await pg.reload(); await pg.wait_for_timeout(1200)
         check('adresse retirée : plus rien sur l’appareil après rechargement', 'séquence' not in await pg.inner_text('#projSub') and await pg.locator('#webLogin').is_visible())
-        S.users['lect@test.fr'] = 'lecteur'
-        check('lecteur : aucune erreur JavaScript', not errs, errs[:3])
+        S.users['lect@test.fr'] = 'contributeur'
+        check('contributeur : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
 
         # ---------- jalon 2 : rôles ----------
         # lecteur et contributeur : aucun bouton de modification, dans aucune vue, sur ordinateur et téléphone
-        for email, role in [('lect@test.fr', 'lecteur'), ('contrib@test.fr', 'contributeur')]:
+        for email, role in [('contrib@test.fr', 'contributeur')]:
             S.users[email] = role
             ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
             pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
             await pg.goto(base); await login(pg, email); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1200)
             S.calls.clear()
             vues = ['recherche', 'sequences', 'decors', 'chiffres', 'ecrans', 'questions', 'fds', 'projet', 'plus', 'personnes', 'propositions', 'journal', hashes['202'], 'decor-garage']
-            sel = MODIF if role == 'lecteur' else MODIF_ADMIN
+            sel = MODIF_ADMIN
             trouves = {}
             for w, h in [(1280, 900), (390, 844)]:
                 await pg.set_viewport_size({'width': w, 'height': h})
@@ -690,7 +774,7 @@ async def main():
                     await pg.goto(base + '#' + v); await pg.wait_for_timeout(150)
                     bm = await boutons_modif(pg, sel)
                     if bm: trouves[f'{w}:{v}'] = bm
-            check(f'critère jalon 2 · {role} : aucun bouton {"de modification" if role == "lecteur" else "réservé aux administrateurs"} dans les {len(vues)} vues (ordinateur et téléphone)', not trouves, trouves)
+            check(f'critère jalon 2 · {role} : aucun bouton réservé aux administrateurs dans les {len(vues)} vues (ordinateur et téléphone)', not trouves, trouves)
             await pg.goto(base + '#personnes'); await pg.wait_for_timeout(200)
             check(f'{role} : #personnes affiche « Réservé aux administrateurs », sans appel au script', 'réservé aux administrateurs' in (await pg.inner_text('#main')).lower() and 'personnes' not in S.calls)
             await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
@@ -701,7 +785,15 @@ async def main():
             check(f'{role} : droits reçus du script, sans « personnes »', r is False and await pg.evaluate("window.__web.peut('consulter')"))
             check(f'{role} : aucune erreur JavaScript', not errs, errs[:3])
             await ctx.close()
-        S.users['lect@test.fr'] = 'lecteur'; del S.users['contrib@test.fr']
+        del S.users['contrib@test.fr']
+        # version 14 : plus que deux rôles ; une ligne « lecteur » restée dans UTILISATEURS = rôle illisible, sans accès
+        S.users['ancien@test.fr'] = 'lecteur'
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base); await login(pg, 'ancien@test.fr'); await pg.wait_for_timeout(1200)
+        check('v14 · ancien rôle « lecteur » : pas d’accès (rôle à changer dans Personnes)', await pg.locator('#webLogin').is_visible() and 'pas dans la liste' in await pg.inner_text('#wlErr'))
+        check('v14 · ancien lecteur : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close(); del S.users['ancien@test.fr']
 
         # administrateur : écran Personnes, nommer un 2e administrateur sans ouvrir le Sheet
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); await serve(ctx, app_dir, S)
@@ -728,15 +820,19 @@ async def main():
         ok = await wait_text(pg, '#main', r'(?i)Liste · 3 personnes')
         check('critère jalon 2 : un 2e administrateur nommé depuis l’app', ok and S.users.get('admin2@test.fr') == 'administrateur' and S.noms.get('admin2@test.fr') == 'Second admin', S.users)
         check('message de confirmation et formulaire vidé', 'admin2@test.fr ajouté(e) : administrateur' in await pg.inner_text('#pOk') and await pg.input_value('#pEmail') == '')
-        await pg.fill('#pEmail', 'admin2@test.fr'); await pg.select_option('#pRole', 'lecteur'); await pg.click('#pAdd'); await pg.wait_for_timeout(400)
+        await pg.fill('#pEmail', 'admin2@test.fr'); await pg.select_option('#pRole', 'contributeur'); await pg.click('#pAdd'); await pg.wait_for_timeout(400)
         check('doublon : refus du script affiché', 'déjà dans la liste' in await pg.inner_text('#pErr'))
         await pg.fill('#pEmail', ''); await pg.dispatch_event('#pEmail', 'input')
-        # changer un rôle : lecteur -> contributeur
+        # version 14 : deux rôles seulement dans les listes
+        opts = await pg.evaluate("[...document.querySelectorAll('#pRole option')].map(o => o.value).filter(Boolean)")
+        check('v14 · deux rôles proposés : contributeur, administrateur', opts == ['contributeur', 'administrateur'], opts)
+        check('v14 · plus aucun « lecteur » dans l’écran Personnes', 'lecteur' not in (await pg.inner_text('#main')).lower())
+        # changer un rôle : contributeur -> administrateur
         sel = '.li.pers[data-email="lect@test.fr"]'
-        await pg.select_option(sel + ' select', 'contributeur'); await pg.wait_for_timeout(100)
+        await pg.select_option(sel + ' select', 'administrateur'); await pg.wait_for_timeout(100)
         await pg.click(sel + ' [data-act=webPSave]')
-        ok = await wait_text(pg, '#pOk', r'lect@test.fr est maintenant contributeur')
-        check('changer un rôle depuis l’app (lecteur → contributeur)', ok and S.users['lect@test.fr'] == 'contributeur')
+        ok = await wait_text(pg, '#pOk', r'lect@test.fr est maintenant administrateur')
+        check('changer un rôle depuis l’app (contributeur → administrateur)', ok and S.users['lect@test.fr'] == 'administrateur')
         # retirer : demande une confirmation
         sel = '.li.pers[data-email="lect@test.fr"]'
         await pg.click(sel + ' [data-act=webPDel]'); await pg.wait_for_timeout(100)
@@ -744,7 +840,7 @@ async def main():
         await pg.click(sel + ' [data-act=webPDel]')
         ok = await wait_text(pg, '#main', r'(?i)Liste · 2 personnes')
         check('retirer : confirmé, la personne n’est plus dans la liste', ok and 'lect@test.fr' not in S.users)
-        S.users['lect@test.fr'] = 'lecteur'
+        S.users['lect@test.fr'] = 'contributeur'
         check('chaque changement passe par le script (JOURNAL côté script)', [j[1] for j in S.journal] == ['ajouterPersonne', 'modifierPersonne', 'retirerPersonne'], S.journal)
         check('admin : aucune erreur JavaScript', not errs, errs[:3])
         # le 2e administrateur se connecte sur un autre appareil et voit l'écran Personnes
@@ -755,14 +851,14 @@ async def main():
         check('le 2e administrateur voit « Personnes et rôles » dans Projet', await pg2.locator('#webPersLink').is_visible() and 'administrateur' in (await pg2.inner_text('#main')).lower())
         # il rétrograde le premier ? Non : propriétaire protégé
         await pg2.goto(base + '#personnes'); await wait_text(pg2, '#main', r'(?i)Liste · 3 personnes')
-        r = await pg2.evaluate("fetch('%s', {method: 'POST', body: JSON.stringify({action: 'modifierPersonne', idToken: window.__web.jeton, email: 'admin@test.fr', role: 'lecteur'})}).then(r => r.json())" % SCRIPT_URL)
+        r = await pg2.evaluate("fetch('%s', {method: 'POST', body: JSON.stringify({action: 'modifierPersonne', idToken: window.__web.jeton, email: 'admin@test.fr', role: 'contributeur'})}).then(r => r.json())" % SCRIPT_URL)
         check('même en contournant l’app, le propriétaire reste administrateur', not r['ok'] and r['code'] == 'PROTEGE' and S.users['admin@test.fr'] == 'administrateur')
         # le 1er admin rétrograde le 2e : celui-ci perd l'écran à la relecture
-        S.users['admin2@test.fr'] = 'lecteur'
+        S.users['admin2@test.fr'] = 'contributeur'
         await pg2.goto(base + '#projet'); await pg2.click('[data-act=webReload]'); await pg2.wait_for_timeout(800)
-        check('rétrogradé en lecteur : le lien Personnes disparaît après relecture', await pg2.locator('#webPersLink').count() == 0 and 'Lecteur :' in await pg2.inner_text('#webRoleTxt'))
+        check('rétrogradé en contributeur : le lien Personnes disparaît après relecture', await pg2.locator('#webPersLink').count() == 0 and 'Contributeur :' in await pg2.inner_text('#webRoleTxt'))
         await pg2.goto(base + '#personnes'); await pg2.wait_for_timeout(200)
-        check('rétrogradé : #personnes réservé, aucun bouton de modification', 'réservé aux administrateurs' in (await pg2.inner_text('#main')).lower() and not await boutons_modif(pg2))
+        check('rétrogradé : #personnes réservé, aucun bouton réservé aux administrateurs', 'réservé aux administrateurs' in (await pg2.inner_text('#main')).lower() and not await boutons_modif(pg2, MODIF_ADMIN))
         await ctx2.close(); await ctx.close()
         del S.users['admin2@test.fr']
 
@@ -949,15 +1045,12 @@ async def main():
         check('admin : « Prendre une photo maintenant »', ok and len(S.photos) == 2)
         check('admin (ordinateur) : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
-        # lecteur : rien à proposer
+        # un autre contributeur : la page Propositions reste réservée aux administrateurs
         ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page()
         await pg.goto(base); await login(pg, 'lect@test.fr'); await wait_text(pg, '#projSub', r'14 séquences'); await pg.wait_for_timeout(800)
-        await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(300)
-        check('lecteur : ni bouton Modifier ni panneau de proposition sur la page séquence', await pg.locator('.propbtn,.propzone,#modOn').count() == 0)
-        check('lecteur : peut poser une question (pas répondre)', await pg.locator('#qPoser').count() == 1 and await pg.locator('[data-act=webQRep]').count() == 0)
         await pg.goto(base + '#propositions'); await pg.wait_for_timeout(200)
-        check('lecteur : #propositions réservé', 'réservé' in (await pg.inner_text('#main')).lower())
+        check('contributeur : #propositions réservé', 'réservé' in (await pg.inner_text('#main')).lower())
         await ctx.close()
         del S.users['contrib@test.fr']
         S.tabs = copy.deepcopy(SHEET0['tabs']); S.fonds = dict(SHEET0['fonds'])
@@ -1030,22 +1123,22 @@ async def main():
         check('Chiffres : « Pages (estimé) » et « Personnages (estimé) » retirés', 'estimé' not in t and 'Personnages' not in t, [l for l in t.split('\n') if 'estim' in l or 'Personnages' in l][:4])
         check('jalon 4 · admin : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
-        # lecteur : complète une fiche décor (pas les notes), pose une question, voit les FDS sans les relire ni pouvoir en déposer
+        # contributeur : complète une fiche décor (notes comprises), voit les FDS sans les relire ni pouvoir en déposer
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         S.calls.clear()
         await pg.goto(base); await login(pg, 'lect@test.fr'); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1200)
         await pg.goto(base + '#fds'); ok = await wait_text(pg, '#main', r'14 janvier 2027', 20000)
-        check('lecteur : FDS lues depuis CACHE (aucun PDF téléchargé), pas de dépôt', ok and S.calls.count('fdsLues') >= 1 and 'FDS1xxxxxxxxxxxxxxxxxxxx' not in str([c for c in S.calls if c == 'fdsPdf']) and await pg.locator('.fdsdep').count() == 0, S.calls)
+        check('contributeur : FDS lues depuis CACHE (aucun PDF téléchargé), pas de dépôt', ok and S.calls.count('fdsLues') >= 1 and 'FDS1xxxxxxxxxxxxxxxxxxxx' not in str([c for c in S.calls if c == 'fdsPdf']) and await pg.locator('.fdsdep').count() == 0, S.calls)
         await pg.goto(decor_url); await pg.wait_for_timeout(300)
         await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
-        check('lecteur : notes de la fiche en lecture seule', await pg.locator('#df-notes').get_attribute('readonly') is not None)
+        check('contributeur : notes de la fiche modifiables', await pg.locator('#df-notes').get_attribute('readonly') is None)
         await pg.fill('#df-contact', 'Gérant fictif · 01 02 03 04 05'); await pg.click('[data-act=saveDecor]')
         ok = await wait_text(pg, '#main', r'onglet DECORS')
-        check('lecteur : complète une fiche décor (écrit directement)', ok and S.tabs['DECORS'][1][3] == 'Gérant fictif · 01 02 03 04 05')
+        check('contributeur : complète une fiche décor (écrit directement)', ok and S.tabs['DECORS'][1][3] == 'Gérant fictif · 01 02 03 04 05')
         await pg.goto(base + '#projet'); await pg.wait_for_timeout(200)
-        check('lecteur : carte Informations sans bouton Modifier', await pg.locator('#infoEdit').count() == 0)
-        check('lecteur (téléphone) : aucune erreur JavaScript', not errs, errs[:3])
+        check('contributeur : carte Informations sans bouton Modifier', await pg.locator('#infoEdit').count() == 0)
+        check('contributeur (téléphone) : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
         S.tabs = copy.deepcopy(SHEET0['tabs']); S.fonds = dict(SHEET0['fonds']); S.fds = []; S.fdslu = {}
 
@@ -1104,20 +1197,20 @@ async def main():
         check('4b · Personnes : plus de « Rien n’est envoyé par e-mail »', 'Rien n’est envoyé' not in t and 'invitation' in t)
         await pg.click('[data-act=webDAccepter]'); await pg.wait_for_timeout(150)
         check('4b · accepter sans rôle : message, rien écrit', 'Choisis le rôle' in await pg.inner_text('#pErr') and 'nouveau@test.fr' not in S.users)
-        await pg.select_option('select[data-demrole="nouveau@test.fr"]', 'lecteur'); await pg.fill('[data-demnom="nouveau@test.fr"]', 'Camille')
+        await pg.select_option('select[data-demrole="nouveau@test.fr"]', 'contributeur'); await pg.fill('[data-demnom="nouveau@test.fr"]', 'Camille')
         await pg.click('[data-act=webDAccepter]')
         ok = await wait_text(pg, '#pOk', r'invitation envoyé')
-        check('4b · accepter : ajouté en lecteur avec son prénom, invitation envoyée, demande retirée', ok and S.users.get('nouveau@test.fr') == 'lecteur' and S.noms.get('nouveau@test.fr') == 'Camille' and await pg.locator('#pDemandes').count() == 0)
+        check('4b · accepter : ajouté en contributeur avec son prénom, invitation envoyée, demande retirée', ok and S.users.get('nouveau@test.fr') == 'contributeur' and S.noms.get('nouveau@test.fr') == 'Camille' and await pg.locator('#pDemandes').count() == 0)
         del S.users['nouveau@test.fr']
         # Mes e-mails
-        await pg.goto(base + '#projet'); ok = await wait_text(pg, '#emPanel', r'Récap du matin')
+        await pg.goto(base + '#projet'); ok = await wait_text(pg, '#emPanel', r'Récap quotidien')
         check('4b · Projet › Mes e-mails : récap et alertes, défauts admin (récap oui, Toutes), quota Gmail, sans le texte sur le groupement (retours 4)', ok and await pg.is_checked('#emRecap') and await pg.is_checked('input[name=emAl][value=toutes]') and 'Quota Gmail' in await pg.inner_text('#emPanel') and 'groupées' not in await pg.inner_text('#emPanel'))
         await pg.check('input[name=emAl][value=concerne]'); await pg.uncheck('#emRecap'); await pg.click('#emSave')
         ok = await wait_text(pg, '#emOk', r'enregistrés')
-        check('4b · Mes e-mails : choix enregistré par le script', ok and S.prefs['admin@test.fr'] == {'recap': False, 'alertes': 'concerne', 'defaut': False}, S.prefs)
+        check('4b · Mes e-mails : choix enregistré par le script', ok and S.prefs['admin@test.fr'] == {'recap': False, 'alertes': 'concerne', 'heure': 8, 'decors': [], 'defaut': False}, S.prefs)
         # crayon du tableau : l'admin écrit directement (espaces nettoyés), sans quitter le tableau
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
-        check('retours 4 · tableau : un seul crayon, à côté d’Excel sur la ligne du titre', await pg.locator('table.dep .tabpen').count() == 0 and await pg.locator('.view-title #crOpen').count() == 1 and await pg.locator('.view-title .vtbtns #xlLien, .view-title .vtbtns a').count() >= 1)
+        check('retours 4 · tableau : un seul crayon, à côté d’Excel (v14 : dans la barre fixe en haut)', await pg.locator('table.dep .tabpen').count() == 0 and await pg.locator('#webHBtns #crOpen').count() == 1 and await pg.locator('#webHBtns #xlLien').count() == 1)
         t = await pg.inner_text('#main')
         check('retours 4 · tableau : ni « 13 / 13 séquences » ni « Colonnes vides masquées »', '13 / 13' not in t and 'masquées' not in t.lower())
         await pg.click('#crOpen'); await pg.wait_for_timeout(150)
@@ -1226,10 +1319,10 @@ async def main():
         ok = await wait_text(pg, '#jMsg', r'informations du projet reprennent')
         check('4b · journal : informations du projet annulées (titre remis)', ok and par[lt][1] == t0)
         await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
-        check('4b · Plus : entrée Excel', await pg.locator('a.plusrow[href="#excel"]').count() == 1)
+        check('v14 · Plus : plus d’entrée Excel (rangé sous Dépouillement)', await pg.locator('a.plusrow[href="#excel"]').count() == 0)
         check('4b · admin : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
-        # contributeur : crayon = demande ; lecteur : téléchargement seulement, pas de crayon
+        # contributeur : crayon = demande
         ctx = await b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(base); await login(pg, 'contrib@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1200)
@@ -1245,16 +1338,142 @@ async def main():
         check('4b · Mes e-mails : défauts contributeur (pas de récap, « Seulement ce qui me concerne »)', ok and not await pg.is_checked('#emRecap') and await pg.is_checked('input[name=emAl][value=concerne]') and 'Quota' not in await pg.inner_text('#emPanel'))
         check('4b · contributeur : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
+        # ---------- version 14 ----------
+        def xlsx(lignes, nom, feuille='Feuil1'):
+            wbx = openpyxl.Workbook(); wsx = wbx.active; wsx.title = feuille
+            for r in lignes: wsx.append(r)
+            x = tmp / nom; wbx.save(x); return x
         ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
-        await pg.goto(base); await login(pg, 'lect@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1000)
+        await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1200)
+        # barre fixe en haut (ordinateur) : recherche, crayon, Excel, Drive
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
-        check('4b · lecteur : pas de crayon dans le tableau', await pg.locator('.tabpen').count() == 0 and await pg.locator('#crOpen').count() == 0)
+        check('v14 · barre du haut (Dépouillement) : recherche, crayon, Excel et Drive', await pg.locator('header.top .searchbar #q').count() == 1 and await pg.locator('header.top #webHBtns #crOpen').is_visible()
+              and await pg.locator('header.top #webHBtns #xlLien').is_visible() and await pg.locator('header.top #driveBtn').is_visible() and not await pg.locator('.view-title .vtbtns').first.is_visible())
+        await pg.evaluate('window.scrollTo(0, 1500)'); await pg.wait_for_timeout(200)
+        top = await pg.evaluate("[document.querySelector('header.top').getBoundingClientRect().top, document.getElementById('crOpen').getBoundingClientRect().top, window.scrollY]")
+        check('v14 · au défilement, recherche et Modifier restent en haut', top[2] > 60 and abs(top[0]) < 2 and 0 <= top[1] < 140, top)
+        await pg.goto(base + '#decors'); await pg.wait_for_timeout(250)
+        check('v14 · hors Dépouillement : pas de crayon ni Excel dans la barre, Drive gardé', await pg.locator('#webHBtns #crOpen').count() == 0 and await pg.locator('#driveBtn').is_visible())
+        await pg.click('#driveBtn'); await pg.wait_for_timeout(150)
+        lk = await pg.evaluate("[...document.querySelectorAll('#driveMenu a')].map(a => [a.textContent.replace('↗', '').trim(), a.getAttribute('href'), a.target])")
+        check('v14 · Drive ▾ : dossier du projet puis ses dossiers racine, ouverts dans Drive', [x[0] for x in lk] == ['TEST projet', 'DECORS', 'FDS', 'SCENARIOS'] and lk[1][1] == 'https://drive.test/f/DECORS' and all(x[2] == '_blank' for x in lk), lk)
+        await pg.keyboard.press('Escape'); await pg.wait_for_timeout(100)
+        check('v14 · Drive ▾ : se referme (Échap)', await pg.locator('#driveMenu').count() == 0)
+        # Excel rangé sous Dépouillement
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(200)
+        check('v14 · Projet : plus de lien Excel', await pg.locator('#webXlLink').count() == 0)
+        await pg.goto(base + '#sequences'); await pg.wait_for_timeout(200); await pg.click('#xlLien'); await pg.wait_for_timeout(250)
+        check('v14 · Excel ouvert depuis Dépouillement (onglet Dépouillement allumé)', pg.url.endswith('#excel') and await pg.locator('nav.tabs a[data-v=sequences][aria-current=page]').count() == 1 and await pg.locator('#xlFile').count() == 1)
+        # Mes e-mails : heure du récap et décors suivis
+        await pg.goto(base + '#projet'); await wait_text(pg, '#emPanel', r'Récap quotidien')
+        await pg.select_option('#emHeure', '7'); await pg.wait_for_timeout(100)
+        await pg.click('#emDecors summary'); await pg.wait_for_timeout(100)
+        decs = await pg.evaluate("[...document.querySelectorAll('[data-emdec]')].map(x => x.dataset.emdec)")
+        check('v14 · Mes e-mails : décors de la colonne DÉCOR à cocher', 'GARAGE' in decs and 'COMMISSARIAT' in decs, decs)
+        await pg.check('[data-emdec="GARAGE"]'); await pg.wait_for_timeout(100); await pg.click('#emSave')
+        ok = await wait_text(pg, '#emOk', r'enregistrés')
+        check('v14 · Mes e-mails : heure du récap (7 h) et décors suivis enregistrés', ok and S.prefs['admin@test.fr']['heure'] == 7 and S.prefs['admin@test.fr']['decors'] == ['GARAGE'] and 'Vers 7 h' in await pg.inner_text('#emPanel'), S.prefs.get('admin@test.fr'))
+        # import d'un tableau de l'ordinateur : correspondance manuelle, aperçu, garder / remplacer, ajouter / ignorer
+        av202 = cel('202', 'ACCESSOIRES'); dec203 = cel('203', 'DECOR')
+        f1 = xlsx([['Tableau de Sam'], ['N° SEQ', 'ACCESSOIRES', 'COMMENTAIRE PERSO', 'DECOR'], ['202', 'Thermos bleu.', 'à voir', ''], ['203', '', '', dec203], ['203 Z', 'Lampe.', '', 'GARAGE'], ['', 'ligne sans numéro', '', '']], 'tableau-sam.xlsx')
         await pg.goto(base + '#excel'); await pg.wait_for_timeout(200)
-        check('4b · lecteur : Excel téléchargeable, réimport réservé', await pg.locator('#xlDown').count() == 1 and await pg.locator('#xlFile').count() == 0 and 'réservé aux contributeurs' in (await pg.inner_text('#main')).lower())
-        await pg.goto(base + '#projet'); ok = await wait_text(pg, '#emPanel', r'Récap')
-        check('4b · lecteur : Mes e-mails (rien par défaut, peut activer le récap)', ok and not await pg.is_checked('#emRecap') and await pg.is_checked('input[name=emAl][value=aucune]') and await pg.locator('#emRecap').is_enabled())
-        check('4b · lecteur : aucune erreur JavaScript', not errs, errs[:3])
+        S.calls.clear(); await pg.set_input_files('#xlFile', str(f1)); await pg.wait_for_selector('#impMap', timeout=8000)
+        check('v14 · import : rien n’est envoyé au script avant l’aperçu', 'importerTableau' not in S.calls and 'importer' not in S.calls)
+        await pg.select_option('#impTitres', '1'); await pg.wait_for_timeout(150)
+        t = (await pg.inner_text('#impMap')).lower()
+        check('v14 · colonnes absentes du dépouillement signalées (N° SEQ, COMMENTAIRE PERSO)', t.count('absente du dépouillement') == 2, t)
+        v = await pg.evaluate("[...document.querySelectorAll('#impMap select')].map(s => s.value)")
+        check('v14 · correspondance : seul le même titre est pré-rempli, rien n’est deviné', v == ['', 'ACCESSOIRES', '', 'DECOR'], v)
+        await pg.click('#impApercu'); await pg.wait_for_timeout(150)
+        check('v14 · aperçu refusé sans colonne des numéros de séquence', 'numéros de séquence' in await pg.inner_text('#impErr'))
+        await pg.select_option('#impMap tr[data-icol="0"] select', 'SEQUENCE'); await pg.click('#impApercu'); await pg.wait_for_selector('#impApercuBox')
+        t = await pg.inner_text('#impApercuBox')
+        check('v14 · aperçu : 1 case différente, 1 séquence nouvelle, case identique et case vide comptées', re.search(r'1\s*case différente', t) and re.search(r'1\s*séquence absente', t) and re.search(r'1\s*case identique', t) and 'Thermos bleu.' in t and '203 Z' in t, t[:700])
+        check('v14 · aperçu : colonnes du dépouillement absentes du tableau et colonne non reprise signalées', 'NOTES' in await pg.inner_text('#impAbsentes') and 'COMMENTAIRE PERSO' in await pg.inner_text('#impNonRep'))
+        check('v14 · jamais d’écrasement par défaut : « Garder l’actuel » coché', await pg.is_checked('input[data-impch="0"][value=garder]') and 'importer : 0 remplacement, 1 ajout' in (await pg.inner_text('#impGo')).lower(), await pg.inner_text('#impGo'))
+        await pg.check('input[data-impch="0"][value=remplacer]'); await pg.wait_for_timeout(100)
+        check('v14 · le bouton compte les choix', 'importer : 1 remplacement, 1 ajout' in (await pg.inner_text('#impGo')).lower())
+        await notoast(pg); await pg.click('#impGo'); ok = await wait_text(pg, '#impRes', r'(?i)2 écritures')
+        check('v14 · import écrit : case remplacée, séquence ajoutée sous 203, case vide sans effet', ok and cel('202', 'ACCESSOIRES') == 'Thermos bleu.' and S.ligne('203 Z') == S.ligne('203') + 1 and cel('203', 'DECOR') == dec203 and cel('203 Z', 'ACCESSOIRES') == 'Lampe.', (cel('202', 'ACCESSOIRES'), S.ligne('203 Z'), S.ligne('203')))
+        imp1 = S.imports[-1]
+        check('v14 · import : correspondance mémorisée pour le membre (admin par défaut)', S.corr.get('admin@test.fr', {}).get('N° SEQ') == 'SEQUENCE' and S.corr['admin@test.fr'].get('COMMENTAIRE PERSO') == '(non reprise)', S.corr)
+        check('v14 · import : chaque écriture notée au journal avec le numéro de l’import', len([e for e in S.jrnl if e.get('import')]) == 2)
+        await pg.click('#impUndo'); await pg.wait_for_timeout(100)
+        check('v14 · Annuler cet import : demande confirmation', 'confirmer' in (await pg.inner_text('#impUndo')).lower() and S.ligne('203 Z') > 0)
+        await pg.click('#impUndo'); ok = await wait_text(pg, '#impOk', r'annulé')
+        check('v14 · import annulé en un clic : case et séquence remises', ok and cel('202', 'ACCESSOIRES') == av202 and S.ligne('203 Z') < 0, (cel('202', 'ACCESSOIRES'), av202))
+        # deuxième import du même membre : correspondance reprise
+        await pg.goto(base + '#projet'); await pg.click('[data-act=webReload]'); await pg.wait_for_timeout(800)
+        await pg.goto(base + '#excel'); await pg.wait_for_timeout(300)
+        await pg.set_input_files('#xlFile', str(f1)); await pg.wait_for_selector('#impMap', timeout=8000)
+        await pg.select_option('#impTitres', '1'); await pg.wait_for_timeout(150)
+        v = await pg.evaluate("[...document.querySelectorAll('#impMap select')].map(s => s.value)")
+        check('v14 · 2e tableau du même membre : correspondance mémorisée reprise', v == ['SEQUENCE', 'ACCESSOIRES', '', 'DECOR'] and 'mémorisée' in await pg.inner_text('#impMap'), v)
+        await pg.click('#impApercu'); await pg.wait_for_selector('#impApercuBox')
+        await pg.click('[data-act=webImpTout][data-v=remplacer]'); await pg.click('[data-act=webImpTout][data-v=ignorer]'); await pg.wait_for_timeout(100)
+        await notoast(pg); await pg.click('#impGo'); ok = await wait_text(pg, '#impRes', r'(?i)1 écriture')
+        check('v14 · « Tout remplacer » et « Tout ignorer » : 1 case écrite, aucune séquence ajoutée', ok and cel('202', 'ACCESSOIRES') == 'Thermos bleu.' and S.ligne('203 Z') < 0)
+        # Historique : l'import s'annule en un clic
+        await pg.goto(base + '#journal'); await wait_text(pg, '#jImports', r'Import')
+        sel = '#jImports [data-act=webJImport]'
+        await pg.click(sel); await pg.wait_for_timeout(100); await pg.click(sel)
+        ok = await wait_text(pg, '#jMsg', r'annulé')
+        check('v14 · Historique : « Annuler l’import » remet tout', ok and cel('202', 'ACCESSOIRES') == av202)
+        # fichier Excel lu depuis Drive (lien collé)
+        S.fichiersDrive['XLSXxxxxxxxxxxxxxxxxxxxxx'] = {'type': 'fichier', 'nom': 'tableau-drive.xlsx', 'bytes': f1.read_bytes()}
+        await pg.goto(base + '#excel'); await pg.wait_for_timeout(200)
+        await pg.fill('#impLien', 'pas un lien'); await pg.click('#impDriveBtn'); await wait_text(pg, '#impErr', r'lien')
+        check('v14 · Drive : lien invalide refusé avec message', 'Colle le lien' in await pg.inner_text('#impErr'))
+        await pg.fill('#impLien', 'https://drive.google.com/file/d/XLSXxxxxxxxxxxxxxxxxxxxxx/view'); await pg.click('#impDriveBtn'); await pg.wait_for_selector('#impMap', timeout=8000)
+        check('v14 · Drive : fichier Excel lu par le script puis dans l’app', 'tableau-drive.xlsx' in (await pg.inner_text('#xlImp')).lower())
+        await pg.click('[data-act=webImpReset]')
+        check('v14 · admin : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+
+        # contributeur : un Google Sheet du Drive envoyé tel quel ; l'administrateur prépare l'import depuis Propositions
+        S.fichiersDrive['SHEETxxxxxxxxxxxxxxxxxxxx'] = {'type': 'sheet', 'nom': 'Besoins accessoires', 'onglets': {'Ép. 2': [['SEQ', 'ACCESSOIRES'], ['201', 'Cric rouge.'], ['999', 'Valise.']], 'Brouillon': [['x']]}}
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base); await login(pg, 'contrib@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1200)
+        # téléphone : barre d'onglets en verre et bouton Drive rond
+        await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
+        g = await pg.evaluate("""(() => { const n = document.querySelector('nav.tabs'), s = getComputedStyle(n), r = n.getBoundingClientRect();
+          const a = [...n.querySelectorAll('a')].filter(x => x.offsetParent), on = a.find(x => x.getAttribute('aria-current') === 'page'), off = a.find(x => x !== on);
+          return { rayon: parseFloat(s.borderTopLeftRadius), bas: innerHeight - r.bottom, gauche: r.left, verre: (s.backdropFilter || s.webkitBackdropFilter || ''), actif: on.getBoundingClientRect().width, autre: off.getBoundingClientRect().width, police: getComputedStyle(off).fontSize, nom: on.innerText.trim() }; })()""")
+        check('v14 · téléphone : barre d’onglets en pilule flottante en verre', g['rayon'] >= 28 and g['bas'] >= 10 and g['gauche'] >= 10 and 'blur' in g['verre'], g)
+        check('v14 · téléphone : onglet actif élargi avec son nom, les autres en icône', g['actif'] > g['autre'] * 1.5 and g['police'] == '0px' and g['nom'].lower() == 'tableau', g)
+        d = await pg.evaluate("(() => { const b = document.getElementById('driveBtn'); const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), getComputedStyle(b).borderRadius]; })()")
+        check('v14 · téléphone : bouton Drive rond à droite de la recherche', d[0] == 44 and d[1] == 44 and d[2] == '50%', d)
+        await pg.click('#driveBtn'); await pg.wait_for_timeout(200)
+        m = await pg.evaluate("(() => { const r = document.getElementById('driveMenu').getBoundingClientRect(); return [getComputedStyle(document.getElementById('driveMenu')).position, Math.round(innerHeight - r.bottom), document.querySelector('nav.tabs').offsetParent === null]; })()")
+        check('v14 · téléphone : dossiers Drive dans un volet en bas, barre d’onglets masquée', m[0] == 'fixed' and m[1] < 30 and m[2], m)
+        await pg.click('.drivebg', position={'x': 20, 'y': 20}); await pg.wait_for_timeout(150)
+        check('v14 · téléphone : volet Drive refermé', await pg.locator('#driveMenu').count() == 0)
+        await pg.goto(base + '#excel'); await pg.wait_for_timeout(250)
+        await pg.fill('#impLien', 'https://docs.google.com/spreadsheets/d/SHEETxxxxxxxxxxxxxxxxxxxx/edit#gid=0'); await pg.click('#impDriveBtn'); await pg.wait_for_selector('#impEnvoyer', timeout=8000)
+        check('v14 · contributeur : Google Sheet lu (onglets au choix), pas de correspondance à faire', await pg.locator('#impOnglet option').count() == 2 and await pg.locator('#impMap').count() == 0 and 'Cric rouge.' in await pg.inner_text('#xlImp'))
+        ow = await pg.evaluate('document.documentElement.scrollWidth <= window.innerWidth + 1')
+        check('v14 · écran d’import sur téléphone : pas de défilement horizontal', ow)
+        await notoast(pg); await pg.click('#impEnvoyer'); ok = await wait_text(pg, '#impOk', r'envoyé')
+        check('v14 · contributeur : tableau envoyé tel quel, proposition « tableau à importer », rien écrit', ok and S.soum[-1]['type'] == 'tableau à importer' and S.soum[-1]['statut'] == 'en attente' and cel('201', 'ACCESSOIRES') != 'Cric rouge.')
+        pid = S.soum[-1]['id']
+        check('v14 · contributeur : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1000)
+        await pg.goto(base + '#propositions'); await wait_text(pg, '#pAtt', r'Tableau à importer')
+        c = '.pcard[data-pid="%s"]' % pid
+        check('v14 · Propositions : carte « Tableau à importer » avec « Préparer l’import », sans « Valider »', await pg.locator(c + ' [data-act=webPTableau]').count() == 1 and await pg.locator(c + ' [data-act=webPValider]').count() == 0 and 'Besoins accessoires' in await pg.inner_text(c))
+        await pg.click(c + ' [data-act=webPTableau]'); await pg.wait_for_selector('#impMap', timeout=8000)
+        check('v14 · Préparer l’import : écran Excel, tableau du contributeur', pg.url.endswith('#excel') and 'contrib@test.fr' in await pg.inner_text('#xlImp'))
+        await pg.select_option('#impMap tr[data-icol="0"] select', 'SEQUENCE'); await pg.click('#impApercu'); await pg.wait_for_selector('#impApercuBox')
+        await pg.check('input[data-impch="0"][value=remplacer]'); await notoast(pg); await pg.click('#impGo'); ok = await wait_text(pg, '#impRes', r'(?i)2 écritures')
+        check('v14 · tableau du contributeur importé : proposition validée, correspondance gardée pour ce membre', ok and cel('201', 'ACCESSOIRES') == 'Cric rouge.' and S.ligne('999') > 0 and S.trouve(pid)['statut'] == 'validée' and S.corr.get('contrib@test.fr', {}).get('SEQ') == 'SEQUENCE', (S.trouve(pid)['statut'], S.corr))
+        await pg.click('#impUndo'); await pg.click('#impUndo'); ok = await wait_text(pg, '#impOk', r'annulé')
+        check('v14 · tableau du contributeur : import annulé', ok and S.ligne('999') < 0 and cel('201', 'ACCESSOIRES') != 'Cric rouge.')
+        check('v14 · admin (2) : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
         del S.users['contrib@test.fr']
 
