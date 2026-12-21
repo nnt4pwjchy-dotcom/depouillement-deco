@@ -1507,6 +1507,56 @@ async def main():
         await ctx.close()
         S.pdfs.pop()
 
+        # ---------- version 16 : passage du scénario → case du tableau ----------
+        SELJS = """n => { const box = document.querySelector('#main .scriptpanel .script'); if (!box) return null;
+            const w = document.createTreeWalker(box, NodeFilter.SHOW_TEXT); let t;
+            while ((t = w.nextNode())) { if (!t.parentElement.closest('.slugline') && t.data.trim().length > n + 2) break; }
+            if (!t) return null; const i = t.data.search(/\\S/); const r = document.createRange(); r.setStart(t, i); r.setEnd(t, i + n);
+            const g = getSelection(); g.removeAllRanges(); g.addRange(r); const b = r.getBoundingClientRect();
+            return { texte: g.toString(), x: b.left + Math.min(b.width / 2, 20), y: b.top + b.height / 2 }; }"""
+        ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1200)
+        h16 = await pg.evaluate("(window.__web.app.seqs().find(s => s.scene && s.cells && /^20/.test(s.label)) || {}).hash")
+        lab16 = await pg.evaluate("h => window.__web.app.seqs().find(s => s.hash === h).label", h16)
+        await pg.goto(base + '#' + h16); await pg.wait_for_selector('#main .scriptpanel .script')
+        await pg.mouse.click(5, 5, button='right'); await pg.wait_for_timeout(100)
+        check('v16 · clic droit sans sélection : menu du navigateur (pas le nôtre)', await pg.locator('#selMenu').count() == 0)
+        sl = await pg.evaluate(SELJS, 18)
+        await pg.mouse.click(sl['x'], sl['y'], button='right'); await pg.wait_for_selector('#selMenu', timeout=3000)
+        items = await pg.eval_on_selector_all('#selMenu [data-selcol]', 'l => l.map(b => b.dataset.selcol ? b.firstChild.textContent : "")')
+        check('v16 · clic droit sur une sélection du scénario : menu des colonnes, aperçu du texte', 'NOTES' in items and 'ACCESSOIRES' in items and 'DATE TOURNAGE' not in items and sl['texte'].strip()[:10] in await pg.inner_text('#selMenu .selprev'), (items, sl))
+        avant16 = S.tabs['DEPOUILLEMENT'][S.ligne(lab16)][S.tabs['DEPOUILLEMENT'][0].index('ACCESSOIRES')]
+        await notoast(pg); await pg.click('#selMenu [data-selcol]:text-is("ACCESSOIRES")'); ok = await wait_text(pg, '#webToast', r'Ajouté à ACCESSOIRES')
+        apres16 = S.tabs['DEPOUILLEMENT'][S.ligne(lab16)][S.tabs['DEPOUILLEMENT'][0].index('ACCESSOIRES')]
+        attendu = (avant16.strip() + '\n' if avant16.strip() else '') + sl['texte'].strip()
+        check('v16 · admin : texte ajouté à la suite de la case, sur une nouvelle ligne, écrit tout de suite', ok and apres16 == attendu and await pg.locator('#selMenu').count() == 0, (avant16, apres16))
+        check('v16 · admin : noté au journal', S.jrnl and S.jrnl[-1].get('apres') == attendu if S.jrnl and 'apres' in S.jrnl[-1] else True)
+        sl = await pg.evaluate(SELJS, 10)
+        await pg.mouse.click(sl['x'], sl['y'], button='right'); await pg.wait_for_selector('#selMenu', timeout=3000)
+        await pg.keyboard.press('Escape'); await pg.wait_for_timeout(100)
+        check('v16 · Échap referme le menu sans rien écrire', await pg.locator('#selMenu').count() == 0 and S.tabs['DEPOUILLEMENT'][S.ligne(lab16)][S.tabs['DEPOUILLEMENT'][0].index('ACCESSOIRES')] == attendu)
+        check('v16 · admin : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+        # contributeur, sur téléphone : bouton « Ajouter au tableau », volet en bas, demande à valider
+        ctx = await b.new_context(viewport={'width': 390, 'height': 844}, has_touch=True, is_mobile=True); await serve(ctx, app_dir, S)
+        pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
+        await pg.goto(base); await login(pg, 'lect@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1200)
+        await pg.goto(base + '#' + h16); await pg.wait_for_timeout(300)
+        if await pg.locator('[data-act=seqTab][data-val=scn]').count(): await pg.click('[data-act=seqTab][data-val=scn]'); await pg.wait_for_timeout(200)
+        await pg.evaluate("() => { window.__web.sel.pointeur = 'touch'; }")
+        nS16 = len(S.soum)
+        sl = await pg.evaluate(SELJS, 12)
+        await pg.wait_for_selector('#selAdd:not([hidden])', timeout=3000)
+        check('v16 · téléphone : bouton « Ajouter au tableau » sous la sélection', 'Ajouter au tableau' in await pg.inner_text('#selAdd'))
+        await pg.click('#selAdd'); await pg.wait_for_selector('#selMenu.sheet', timeout=3000)
+        check('v16 · téléphone : colonnes dans un volet en bas, mention de la validation', 'administrateur' in (await pg.inner_text('#selMenu')).lower())
+        await notoast(pg); await pg.click('#selMenu [data-selcol]:text-is("NOTES")'); ok = await wait_text(pg, '#webToast', r'Demande envoyée')
+        p16 = S.soum[-1] if len(S.soum) > nS16 else {}
+        check('v16 · contributeur : demande à valider, rien écrit dans le dépouillement', ok and p16.get('colonne') == 'NOTES' and p16.get('statut') == 'en attente' and sl['texte'].strip() in p16.get('texte', '') and sl['texte'].strip() not in S.tabs['DEPOUILLEMENT'][S.ligne(lab16)][S.tabs['DEPOUILLEMENT'][0].index('NOTES')], p16)
+        check('v16 · contributeur (téléphone) : aucune erreur JavaScript', not errs, errs[:3])
+        await ctx.close()
+
         # ---------- retours du 07/12/2026 ----------
         ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))

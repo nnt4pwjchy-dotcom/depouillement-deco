@@ -1634,6 +1634,120 @@
     setTimeout(() => { const t = document.getElementById('crTexte'); if (t) t.focus(); }, 30);
   });
 
+  // ---------- version 16 : passage du scénario → case du tableau (page séquence) ----------
+  // On sélectionne un passage du scénario ; clic droit (ordinateur) ou bouton « Ajouter au tableau » (téléphone) ; on choisit la
+  // colonne. Le texte sélectionné, tel quel (espaces du début et de la fin retirés), s'ajoute à la suite de la case, sur une
+  // nouvelle ligne. Administrateur : écrit tout de suite ; contributeur : proposition à valider. L'app ne découpe ni n'interprète rien.
+  const SEL = { texte: '', s: null, menu: false, sheet: false, busy: false, avantClic: false, pointeur: 'mouse' };
+  W.sel = SEL;
+  const tactile = () => SEL.pointeur === 'touch' || SEL.pointeur === 'pen';
+  const seqAffichee = () => { const s = W.app && W.app.seq ? W.app.seq() : null; return s && s.cells && s.scene ? s : null; };
+  // texte sélectionné dans le scénario de la séquence affichée ('' sinon)
+  function selScenario() {
+    const g = window.getSelection(); if (!g || g.isCollapsed || !g.rangeCount) return '';
+    const r = g.getRangeAt(0), box = document.querySelector('#main .scriptpanel .script');
+    if (!box || !box.contains(r.commonAncestorContainer)) return '';
+    return String(g.toString()).replace(/\r/g, '').replace(/\u00a0/g, ' ').replace(/^\s+|\s+$/g, '');
+  }
+  function selFermer() {
+    SEL.menu = false;
+    const m = document.getElementById('selMenu'); if (m) m.remove();
+    const b = document.getElementById('selBg'); if (b) b.remove();
+  }
+  function selBouton(afficher) {
+    let b = document.getElementById('selAdd');
+    if (!afficher) { if (b) b.hidden = true; return; }
+    if (!b) {
+      b = document.createElement('button'); b.type = 'button'; b.id = 'selAdd'; b.className = 'seladd'; b.textContent = '＋ Ajouter au tableau';
+      b.addEventListener('pointerdown', e => e.preventDefault());   // garde la sélection
+      b.addEventListener('click', () => { if (SEL.texte) { b.hidden = true; selOuvrir(0, 0, true); } });
+      document.body.appendChild(b);
+    }
+    const rs = window.getSelection().getRangeAt(0).getClientRects(), r = rs[rs.length - 1];
+    if (!r) { b.hidden = true; return; }
+    b.hidden = false;
+    const w = b.offsetWidth;
+    b.style.left = Math.max(8, Math.min(r.left + r.width / 2 - w / 2, innerWidth - w - 8)) + 'px';
+    b.style.top = Math.min(r.bottom + 34, innerHeight - 70) + 'px';
+  }
+  function selOuvrir(x, y, sheet) {
+    const s = seqAffichee(), cols = modCols();
+    if (!s || !cols.length || !SEL.texte) return;
+    SEL.s = s; SEL.menu = true; SEL.sheet = !!sheet;
+    selFermer(); SEL.menu = true;
+    const t = SEL.texte, apercu = t.length > 90 ? t.slice(0, 90) + '…' : t, admin = estAdmin();
+    const m = document.createElement('div');
+    m.id = 'selMenu'; m.className = 'selmenu' + (sheet ? ' sheet' : ''); m.setAttribute('role', 'menu'); m.setAttribute('aria-label', 'Choisir la colonne');
+    m.innerHTML = `<div class="selprev">Ajouter « <b>${esc(apercu)}</b> » à :</div>`
+      + cols.map(c => `<button type="button" role="menuitem" data-selcol="${esc(c.key)}">${esc(c.name)}${String(s.cells[c.key] || '').trim() ? '<small>à la suite</small>' : ''}</button>`).join('')
+      + `<div class="selpied">${admin ? 'Écrit tout de suite dans le dépouillement (séq. ' + esc(seqText(s) || s.label) + ').' : 'Envoyé en demande : un administrateur la valide.'}</div>`
+      + '<button type="button" role="menuitem" data-selcol="" class="selannuler">Annuler</button>';
+    if (sheet) { const bg = document.createElement('div'); bg.id = 'selBg'; bg.className = 'selbg'; bg.addEventListener('click', selFermer); document.body.appendChild(bg); }
+    document.body.appendChild(m);
+    if (!sheet) {
+      const w = m.offsetWidth, h = m.offsetHeight;
+      m.style.left = Math.max(8, Math.min(x, innerWidth - w - 8)) + 'px';
+      m.style.top = Math.max(8, Math.min(y, innerHeight - h - 8)) + 'px';
+      const b = m.querySelector('button'); if (b) b.focus({ preventScroll: true });
+    }
+  }
+  async function selAjouter(key) {
+    const s = SEL.s, c = modCols().find(x => x.key === key), ajout = SEL.texte;
+    selFermer(); selBouton(false);
+    if (!s || !c || !ajout || SEL.busy) return;
+    const actuel = String(s.cells[c.key] || ''), texte = nettoyer(actuel) ? nettoyer(actuel) + '\n' + ajout : ajout;
+    const admin = estAdmin(), seq = seqText(s);
+    SEL.busy = true;
+    const ess = admin ? essayer(s.row, colIdx(c.key), texte) : null;
+    try {
+      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte }));
+      if (setWho(rep)) publish();
+      if (W.payload && rep.attente) W.payload.attente = rep.attente;
+      renderMsg();
+      try { window.getSelection().removeAllRanges(); } catch (e) {}
+      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Ajouté à ${esc(c.name)}</b> · Séq. ${esc(seq)} · noté dans l’historique`); }
+      else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
+    } catch (e) {
+      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
+      if (!refusal(e)) toast('⚠ ' + esc(e.message) + (e.code === 'CONFLIT' ? ' Rafraîchis puis recommence.' : ''), 'ko');
+    } finally { SEL.busy = false; }
+  }
+  W.selAjouter = selAjouter;
+  addEventListener('pointerdown', e => {
+    SEL.pointeur = e.pointerType || 'mouse';
+    if (e.button === 2) SEL.avantClic = !!selScenario();
+    const m = document.getElementById('selMenu');
+    if (m && !m.contains(e.target) && e.target.id !== 'selAdd') selFermer();
+  }, true);
+  document.addEventListener('contextmenu', e => {
+    const t = selScenario();
+    // Safari sélectionne le mot sous la souris au clic droit : notre menu ne s'ouvre que si une sélection existait avant le clic
+    if (!t || tactile() || !seqAffichee() || !modCols().length || (!SEL.avantClic && e.button === 2 && !e.ctrlKey)) return;
+    e.preventDefault(); SEL.texte = t; selOuvrir(e.clientX, e.clientY, false);
+  });
+  let selMinuteur = 0;
+  document.addEventListener('selectionchange', () => {
+    clearTimeout(selMinuteur);
+    selMinuteur = setTimeout(() => {
+      const t = selScenario();
+      if (!t || !tactile() || !seqAffichee() || !modCols().length) return selBouton(false);
+      SEL.texte = t; selBouton(true);
+    }, 250);
+  });
+  document.addEventListener('click', e => {
+    const b = e.target.closest && e.target.closest('[data-selcol]'); if (!b) return;
+    if (!b.dataset.selcol) return selFermer();
+    selAjouter(b.dataset.selcol);
+  });
+  document.addEventListener('keydown', e => {
+    const m = document.getElementById('selMenu'); if (!m) return;
+    const bs = [...m.querySelectorAll('button')], i = bs.indexOf(document.activeElement);
+    if (e.key === 'Escape') { e.preventDefault(); selFermer(); }
+    else if (e.key === 'ArrowDown' || e.key === 'ArrowUp') { e.preventDefault(); bs[(i + (e.key === 'ArrowDown' ? 1 : -1) + bs.length) % bs.length].focus(); }
+  });
+  addEventListener('scroll', () => { if (document.getElementById('selMenu') && !SEL.sheet) selFermer(); }, { passive: true });
+  addEventListener('hashchange', () => { selFermer(); selBouton(false); });
+
   // ---------- « Mes e-mails » (onglet Projet) : chacun choisit les siens ----------
   const EM = { prefs: null, quota: null, perdus: 0, busy: false, err: '', ok: '', form: null, lu: 0 };
   W.em = EM;

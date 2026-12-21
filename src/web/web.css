@@ -319,3 +319,19 @@ table.impraw th { background: var(--sunk); }
   body.drive-open nav.tabs { display: none; }
 }
 .xlbtn { text-decoration: none; }
+
+/* ---------- version 16 : passage du scénario → case du tableau ---------- */
+.scriptpanel .script ::selection { background: #FFE45C; color: #111418; }
+.selmenu { position: fixed; z-index: 1200; background: var(--surface, #fff); color: var(--fg, #111418); border: 1px solid var(--line, #D3D7DD); border-radius: 12px; box-shadow: 0 12px 36px rgb(0 0 0 / .22); padding: 6px; width: 280px; max-height: min(460px, 80vh); overflow: auto; }
+.selmenu .selprev { font-size: 13px; color: var(--muted, #59606B); padding: 6px 10px 8px; border-bottom: 1px solid var(--line, #D3D7DD); margin-bottom: 4px; overflow-wrap: anywhere; }
+.selmenu .selprev b { color: inherit; font-weight: 600; }
+.selmenu button { display: flex; width: 100%; text-align: left; font: inherit; font-weight: 600; background: none; border: 0; color: inherit; padding: 9px 10px; border-radius: 8px; cursor: pointer; min-height: 40px; align-items: center; justify-content: space-between; gap: 8px; }
+.selmenu button:hover, .selmenu button:focus { background: var(--ink-soft, #E3EAFF); color: var(--ink, #1F4FD8); outline: none; }
+.selmenu button small { font-weight: 400; color: var(--muted, #59606B); font-size: 13px; }
+.selmenu .selannuler { color: var(--muted, #59606B); }
+.selmenu .selpied { font-size: 12px; color: var(--muted, #59606B); padding: 6px 10px 2px; border-top: 1px solid var(--line, #D3D7DD); margin-top: 4px; }
+.selmenu.sheet { left: 0 !important; right: 0; top: auto !important; bottom: 0; width: auto; max-height: 70vh; border-radius: 16px 16px 0 0; padding: 8px 8px max(12px, env(safe-area-inset-bottom)); }
+.selmenu.sheet button { min-height: 48px; font-size: 17px; }
+.selbg { position: fixed; inset: 0; z-index: 1199; background: rgb(0 0 0 / .3); }
+.seladd { position: fixed; z-index: 1100; font: inherit; font-weight: 600; background: var(--ink, #1F4FD8); color: #fff; border: 0; border-radius: 22px; padding: 0 18px; min-height: 44px; box-shadow: 0 6px 20px rgb(31 79 216 / .4); cursor: pointer; white-space: nowrap; }
+.seladd[hidden] { display: none; }
