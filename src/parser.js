@@ -9,7 +9,7 @@
       .normalize('NFD').replace(/[̀-ͯ]/g, '')
       .replace(/[’`]/g, "'").toLowerCase();
   }
-  // "25 B" / "25b" / 25 / "25.0" -> "25B"
+  // "25 B" / "25b" / 25 / "25.0" -> "25B" ; « 12-13 » reste entier (un trait ou un point entre deux chiffres fait partie du numéro)
   function normId(v) {
     if (v == null) return '';
     // 12.000000000000002 / 12.999999999999998 : bruit d'arrondi d'un tableur, c'est 12 / 13
@@ -17,16 +17,60 @@
     let s = String(v).trim();
     if (/^\d+\.\d+$/.test(s) && Math.abs(+s - Math.round(+s)) < 1e-6) s = String(Math.round(+s));
     if (/^\d+\.0+$/.test(s)) s = s.replace(/\.0+$/, '');
-    return s.toUpperCase().replace(/[\s.\-_]+/g, '');
+    return s.toUpperCase().replace(/[\u2010-\u2015]/g, '-').replace(/\s+/g, '')
+      .replace(/[.\-_]+/g, (m, i, t) => /\d/.test(t[i - 1] || '') && /\d/.test(t[i + m.length] || '') ? m[0] : '');
   }
+  // un numéro écrit : chiffres, puis BIS, TER, QUATER…, une ou deux lettres, ou une suite de lettres collée (« 431ABC »)
+  const LATIN = 'BIS|TER|QUATER|QUINQUIES|SEXIES';
+  const SUITE = '(?=[A-H]{3,8}(?![A-Z]))A?B?C?D?E?F?G?H?', RE_SUITE = new RegExp('^' + SUITE + '$', 'i');
   function leadNum(id) { const m = /^(\d+)/.exec(id); return m ? parseInt(m[1], 10) : Infinity; }
   // épisode d'après le numéro de séquence : 1 à 199 = ép. 1, 200 à 299 = ép. 2, 300 à 399 = ép. 3…
   // 0 = pas de numéro lisible
   function epOf(id) { const n = leadNum(String(id || '')); return isFinite(n) ? Math.max(1, Math.floor(n / 100)) : 0; }
+  // ordre des numéros : 12, 12 en double, 12 A, 12 B, 12 BIS, 12 TER, 12 QUATER, 13. Le script Google suit le même (rangSeq_).
+  const RANG_LATIN = { BIS: '{2', TER: '{3', QUATER: '{4', QUINQUIES: '{5', SEXIES: '{6' };
   function cmpId(a, b) {
     const na = leadNum(a), nb = leadNum(b);
     if (na !== nb) return na - nb;
-    return a < b ? -1 : a > b ? 1 : 0;
+    const cle = id => { const m = /^\d*([^~]*)(~\d+)?$/.exec(id) || [id, id]; return (RANG_LATIN[m[1]] || m[1]) + (m[2] ? '\u0001' + m[2] : ''); };
+    const x = cle(a), y = cle(b);
+    return x < y ? -1 : x > y ? 1 : 0;
+  }
+
+  // ---------- numéros écrits dans une FDS ou un plan de travail ----------
+  // Chaque numéro est lu en entier (« 4 B », « 311 BIS », « 431ABC », « 12-13 », « 347pel ») : l'app cherche ensuite exactement ce
+  // numéro dans le dépouillement et liste ceux qu'elle ne trouve pas. Rien n'est coupé ni corrigé.
+  const NUMERO = (() => {
+    const un = '\\d{1,4}(?:[A-Za-z]{1,8}|\\s?(?:' + LATIN + ')|\\s[A-Z](?![\'’.]|\\/[A-Za-z]))?(?![A-Za-z0-9])';
+    return un + '(?:[-.]' + un + ')*(?!:\\d)';
+  })();
+  const MOT_NUM = /(^|[^A-Za-zÀ-ÿ])(?:S[ÉE]Q(?:UENCES?)?|SC[ÈE]NES?|S|N\s?[°ºo])\s*\.?\s*(?=\d)/gi;
+  // liste de numéros séparés par des espaces, des virgules, « / », « + » ou « et » : « 59B 60 B », « 12, 13 A et 14 »
+  function numeros(texte) {
+    const t = String(texte == null ? '' : texte).replace(/\s+/g, ' ').replace(MOT_NUM, '$1 ');
+    const re = new RegExp('(^|[^A-Za-z0-9.:-])(' + NUMERO + ')', 'gi'), out = [];
+    for (let m; (m = re.exec(t));) out.push(m[2].trim());
+    return out;
+  }
+  // la première case d'une ligne, reconnue au blanc qui la suit ou à la position de la colonne suivante (xMax)
+  function premiereCase(ligne, xMax) {
+    const h = ligne.h || 10;
+    let t = '', fin = null;
+    for (const p of ligne.parts || [{ x: ligne.x, fin: ligne.x, s: ligne.text }]) {
+      if (fin != null && (p.x - fin > h * 0.75 || p.x >= (xMax || Infinity))) break;
+      t += (fin != null && p.x - fin > h * 0.15 ? ' ' : '') + p.s; fin = p.fin;
+      if (/\s{2,}/.test(p.s)) break;
+    }
+    return t.split(/\s{2,}/)[0].trim();
+  }
+  // les numéros de cette case. Si elle contient aussi du texte (« 4 B BAR » sans colonnes séparées), seul le numéro du début compte,
+  // et J ou N y est l'effet (jour, nuit) : « 4 J BAR » est la séquence 4.
+  function numerosEnTete(ligne, xMax) {
+    const brut = premiereCase(ligne, xMax), t = brut.replace(MOT_NUM, '$1 ').trim();
+    const seuls = new RegExp('^(?:' + NUMERO + ')(?:(?:\\s*[,;/&+]\\s*|\\s+et\\s+|\\s+)(?:' + NUMERO + '))*$', 'i');
+    if (seuls.test(t)) return { brut, nums: numeros(t) };
+    const m = new RegExp('^' + NUMERO, 'i').exec(t);
+    return { brut, nums: m ? [m[0].replace(/^(\d+)\s[JN]$/i, '$1').trim()] : [] };
   }
 
   // ---------- PDF -> lignes ----------
@@ -51,8 +95,12 @@
       const vp = page.getViewport({ scale: 1 });
       const tc = await page.getTextContent();
       const rows = [];
-      for (const it0 of tc.items) {
-        if (!it0.str || !it0.str.trim()) continue;
+      // page tournée (plan de travail en paysage) : le texte est remis à l'endroit, comme à l'écran
+      const v = vp.transform, tourne = (page.rotate || 0) % 360 !== 0;
+      const droit = t => [v[0] * t[0] + v[2] * t[1], -(v[1] * t[0] + v[3] * t[1]), v[0] * t[2] + v[2] * t[3], -(v[1] * t[2] + v[3] * t[3]), v[0] * t[4] + v[2] * t[5] + v[4], vp.height - (v[1] * t[4] + v[3] * t[5] + v[5])];
+      for (const brut of tc.items) {
+        if (!brut.str || !brut.str.trim()) continue;
+        const it0 = tourne ? Object.assign({}, brut, { transform: droit(brut.transform) }) : brut;
         const tilted = Math.abs(it0.transform[1]) > 0.01 || Math.abs(it0.transform[2]) > 0.01;
         if (re && tilted && wordSet.has(it0.str.trim().toUpperCase())) { removed++; continue; }
         const it = re ? Object.assign({}, it0, { str: cut(it0.str) }) : it0;
@@ -72,7 +120,11 @@
           txt += it.s; end = it.x + it.w;
         }
         txt = cut(txt).replace(/\s+/g, ' ').trim();
-        if (txt) out.push({ page: p, y: r.y, x: r.items[0].x, h: r.h, text: txt, pageW: vp.width, pageH: vp.height });
+        if (!txt) continue;
+        const ligne = { page: p, y: r.y, x: r.items[0].x, h: r.h, text: txt, pageW: vp.width, pageH: vp.height };
+        // FDS et PDT : les morceaux de la ligne et leur position, pour retrouver les colonnes
+        if (opts && opts.morceaux) ligne.parts = r.items.map(it => ({ x: it.x, fin: it.x + it.w, s: cut(it.s).trim() })).filter(it => it.s);
+        out.push(ligne);
       }
       if (onProgress) onProgress(p, doc.numPages);
     }
@@ -83,9 +135,10 @@
   const IE = '(INT\\s*\\.?\\s*\\/\\s*EXT|EXT\\s*\\.?\\s*\\/\\s*INT|INT|EXT|I\\s*\\/\\s*E)';
   const MOMENT = '(JOUR|NUIT|SOIR|MATIN|MATINEE|MATINÉE|AUBE|AURORE|CREPUSCULE|CRÉPUSCULE|FIN DE JOURNEE|FIN DE JOURNÉE|FIN DE JOUR|MIDI|APRES-MIDI|APRÈS-MIDI|NUIT AMERICAINE|NUIT AMÉRICAINE|CONTINU|CONTINUITE|CONTINUITÉ|PLUS TARD|J|N)';
   // 103 Int. SALON RECEPTION JOUR   |  25 B - INT/JOUR - HOPITAL   |  12. EXT. RUE - NUIT 12
+  // version 18 : 12 QUATER, 431ABC
   const HEAD = new RegExp(
-    '^\\s*(\\d{1,4}(?:\\s?[A-Z]{1,2}\\b|\\s?(?:BIS|TER)\\b)?)\\s*[.\\-–—):]?\\s+' + IE + '\\b\\.?\\s*[\\/\\-–—.,:]?\\s*(.*)$', 'i');
-  const MOMENT_END = new RegExp('(?:^|[\\s\\/\\-–—.,(])' + MOMENT + '\\s*\\)?\\s*(?:\\d{1,4}\\s?[A-Z]{0,2})?\\s*$', 'i');
+    '^\\s*(\\d{1,4}(?:\\s?[A-Z]{1,2}\\b|\\s?(?:' + LATIN + ')\\b|' + SUITE + '\\b)?)\\s*[.\\-–—):]?\\s+' + IE + '\\b\\.?\\s*[\\/\\-–—.,:]?\\s*(.*)$', 'i');
+  const MOMENT_END = new RegExp('(?:^|[\\s\\/\\-–—.,(])' + MOMENT + '\\s*\\)?\\s*(?:\\d{1,4}\\s?(?:' + LATIN + '|' + SUITE + '|[A-Z]{0,2}))?\\s*$', 'i');
   const MOMENT_START = new RegExp('^' + MOMENT + '\\b\\s*[\\/\\-–—.,:]?\\s*(.*)$', 'i');
   const NOISE = [
     /^\(?\s*suite\s*\)?\s*:?$/i, /^\(?\s*continued\s*\)?$/i, /^\d{1,4}\s*\.?$/, /^page\s*\d+/i,
@@ -101,7 +154,11 @@
   //   « 212 SÉQUENCE DE MONTAGE ! 212 »             (numéro répété de chaque côté)
   // Texte en capitales obligatoire. Intitulé « fort » : INT/EXT présent ou numéro répété en fin de ligne.
   // Intitulé « faible » (seulement un moment en fin de ligne) : vérifié ensuite sur la numérotation.
-  const LOOSE = /^\s*(\d{1,4})(?:\s?([Bb][Ii][Ss]|[Tt][Ee][Rr]|[A-Za-z]{1,2})(?=[\s.\-–—):])|(bis|ter|[a-z])(?=[A-ZÀ-Þ]))?\s*[.\-–—):]?\s*(\S.*)$/;
+  const LOOSE = new RegExp('^\\s*(\\d{1,4})(?:\\s?(' + casse(LATIN) + '|[A-Za-z]{1,2})(?=[\\s.\\-–—):])|(' + SUITE + ')(?=[\\s.\\-–—):])|(' + LATIN.toLowerCase() + '|[a-z])(?=[A-ZÀ-Þ]))?\\s*[.\\-–—):]?\\s*(\\S.*)$');
+  // « bis », « BIS » ou « Bis » sans rendre toute l'expression insensible aux majuscules
+  function casse(t) { return t.replace(/[A-Z]/g, c => '[' + c + c.toLowerCase() + ']'); }
+  // « SÉQUENCE 12 », « SÉQ. 12 », « SCÈNE 12 », « S12 » : le mot est retiré, le numéro est lu comme les autres
+  const MOT_SEQ = /^\s*(?:S[ÉE]Q(?:UENCES?)?|SC[ÈE]NE|SC|S)\s*\.?\s*(?:N\s*[°ºo]\s*)?[:\-–—]?\s*(?=\d)/i;
   const IE_ANY = /(^|[\s\-–—.,:\/])(INT\s*\.?\s*\/\s*EXT|EXT\s*\.?\s*\/\s*INT|INT|EXT)\b\.?/i;
   // « 6 LE LENDEMAIN : 6 » : « LE » n'est pas un suffixe. On essaie avec et sans suffixe, on garde la lecture la plus sûre.
   // « 301 LA VALENTINE - INT. … 301 » : « LA » est le début du lieu, pas un suffixe comme dans « 25 B » ou « 311bis ».
@@ -110,22 +167,22 @@
   function parseLooseHeading(text) {
     const mm = LOOSE.exec(text);
     if (!mm) return null;
-    const suf = mm[2] || mm[3] || '';
+    const suf = mm[2] || mm[3] || mm[4] || '';
     const a = looseTry(text, false);
     if (!suf) return a;
     const b = looseTry(text, true);
     if (a && a.repeated) return a;
     if (b && b.repeated) return b;
-    if (suf.length > 1 && !/^(bis|ter)$/i.test(suf)) return b || null;
+    if (suf.length > 1 && !mm[3] && !new RegExp('^(?:' + LATIN + ')$', 'i').test(suf)) return b || null;
     return a || b;
   }
   function looseTry(text, noSuffix) {
     const m = LOOSE.exec(text);
     if (!m) return null;
-    if (noSuffix) { m[4] = text.slice(text.indexOf(m[1]) + m[1].length).replace(/^\s*[.\-–—):]?\s*/, ''); m[2] = m[3] = ''; }
-    const suf = m[2] || m[3] || '';
-    const label = m[1] + (suf ? ' ' + suf.toUpperCase() : '');
-    let rest = m[4].trim();
+    if (noSuffix) { m[5] = text.slice(text.indexOf(m[1]) + m[1].length).replace(/^\s*[.\-–—):]?\s*/, ''); m[2] = m[3] = m[4] = ''; }
+    const suf = m[2] || m[3] || m[4] || '';
+    const label = m[1] + (suf ? (RE_SUITE.test(suf) ? '' : ' ') + suf.toUpperCase() : '');
+    let rest = m[5].trim();
     const again = new RegExp('\\s+' + m[1] + (suf ? '\\s?' + suf : '') + '\\s*\\.?\\s*$', 'i');
     const repeated = again.test(rest);
     rest = rest.replace(again, '').trim();
@@ -155,7 +212,12 @@
     };
   }
 
-  function parseHeading(text) {
+  function parseHeading(entier) {
+    const text = entier.replace(MOT_SEQ, ''), h = lireIntitule(text);
+    if (h && text !== entier) h.heading = entier.trim();
+    return h;
+  }
+  function lireIntitule(text) {
     const m = HEAD.exec(text);
     if (!m) return parseLooseHeading(text);
     let rest = m[3].trim();
@@ -201,15 +263,17 @@
   // numéros de séquence posés dans la marge, un peu au-dessus ou au-dessous de la ligne d'intitulé :
   // le PDF les sort sur une ligne à part (« 307 » puis « ANDERLECHT - RUE - JOUR »). On les recolle.
   // « 307 », « 307 A », « 12. », ou le même numéro des deux côtés de la page (« 307 307 »)
-  const BARE = /^\s*(\d{1,4})(?:\s?([A-Z]{1,2}|BIS|TER))?\s*\.?(?:\s+\1(?:\s?[A-Z]{1,2}|\s?BIS|\s?TER)?\s*\.?)?\s*$/;
+  const BARE = new RegExp('^\\s*(\\d{1,4})(?:\\s?([A-Z]{1,2}|' + LATIN + '|' + SUITE + '))?\\s*\\.?(?:\\s+\\1(?:\\s?(?:[A-Z]{1,2}|' + LATIN + '|' + SUITE + '))?\\s*\\.?)?\\s*$');
+  // « SÉQUENCE 12 » seule sur sa ligne, l'intitulé dessous : même recollage, avec un peu plus de blanc entre les deux
+  const seulNumero = t => { const s = t.replace(MOT_SEQ, ''); return { m: BARE.exec(s), mot: s !== t }; };
   function mergeMarginNumbers(lines) {
     const merged = {}, drop = {};
     for (let i = 0; i < lines.length; i++) {
-      const m = BARE.exec(lines[i].text);
+      const { m, mot } = seulNumero(lines[i].text);
       if (!m || drop[i]) continue;
-      const L = lines[i], num = m[1] + (m[2] ? ' ' + m[2] : '');
-      const tol = Math.max((L.h || 12) * 1.6, 16);
-      for (const j of [i + 1, i - 1, i + 2, i - 2]) {
+      const L = lines[i], num = m[1] + (m[2] ? (RE_SUITE.test(m[2]) ? '' : ' ') + m[2] : '');
+      const tol = mot ? Math.max((L.h || 12) * 3.2, 40) : Math.max((L.h || 12) * 1.6, 16);
+      for (const j of mot ? [i + 1] : [i + 1, i - 1, i + 2, i - 2]) {
         const N = lines[j];
         if (!N || drop[j] || merged[j] != null || N.page !== L.page || Math.abs(N.y - L.y) > tol || BARE.test(N.text)) continue;
         if (parseHeading(N.text)) break; // la ligne voisine est déjà un intitulé complet
@@ -321,33 +385,40 @@
   }
 
   // ---------- dépouillement ----------
-  const ROLE_PATTERNS = {
-    seq: /^(seq|scene|n°|no\b|num)/,
-    effet: /^(effet|int\/?ext|ie|i\/e)/,
-    decor: /^(decor|décor|lieu)$/,
-    sousDecor: /^(sous[- ]?decor|sous[- ]?décor|sous[- ]?lieu)/,
-    chrono: /^(chrono|jour de recit|journee|journée)/,
-    action: /^(action|resume|résumé|synopsis)/,
-    ville: /^(ville|villes|lieu geographique)$/,
-    region: /^(regions?|pays|zone|zone geographique)$/,
-    tournage: /^(date (de )?tournage|jour (de )?tournage|tournage|date tourn|date$|dates$)/,
+  // Version 18 : le titre entier doit dire le rôle, le titre le plus précis passe d'abord, et un rôle va à une seule colonne.
+  // « ACTION DÉCO », « N° DE PLAN », « SCÈNE DE CRIME », « EFFETS SPÉCIAUX » ou « RÉSUMÉ DÉCO » restent des besoins déco.
+  const NO = '(?:n°|no|num|numero)', JN = '(?: (?:jour|nuit|j|n|jn))';
+  const TITRES = {
+    seq: ['(?:' + NO + ' ?(?:de |des )?)?seq(?:s|uences?)?(?: ' + NO + ')?', '(?:' + NO + ' ?(?:de |des )?)?scenes?(?: ' + NO + ')?', NO, '(?:' + NO + ' ?(?:de )?)?seq.*'],
+    effet: ['effets?' + JN + '*', '(?:effets? )?(?:int ?ext|i ?e)' + JN + '*'],
+    decor: ['decors?', 'lieux?'],
+    sousDecor: ['sous ?decors?', 'sous ?lieux?'],
+    chrono: ['chrono(?:logie)?(?: j(?:our)?)?', 'jour(?:nee)?s? (?:de |du |d )?(?:recit|histoire)', 'journees?'],
+    action: ['actions?', 'resumes?', 'synopsis', '(?:actions?|resumes?|synopsis)(?: (?:actions?|resumes?|synopsis|de|du|des|la|l|sequences?|scenes?|et|ou))*'],
+    ville: ['villes?', 'lieu geographique'],
+    region: ['regions?', 'pays', 'zones?(?: geographiques?)?'],
+    tournage: ['(?:dates?|jours?) (?:de |du )?tourn(?:age)?', 'tournage', 'dates?'],
     // jalon 1 : colonne ÉPISODE (règle des épisodes COLONNE)
-    episode: /^(episodes?|ep\.?|n° episode|no episode|num episode)$/,
+    episode: ['episodes?', 'ep', NO + ' ?(?:d )?episode'],
   };
+  for (const k in TITRES) TITRES[k] = TITRES[k].map(t => new RegExp('^(?:' + t + ')$'));
+  const titreNu = h => fold(h).replace(/º/g, '°').replace(/[^a-z0-9°]+/g, ' ').trim();
   function roleOf(h) {
-    const f = fold(h).replace(/\s+/g, ' ').trim();
-    for (const k in ROLE_PATTERNS) if (ROLE_PATTERNS[k].test(f)) return k;
+    const t = titreNu(h);
+    for (const k in TITRES) if (t && TITRES[k].some(r => r.test(t))) return k;
     return null;
   }
 
   // rôles des colonnes d'après leur nom. « LIEU » sert de décor dans les anciens dépouillements ;
   // s'il y a aussi une colonne DÉCOR, LIEU est le lieu géographique (rôle ville).
   function assignRoles(cols) {
-    cols.forEach(c => { c.role = roleOf(c.name); });
-    const decCols = cols.filter(c => c.role === 'decor');
-    if (decCols.length > 1) decCols.forEach(c => { if (/^lieux?$/.test(fold(c.name).trim())) c.role = 'ville'; });
-    const roleKey = {};
-    cols.forEach(c => { if (c.role && !roleKey[c.role]) roleKey[c.role] = c.key; });
+    const roleKey = {}, libre = (r, sauf) => cols.find(c => !c.role && c !== sauf && r.test(titreNu(c.name)));
+    cols.forEach(c => { c.role = null; });
+    for (const k in TITRES) for (const r of TITRES[k]) {
+      const c = roleKey[k] ? null : libre(r);
+      if (c) { c.role = k; roleKey[k] = c.key; }
+      if (k === 'ville' && !roleKey.ville && roleKey.decor) { const l = libre(TITRES.decor[1]); if (l) { l.role = 'ville'; roleKey.ville = l.key; } }
+    }
     return roleKey;
   }
   // relit les rôles d'un dépouillement déjà enregistré (versions importées avec des règles plus anciennes)
@@ -421,7 +492,14 @@
       if (anyColor) row.colors = colors;
       out.push(row);
     }
-    return { sheet: name, columns: cols.map(({ key, name, role }) => ({ key, name, role })), roles: roleKey, rows: out, headerColors };
+    // version 18 : une colonne sans titre ne s'affiche nulle part ; ses textes sont comptés pour être signalés
+    const sansTitre = [];
+    for (let i = 0; i < Math.max(0, ...rows.slice(headerRow).map(r => (r || []).length)); i++) {
+      if (header[i]) continue;
+      const n = rows.slice(headerRow + 1).filter(r => String((r || [])[i] == null ? '' : r[i]).trim()).length;
+      if (n) sansTitre.push({ idx: i, n });
+    }
+    return { sheet: name, columns: cols.map(({ key, name, role }) => ({ key, name, role })), roles: roleKey, rows: out, headerColors, sansTitre };
   }
 
   function parseDepouillement(XLSX, data, opts) {
@@ -468,16 +546,17 @@
       return byId[id];
     }
     if (dep) for (const r of dep.rows) Object.assign(slot(r.id), { label: r.label, row: r.row, cells: r.cells, colors: r.colors || null });
-    if (scen) for (const s of scen.scenes) {
-      // correspondance souple : "25B" scénario <-> "25 B" dépouillement, "70" <-> "70 PAY OFF"
-      let id = s.id;
-      if (!byId[id] && dep) {
-        const alt = dep.rows.find(r => r.id.startsWith(id) && !/^\d/.test(r.id.slice(id.length)) && !byId[r.id].scene);
-        if (alt) id = alt.id;
-      }
+    const poser = (id, s) => {
       const o = slot(id);
       o.scene = { ep: s.ep, label: s.label, heading: s.heading, intExt: s.intExt, moment: s.moment, decor: s.decor, sousDecor: s.sousDecor, page: s.page, eighths: s.eighths, characters: s.characters, text: s.text };
       if (!o.label) o.label = s.label;
+    };
+    // les numéros identiques d'abord ; ensuite la correspondance souple ("70" du scénario, "70 PAY OFF" du dépouillement), seulement
+    // avec une ligne restée sans scène : la scène 12 ne disparaît pas quand seule la 12 A est dans le tableau
+    const reste = scen ? scen.scenes.filter(s => { if (dep && !byId[s.id]) return true; poser(s.id, s); return false; }) : [];
+    for (const s of reste) {
+      const alt = dep.rows.find(r => r.id.startsWith(s.id) && !/^\d/.test(r.id.slice(s.id.length)) && !byId[r.id].scene);
+      poser(alt ? alt.id : s.id, s);
     }
     // Lignes sans numéro (CUT-TO…) : gardées à leur place dans le dépouillement, juste après la ligne qui les
     // précède. Les séquences numérotées restent triées par numéro, comme avant.
@@ -495,7 +574,7 @@
     return { sequences: numbered.map(id => byId[id]) };
   }
 
-  const api = { fold, normId, cmpId, dateKey, epOf, leadNum, refreshRoles, diagLines, maskText, pdfToLines, splitScenes, parseHeading, parseDepouillement, parseSheetGrid, buildSnapshot };
+  const api = { fold, normId, numeros, numerosEnTete, cmpId, dateKey, epOf, leadNum, refreshRoles, diagLines, maskText, pdfToLines, splitScenes, parseHeading, parseDepouillement, parseSheetGrid, buildSnapshot };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
   else root.DepParser = api;
 })(typeof self !== 'undefined' ? self : this);

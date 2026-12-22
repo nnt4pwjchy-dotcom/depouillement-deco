@@ -18,23 +18,28 @@
      un encart en bas à droite ; un seul crayon dans le tableau (choix séquence puis colonne) ; « Modifier » en fenêtre ;
      motif retiré ; colonnes QUESTIONS au même niveau que l'onglet QUESTIONS ; onglet « Propositions (N) » (admins),
      Historique (ex-Journal) réservé aux admins ; plan de tournage replié ; cellules fusionnées dans l'Excel ; bulle retirée.
+   - Version 18 : une écriture porte une clé (réponse perdue = même demande renvoyée, jamais faite deux fois) ; pannes dites en
+     français avec « Réessayer » ; saisie gardée pendant une relecture ; fenêtres avec titre annoncé, Tab, Échap et « Abandonner
+     la saisie ? » ; copie de l'appareil effacée à la déconnexion ; historique complet ; fiches et questions détachées ;
+     colonnes créées à l'import ; plan de travail et écran Tournage (src/web/tournage.js) ; versions dans l'en-tête.
    Rien n'est deviné : les cellules arrivent telles qu'affichées dans le dépouillement. */
 (function () {
   'use strict';
   const C = window.DEP_CONFIG || {};
   const APPV = '__APP_VERSION_N__';
+  const SCRIPT_MIN = 18;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
   // à changer quand la lecture des PDF change (parser.js) : les scénarios sont alors relus
   const LECTURE_V = 'lecture-1';
   const P = window.DepParser;
   const RESERVED = { 'TITRE': 'title', 'EPISODES': 'episodes', "NOMBRE D'EPISODES": 'nbEpisodes', 'FILIGRANE': 'filigrane', 'DOSSIER SCENARIOS': 'dossier',
     // réglages du script (jalon 3) : pas des informations du projet
     'LIMITE ENVOIS PAR JOUR': 'limite', 'ALERTE A CHAQUE PROPOSITION': 'alerte', 'ADRESSE APP': 'adresse', 'DOSSIER FDS': 'dossierFds',
-    'DOSSIER FICHES INTERVENTION': 'dossierFiches' };
+    'DOSSIER FICHES INTERVENTION': 'dossierFiches', 'DOSSIER PROJET': 'dossierProjet', 'DOSSIER PDT': 'dossierPdt', 'VERSION DEPOUILLEMENT': 'versionDep' };
   const fnv = s => { let h = 0x811c9dc5; for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); } return (h >>> 0).toString(36); };
   const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const ls = { get(k) { try { return localStorage.getItem('dep-web:' + k); } catch (e) { return null; } }, set(k, v) { try { localStorage.setItem('dep-web:' + k, v); } catch (e) {} }, del(k) { try { localStorage.removeItem('dep-web:' + k); } catch (e) {} } };
   const W = { jeton: null, email: '', role: '', droits: [], payload: null, scen: {}, scenErr: {}, scenBusy: '', lastFetch: 0, fetching: false, msg: '', msgKind: '', refused: null,
-    premiere: false, etape: { connexion: false, pret: false }, etapeScen: null,
+    premiere: false, panne: '', scriptVieux: false, etape: { connexion: false, pret: false }, etapeScen: null,
     diag: { app: 'v' + APPV, navigateur: navigator.userAgent, evenements: [] } };
   const log = t => { W.diag.evenements.push(new Date().toLocaleTimeString('fr-FR') + ' ' + t); if (W.diag.evenements.length > 60) W.diag.evenements.shift(); };
   window.__web = W;
@@ -123,16 +128,20 @@
     let box = document.getElementById('webLogin');
     if (!box) {
       box = document.createElement('div'); box.id = 'webLogin'; box.className = 'lock';
+      box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'wlTitle');
       box.innerHTML = '<form onsubmit="return false"><h2 id="wlTitle">Dépouillement déco</h2><p class="hint" style="margin:0">Connecte-toi avec ton compte Google. L’app ne demande que ton adresse e-mail, et garde la connexion 30 jours sur cet appareil.</p>'
-        + '<button class="btn primary" type="button" id="wlRedir">Se connecter avec Google</button><p class="err" id="wlErr"></p><div id="wlDemande"></div></form>';
+        + '<button class="btn primary" type="button" id="wlRedir">Se connecter avec Google</button><p class="err" id="wlErr" role="alert"></p><div id="wlDemande"></div></form>';
       document.body.appendChild(box);
       box.querySelector('#wlRedir').addEventListener('click', redirection);
     }
-    box.hidden = false;
+    if (box.hidden || !box.contains(document.activeElement)) setTimeout(() => box.querySelector('#wlRedir').focus(), 0);
+    box.hidden = false; fond(true);
     box.querySelector('#wlErr').textContent = msg || '';
     dessinerDemande();
   }
-  function hideLogin() { const b = document.getElementById('webLogin'); if (b) b.hidden = true; DEM.jeton = null; }
+  function hideLogin() { const b = document.getElementById('webLogin'); if (b && !b.hidden) { b.hidden = true; fond(false); } DEM.jeton = null; }
+  // la page derrière la connexion ou une fenêtre n'est atteignable ni au clavier ni au lecteur d'écran
+  function fond(inerte) { document.querySelectorAll('header.top, #main, #appVer').forEach(x => { x.inert = inerte; }); }
 
   // ---------- jalon 4b : demande d'accès (compte Google absent de la liste) ----------
   const DEM = { jeton: null, email: '', date: '', message: '', busy: false, err: '', ouvert: false };
@@ -145,34 +154,97 @@
     const dis = DEM.busy ? ' disabled' : '';
     el.innerHTML = `<div class="wldem"><p class="hint" style="margin:0">Tu peux demander l’accès aux administrateurs du projet (compte ${esc(DEM.email)}).</p>
       <label class="pl"><span class="label">Message (facultatif)</span><textarea id="wlDemMsg" rows="2" maxlength="500" placeholder="Ex. : je suis la nouvelle accessoiriste"${dis}>${esc(DEM.message)}</textarea></label>
-      <button class="btn primary" type="button" id="wlDemSend"${dis}>${DEM.busy ? 'Envoi…' : 'Envoyer une demande d’accès'}</button>${DEM.err ? `<p class="err" id="wlDemErr">${esc(DEM.err)}</p>` : ''}</div>`;
+      <button class="btn primary" type="button" id="wlDemSend"${dis}>${DEM.busy ? 'Envoi…' : 'Envoyer une demande d’accès'}</button>${DEM.err ? `<p class="err" id="wlDemErr" role="alert">${esc(DEM.err)}</p>` : ''}</div>`;
   }
   async function envoyerDemande() {
     if (DEM.busy || !DEM.jeton) return;
     DEM.busy = true; DEM.err = ''; dessinerDemande();
     try {
-      const r = await fetch(C.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify({ action: 'demanderAcces', idToken: DEM.jeton, message: DEM.message }), redirect: 'follow' });
-      const rep = await r.json();
+      const rep = await envoyerAuScript(JSON.stringify({ action: 'demanderAcces', idToken: DEM.jeton, message: DEM.message }), 60000);
       log('demanderAcces : ' + (rep.ok ? 'OK' : rep.code));
       if (rep.ok || rep.demande) DEM.date = rep.demande || new Date().toISOString();
       else DEM.err = rep.message || rep.code;
-    } catch (e) { DEM.err = 'Le script Google ne répond pas (' + e.message + ').'; }
+    } catch (e) { DEM.err = e.message + ' Réessaie dans un instant.'; }
     finally { DEM.busy = false; dessinerDemande(); }
   }
   document.addEventListener('input', e => { if (e.target.id === 'wlDemMsg') DEM.message = e.target.value; });
   document.addEventListener('click', e => { if (e.target.closest('#wlDemSend')) envoyerDemande(); });
 
   // ---------- appels au script ----------
+  // Version 18. Une panne est dite en français ; le détail technique reste dans le diagnostic. Une lecture sans réponse est redemandée
+  // une fois. Une écriture porte une clé tirée au hasard : si la réponse de Google se perd, la même demande repart avec la même clé et
+  // le script rend la réponse déjà préparée, rien n'est écrit deux fois. EN_COURS : Google travaille encore (long import), on redemande.
+  const ECRITURES = new Set(['ajouterPersonne', 'modifierPersonne', 'retirerPersonne', 'accepterAcces', 'refuserAcces', 'proposer', 'proposerLot',
+    'retirerProposition', 'commenterProposition', 'decider', 'deciderLot', 'annuler', 'poserQuestion', 'repondreQuestion', 'ficheDecor', 'remarque',
+    'modifierInfos', 'mesEmails', 'deposerFds', 'deposerPdt', 'appliquerPdt', 'garderPdt', 'importer', 'envoyerTableau', 'importerTableau',
+    'annulerImport', 'rattacherFiche', 'rattacherQuestion']);
+  const AVEC_FICHIER = new Set(['scenarioPdf', 'scenarioLu', 'fdsPdf', 'fdsLues', 'pdtPdf', 'pdtLus', 'ficheInterventionPdf', 'lireDrive', 'tableauImport', 'photo']);
+  const ATTENTE_MAX = 390000;    // Google arrête une opération au bout de 6 minutes
+  const enSuspens = new Map();   // écritures restées sans réponse : contenu → clé, reprise si la personne recommence à l'identique
+  const pause = ms => new Promise(r => setTimeout(r, ms));
+  const hasard = () => Array.from(crypto.getRandomValues(new Uint8Array(12)), x => ('0' + x.toString(16)).slice(-2)).join('');
+  function panne(code, message, detail) { const e = new Error(message); e.code = code; e.detail = detail || ''; return e; }
+  async function envoyerAuScript(corps, delai) {
+    const arret = window.AbortController ? new AbortController() : null, minuteur = arret && setTimeout(() => arret.abort(), delai);
+    let r, t;
+    try {
+      r = await fetch(C.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: corps, redirect: 'follow', signal: arret ? arret.signal : undefined });
+      t = await r.text();
+    } catch (e) {
+      throw navigator.onLine === false ? panne('HORS_LIGNE', 'Pas de connexion internet.', e.message) : panne('SANS_REPONSE', 'Le script Google ne répond pas.', e.message);
+    } finally { clearTimeout(minuteur); }
+    try { const rep = JSON.parse(t); if (rep && typeof rep === 'object') return rep; } catch (e) {}
+    throw panne('SANS_REPONSE', 'Google a renvoyé une page d’erreur au lieu de répondre.', 'HTTP ' + r.status + ' ' + t.replace(/<(style|script)[\s\S]*?<\/\1>|<[^>]*>/gi, ' ').replace(/\s+/g, ' ').trim().slice(0, 120));
+  }
+  async function demander(action, extra) {
+    const ecrit = ECRITURES.has(action), contenu = JSON.stringify([action, extra || {}]), suspens = fnv(contenu) + contenu.length;
+    const cle = ecrit ? enSuspens.get(suspens) || hasard() : '';
+    const corps = JSON.stringify(Object.assign({ action, idToken: W.jeton }, ecrit ? { cle } : {}, extra || {}));
+    // au-delà de ce délai la demande est tenue pour perdue (un fichier a besoin de plus de temps : 50 Ko par seconde au moins)
+    const delai = (ecrit ? 55000 : AVEC_FICHIER.has(action) ? 300000 : 75000) + corps.length / 50, debut = Date.now();
+    let essais = 0, occupe = 0, partie = enSuspens.has(suspens);
+    for (;;) {
+      let rep;
+      try { rep = await envoyerAuScript(corps, delai); }
+      catch (e) {
+        if (e.code !== 'HORS_LIGNE') partie = true;
+        log(action + ' sans réponse : ' + e.message + (e.detail ? ' (' + e.detail + ')' : ''));
+        essais++;
+        if (ecrit ? partie && essais < 4 : e.code !== 'HORS_LIGNE' && essais < 2) { await pause(1500 * essais); continue; }
+        if (ecrit && partie) {   // rien ne dit si c'est écrit : on relira, et recommencer à l'identique n'écrira pas deux fois
+          enSuspens.set(suspens, cle); W.relireApres = true;
+          e.message += ' C’est peut-être déjà écrit. Tu peux recommencer : rien ne sera écrit deux fois.';
+        } else if (ecrit) e.message += ' Rien n’a été écrit.';
+        throw e;
+      }
+      if (rep.code === 'EN_COURS') {
+        partie = true;
+        if (Date.now() - debut < ATTENTE_MAX) { await pause(4000); continue; }
+        W.relireApres = true;
+        throw panne('TROP_LONG', 'Google n’a pas fini au bout de 6 minutes. Regarde l’Historique (Projet) : ce qui a été écrit y est noté et peut être annulé.');
+      }
+      if (rep.code === 'OCCUPE' && ecrit && ++occupe < 4) { await pause(5000); continue; }
+      enSuspens.delete(suspens);
+      return rep;
+    }
+  }
   async function call(action, extra) {
+    try { return await appeler(action, extra); }
+    finally { if (W.relireApres && !W.ecritures && action !== 'projet') { W.relireApres = false; setTimeout(() => refresh(true), 0); } }
+  }
+  async function appeler(action, extra) {
     const t0 = performance.now();
-    const r = await fetch(C.SCRIPT_URL, { method: 'POST', headers: { 'Content-Type': 'text/plain;charset=utf-8' }, body: JSON.stringify(Object.assign({ action, idToken: W.jeton }, extra || {})), redirect: 'follow' });
-    if (!r.ok) throw new Error('HTTP ' + r.status);
-    const rep = await r.json();
+    const rep = await demander(action, extra);
     if (rep.session) garderSession(rep.session);
     if (rep.attente && W.payload && action !== 'projet') W.payload.attente = rep.attente;
-    log(action + ' : ' + (rep.ok ? 'OK' : rep.code) + ' en ' + Math.round(performance.now() - t0) + ' ms (script ' + rep.dureeScriptMs + ' ms, ' + rep.version + ')');
+    log(action + ' : ' + (rep.ok ? 'OK' : rep.code) + (rep.dejaRecue ? ' (déjà reçue)' : '') + ' en ' + Math.round(performance.now() - t0) + ' ms (script ' + rep.dureeScriptMs + ' ms, ' + rep.version + ')' + (rep.detail ? ' · ' + rep.detail : ''));
     W.diag.script = rep.version;
-    if (!rep.ok) { const e = new Error(rep.message || rep.code); e.code = rep.code; e.rep = rep; throw e; }
+    const v = /^v(\d+)/.exec(rep.version || ''); W.scriptVieux = !!v && +v[1] < SCRIPT_MIN;
+    if (rep.relire) W.relireApres = true;   // réponse retrouvée sans ses longues listes : relecture après
+    if (!rep.ok) {
+      const e = panne(rep.code, rep.code === 'ACTION_INCONNUE' ? 'Le script Google est plus ancien que l’app. ' + (W.peut('valider') ? 'Publie sa nouvelle version (Gérer les déploiements › Nouvelle version).' : 'Préviens un administrateur.') : rep.message || rep.code, rep.detail);
+      e.rep = rep; throw e;
+    }
     return rep;
   }
   function refusal(e) {
@@ -180,8 +252,7 @@
       // personne retirée de la liste : la copie de l'appareil est effacée
       // jalon 4b : le jeton est gardé à part, seulement pour envoyer une demande d'accès
       W.refused = W.email; DEM.jeton = W.jeton; DEM.email = W.email; DEM.date = (e.rep && e.rep.demande) || ''; DEM.err = ''; DEM.ouvert = false;
-      dropJeton(); wipeLocal();
-      W.payload = null; W.scen = {}; publish();
+      dropJeton(); oublierTout();
       showLogin((W.email || 'Cette adresse') + ' n’est pas dans la liste des personnes autorisées.');
       return true;
     }
@@ -200,22 +271,31 @@
     if (!W.jeton) { if (W.payload) setMsg('Connecte-toi pour mettre à jour.', 'warn', true); else showLogin(W.msg); return; }
     if (W.ecritures > 0) { W.relireApres = true; return; }   // écritures en cours : on relira après (sinon l'affichage reviendrait en arrière)
     if (W.fetching || (!force && Date.now() - W.lastFetch < 60000)) return;
-    W.fetching = true; setMsg(W.payload ? 'Mise à jour depuis le dépouillement…' : 'Lecture du dépouillement…', 'busy');
+    W.fetching = true; W.panne = ''; setMsg(W.payload ? 'Mise à jour depuis le dépouillement…' : 'Lecture du dépouillement…', 'busy');
+    const n0 = W.nEcritures; let depassee = false;
     try {
       const rep = await call('projet', { connu: W.payload ? W.payload.empreinte : '' });
+      // version 18 : une écriture est partie pendant cette lecture, ce qu'elle rapporte est donc dépassé : ignoré, puis relu
+      if (W.nEcritures !== n0) { depassee = true; log('lecture dépassée par une écriture : ignorée'); return; }
       setWho(rep); W.lastFetch = Date.now(); W.refused = null; W.etape.connexion = true;
-      if (rep.inchange && W.payload) { W.payload.lu = rep.lu; W.payload.attente = rep.attente || []; W.payload.photos = rep.photos || []; await put('projet', W.payload); }
+      if (rep.inchange && W.payload) { Object.assign(W.payload, { lu: rep.lu, maj: rep.maj || W.payload.maj, attente: rep.attente || [], photos: rep.photos || [] }); await put('projet', W.payload); }
       else { W.payload = rep; await put('projet', rep); }
       setMsg('', '');
-      publish();
+      quandLibre(publish);
       await scenarios();
       W.etape.pret = true; renderMsg();
       chargerFds();
     } catch (e) {
       log('échec : ' + (e.code || '') + ' ' + e.message);
-      if (!refusal(e)) setMsg(W.payload ? 'Le dépouillement ne répond pas (' + e.message + '). Copie de l’appareil du ' + luLabel() + '.' : 'Le script Google ne répond pas (' + e.message + ').', 'ko', true);
+      if (!refusal(e)) {
+        W.panne = e.message;
+        setMsg(W.payload ? e.message + ' Copie de l’appareil du ' + luLabel() + '.' : e.message, 'ko', true, true);
+      }
       if (!W.payload) publish();
-    } finally { W.fetching = false; }
+    } finally {
+      W.fetching = false;
+      if (depassee) { if (W.ecritures > 0) W.relireApres = true; else refresh(true); }
+    }
   }
   const luLabel = () => W.payload && W.payload.lu ? new Date(W.payload.lu).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '?';
 
@@ -233,6 +313,8 @@
     }
     return out;
   }
+  // le dépouillement a-t-il des lieux ? (une colonne LIEU entièrement vide compte comme absente, comme dans les filtres)
+  const avecLieux = () => { const d = dep(), k = d && d.roles.ville; return !!k && d.rows.some(r => String((r.cells || {})[k] || '').trim()); };
   function decorInfo() {
     const rows = (W.payload && W.payload.decors) || [];
     if (!rows.length) return {};
@@ -244,13 +326,14 @@
     for (const r of rows.slice(1)) {
       const name = r[ix('DECOR')] || '', ville = ix('LIEU') >= 0 ? r[ix('LIEU')] || '' : '';
       if (!String(name).trim()) continue;
-      const o = {};
+      const o = { nom: String(name).trim(), lieu: String(ville).trim() };
       for (const k in F) if (ix(F[k]) >= 0 && String(r[ix(F[k])] || '').trim()) o[k] = String(r[ix(F[k])]).trim();
       const m = /^(\d{1,2})\/(\d{1,2})\/(\d{4})/.exec(r[ix('MODIFIE LE')] || '');
       if (m) o.updatedAt = new Date(+m[3], +m[2] - 1, +m[1], 12).toISOString();
       if (ix('PAR') >= 0 && r[ix('PAR')]) o.updatedBy = r[ix('PAR')];
-      out[key(name)] = out[key(name)] || o;          // dépouillement sans colonne LIEU
       if (ville) out[key(ville) + ' | ' + key(name)] = o;
+      // version 18 : le nom seul ne suffit que pour un décor sans LIEU ; sinon la fiche d'un autre décor du même nom s'afficherait
+      if (!ville || !avecLieux()) out[key(name)] = out[key(name)] || o;
     }
     return out;
   }
@@ -401,14 +484,29 @@
   window.claude = { use: async n => n === 'db' ? db : n === 'user' ? user : null };
 
   // ---------- encart d'état (retours du 07/12/2026 : en bas à droite, ne fait plus sauter l'écran) ----------
-  function setMsg(t, kind, sticky) { W.msg = t; W.msgKind = kind; W.sticky = !!sticky; renderMsg(); }
+  // version 18 : zone d'annonce pour lecteur d'écran, présente dès l'ouverture (confirmations, erreurs, changements de page) ;
+  // les étapes de lecture qui défilent (« page 12 / 60 ») n'y passent pas
+  const zone = (id, cls, roleNom) => { const el = document.createElement('div'); el.id = id; el.className = cls; el.hidden = id !== 'webAnnonce'; if (roleNom) el.setAttribute('role', roleNom); document.body.appendChild(el); return el; };
+  const zoneAnnonce = zone('webAnnonce', 'sr', 'status');
+  zone('webMsg', 'webmsg'); zone('webToast', 'webtoast');
+  let annonceT = 0;
+  function annoncer(t) {
+    clearTimeout(annonceT); zoneAnnonce.textContent = '';
+    if (t) annonceT = setTimeout(() => { zoneAnnonce.textContent = t; }, 80);   // vidée puis remplie : le même message est redit
+  }
+  W.annoncer = annoncer;
+  // messages écrits dans la page ou dans une fenêtre (« Personne ajoutée », « Choisis un rôle »…) : dits une seule fois
+  let dits = new Set();
+  function direMessages() {
+    const L = [...document.querySelectorAll('#main p.log[id], #main .log.err, #webModal .log')].map(x => x.textContent.trim()).filter(Boolean), neufs = L.filter(t => !dits.has(t));
+    dits = new Set(L); if (neufs.length) annoncer(neufs.join(' '));
+  }
+  function setMsg(t, kind, sticky, reessayer) {
+    if (t && kind !== 'busy' && t !== W.msg) annoncer(t);
+    W.msg = t; W.msgKind = kind; W.sticky = !!sticky; W.reessayer = !!reessayer; renderMsg();
+  }
   function renderMsg() {
-    let el = document.getElementById('webMsg');
-    if (!el) {
-      const hd = document.querySelector('header.top'); if (!hd) return;
-      el = document.createElement('div'); el.id = 'webMsg'; el.setAttribute('role', 'status');
-      document.body.appendChild(el);
-    }
+    const el = document.getElementById('webMsg'); if (!el) return;
     const t = W.msg || W.scenBusy;
     // jalon 4 : première ouverture (rien sur l'appareil) = étapes nommées et barre qui avance
     if (W.premiere && W.jeton && !W.etape.pret && !(W.msg && W.msgKind === 'ko')) {
@@ -423,7 +521,7 @@
       el.className = 'webmsg ' + (W.msg ? W.msgKind : 'busy');
       el.hidden = !t;
       const maj = W.msgKind === 'busy' && /^Mise à jour/.test(W.msg) && W.payload && W.payload.lu ? `<span class="wlsub">Dernière mise à jour : ${esc(luLabel())}</span>` : '';
-      const ko = W.msg && W.msgKind === 'ko' && W.payload && /ne répond pas/.test(W.msg) ? ' <button class="btn small" type="button" data-act="webReload">Réessayer</button>' : '';
+      const ko = W.msg && W.msgKind === 'ko' && W.reessayer ? ' <button class="btn small" type="button" data-act="webReload">Réessayer</button>' : '';
       el.innerHTML = t ? `<span class="wltxt">${esc(t)}${maj}</span>` + (!W.jeton && W.payload ? ' <button class="btn small" type="button" data-act="webLogin">Se connecter</button>' : '') + ko
         + (W.msgKind === 'busy' || !W.msg ? '<span class="wlbar ind" aria-hidden="true"><i></i></span>' : '') : '';
     }
@@ -579,7 +677,8 @@
   // Administrateur : écrit directement (ou met en file d'attente), valide / refuse / corrige, annule depuis le journal.
   // Le script vérifie tout (droits, conflits, limite) ; l'app n'affiche que ce qui est permis.
   const PROP = { open: null, text: '', motif: '', avant: '', vals: {}, busy: false, err: '', ok: '', okSeq: '', liste: null, limite: null, lu: 0, lerr: '',
-    edits: {}, lots: {}, comments: {}, conflits: {}, armed: {}, msg: {}, enCours: {}, journal: null, jerr: '', jlu: 0, jconf: {}, jarmed: {}, jmsg: '', jEnCours: {} };
+    edits: {}, lots: {}, comments: {}, conflits: {}, armed: {}, msg: {}, enCours: {},
+    journal: null, imports: null, jsuite: false, jancien: 0, jImpTous: false, jerr: '', jpanne: '', jlu: 0, jconf: {}, jarmed: {}, jmsg: '', jEnCours: {} };
   W.prop = PROP;
   const dep = () => lastSnap && lastSnap.dep;
   const seqColName = () => { const d = dep(); const c = d && d.columns.find(x => x.key === d.roles.seq); return c ? c.name : 'SEQUENCE'; };
@@ -628,7 +727,7 @@
     if (o.mode === 'ajout') {
       h += `<div class="propform"><h3>${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après la séq. ${esc(seq || s.label)}</h3>
         <p class="hint" style="margin:0">Remplis ce qui est connu ; le reste se complète ensuite. La ligne est insérée sans couleur de fond (à colorer dans le dépouillement). La date de tournage vient des FDS.</p>
-        <div class="pgrid">${d.columns.filter(c => c.role !== 'tournage').map(c => `<label class="pl"><span class="label">${esc(c.name)}${c.key === d.roles.seq ? ' *' : ''}</span>${estSugg(c) ? `<input data-pv="${esc(c.key)}" list="sg-${esc(c.key)}" value="${esc(PROP.vals[c.key] || '')}" autocomplete="off"${dis}>${datalist(c)}${alerteHTML(c, PROP.vals[c.key] || '', `data-pvwarn="${esc(c.key)}"`)}` : `<textarea rows="1" data-pv="${esc(c.key)}"${dis}>${esc(PROP.vals[c.key] || '')}</textarea>`}</label>`).join('')}</div>
+        <div class="pgrid">${d.columns.filter(c => c.role !== 'tournage').map(c => `<label class="pl"><span class="label">${esc(c.name)}${c.key === d.roles.seq ? ' (obligatoire)' : ''}</span>${estSugg(c) ? `<input data-pv="${esc(c.key)}" list="sg-${esc(c.key)}" value="${esc(PROP.vals[c.key] || '')}" autocomplete="off"${dis}>${datalist(c)}${alerteHTML(c, PROP.vals[c.key] || '', `data-pvwarn="${esc(c.key)}"`)}` : `<textarea rows="1" data-pv="${esc(c.key)}"${c.key === d.roles.seq ? ' required' + (PROP.err ? ' aria-invalid="true" aria-describedby="propErr"' : '') : ''}${dis}>${esc(PROP.vals[c.key] || '')}</textarea>`}</label>`).join('')}</div>
         ${motif}${err}${estAdmin() ? envoi('Ajouter dans le dépouillement') : envoi('Envoyer la proposition')}</div>`;
     } else {
       const resume = d.columns.filter(c => s.cells[c.key]).map(c => c.name + ' : ' + s.cells[c.key]).join('\n');
@@ -642,10 +741,11 @@
   // B : le script renvoie la cellule ou la ligne écrite ; l'app corrige sa grille et republie.
   // A : une écriture de cellule s'affiche tout de suite ; elle est retirée si le script refuse (conflit, erreur).
   // Les appels partent un par un, dans l'ordre ; pas de relecture complète du Sheet tant qu'il en reste.
-  W.rev = 0; W.ecritures = 0; W.relireApres = false;
+  // Version 18 : W.nEcritures compte les écritures parties depuis l'ouverture ; une lecture commencée avant l'une d'elles est ignorée.
+  W.rev = 0; W.ecritures = 0; W.nEcritures = 0; W.relireApres = false;
   let chaine = Promise.resolve();
   function enchainer(f) {
-    W.ecritures++; majEcritures();
+    W.ecritures++; W.nEcritures++; majEcritures();
     const p = chaine.then(f, f);
     chaine = p.catch(() => {}).then(() => {
       if (--W.ecritures === 0) { majEcritures(); if (W.relireApres) { W.relireApres = false; refresh(true); } }
@@ -688,17 +788,31 @@
     put('projet', W.payload);
     quandLibre(publish);
   }
-  // ne pas redessiner l'écran sous les doigts de quelqu'un qui écrit (champ actif) : on attend qu'il en sorte
+  // ne pas redessiner l'écran sous les doigts de quelqu'un qui écrit (champ actif de la page) : on attend qu'il en sorte.
+  // La recherche et les fenêtres sont hors de la page : elles ne sont pas redessinées, rien n'attend.
   let enAttenteLibre = null;
   function quandLibre(f) {
     const a = document.activeElement;
-    if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName)) { enAttenteLibre = null; return f(); }
+    if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || !a.closest('#main')) { enAttenteLibre = null; return f(); }
     const premier = !enAttenteLibre; enAttenteLibre = f;
     if (premier) a.addEventListener('blur', () => setTimeout(() => { const g = enAttenteLibre; enAttenteLibre = null; if (g) quandLibre(g); }, 400), { once: true });
   }
+  // version 18 : la copie de l'appareil a-t-elle encore les mêmes colonnes que le Sheet ? (une colonne ajoutée ou déplacée entre-temps
+  // décalerait le texte affiché) ; sinon rien n'est posé et tout est relu
+  const memesTitres = titres => { const g = grille(), h = g ? ligneTete(g, seqColName()) : -1; return h >= 0 && titres.every((t, i) => cleCol(t) === cleCol((g[h] || [])[i])); };
+  const memeCase = c => {
+    const g = grille(), h = g ? ligneTete(g, seqColName()) : -1; if (h < 0) return false;
+    const iSeq = (g[h] || []).findIndex(t => cleCol(t) === cleCol(seqColName()));
+    return (c.colonne == null || cleCol((g[h] || [])[c.col]) === cleCol(c.colonne)) && (c.seq == null || normSeq((g[c.ligne - 1] || [])[iSeq]) === normSeq(c.seq));
+  };
   // B : applique ce que le script a écrit (cellule, ligne ajoutée, ligne supprimée)
   function appliquer(rep) {
     const g = grille(); if (!g || !rep) return false;
+    if ((rep.cellule && !memeCase(rep.cellule)) || (rep.ligneAjoutee && rep.ligneAjoutee.titres && !memesTitres(rep.ligneAjoutee.titres))) {
+      log('le dépouillement a changé de colonnes ou de lignes : relecture');
+      if (W.ecritures > 0) W.relireApres = true; else refresh(true);
+      return true;
+    }
     let change = false;
     if (rep.cellule) change = poserCellule(rep.cellule.ligne, rep.cellule.col, rep.cellule.texte) || change;
     if (rep.ligneAjoutee && rep.ligneAjoutee.valeurs) { const a = rep.ligneAjoutee.apres; g.splice(a, 0, rep.ligneAjoutee.valeurs.slice()); decalerFonds(a, 1); change = true; }
@@ -723,9 +837,9 @@
   function ouvrir(s, mode, colKey) {
     const d = dep(); if (!d || !s) return;
     PROP.open = { seq: s.id, mode, col: colKey || '' }; PROP.err = ''; PROP.ok = ''; PROP.motif = ''; PROP.vals = {};
-    MOD = null; modal('');   // le formulaire d'ajout / suppression remplace la fenêtre Modifier (un seul bouton d'envoi à l'écran)
+    fermerModal(true);   // le formulaire d'ajout / suppression remplace la fenêtre Modifier (un seul bouton d'envoi à l'écran)
     rerenderSeq();
-    setTimeout(() => { const el = document.getElementById('propZone'); if (el) el.scrollIntoView({ block: 'center' }); }, 0);
+    setTimeout(() => { const el = document.getElementById('propZone'); if (!el) return; el.scrollIntoView({ block: 'center' }); const t = el.querySelector('.propform h3'); if (t) { t.tabIndex = -1; t.focus({ preventScroll: true }); } }, 0);
   }
   const seqCourante = () => { const A = W.app; if (!A || A.view() !== 'seq') return null; const h = (location.hash || '').slice(1); return (A.seqs() || []).find(s => s.hash === h) || null; };
   // ajout ou suppression d'une séquence (depuis le mode Modifier)
@@ -737,7 +851,7 @@
     if (o.mode === 'ajout') {
       const valeurs = {};
       d.columns.forEach(c => { if (nettoyer(PROP.vals[c.key])) valeurs[c.name] = nettoyer(PROP.vals[c.key]); });
-      if (!(PROP.vals[d.roles.seq] || '').trim()) { PROP.err = 'Indique le numéro de la nouvelle séquence.'; rerenderSeq(); return; }
+      if (!(PROP.vals[d.roles.seq] || '').trim()) { PROP.err = 'Indique le numéro de la nouvelle séquence.'; rerenderSeq(); const el = document.querySelector(`[data-pv="${CSS.escape(d.roles.seq)}"]`); if (el) el.focus(); return; }
       extra = Object.assign(base, { type: 'ajout', apres: seq, apresLigne: s.row, valeurs });
     } else extra = Object.assign(base, { type: 'suppression', seq, ligne: s.row });
     PROP.busy = true; PROP.err = ''; rerenderSeq();
@@ -745,10 +859,13 @@
       const rep = await enchainer(() => call('proposer', extra));
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      PROP.ok = rep.fait === 'ecrit' ? (o.mode === 'ajout' ? 'Séquence ajoutée dans le dépouillement.' : 'Séquence supprimée du dépouillement.')
-        : 'Proposition envoyée : un administrateur va la valider.';
+      const ecrit = rep.fait === 'ecrit', ajoutee = o.mode === 'ajout' ? nettoyer(PROP.vals[d.roles.seq]) : '';
+      PROP.ok = !ecrit ? 'Proposition envoyée : un administrateur va la valider.' : ajoutee ? 'Séquence ' + ajoutee + ' ajoutée dans le dépouillement.' : '';
       PROP.okSeq = s.id; PROP.open = null; PROP.liste = null; MOD = null;
-      if (rep.fait === 'ecrit' && !appliquer(rep)) refresh(true);   // ancien script : relecture complète
+      // version 18 : la page d'une séquence supprimée n'existe plus : retour au tableau, avec ce qui s'est passé
+      if (ecrit && !ajoutee && seqCourante() === s) { location.hash = '#sequences'; }
+      if (ecrit) toast(ajoutee ? `✓ <b>Séquence ${esc(ajoutee)} ajoutée</b> · notée dans l’historique` : `✓ <b>Séquence ${esc(seq)} supprimée du dépouillement</b> · elle peut être remise depuis l’Historique`);
+      if (ecrit && !appliquer(rep)) refresh(true);   // ancien script : relecture complète
     } catch (e) {
       if (!refusal(e)) PROP.err = e.message;
     } finally { PROP.busy = false; rerenderSeq(); }
@@ -782,7 +899,7 @@
     PROP.enCours[id] = 1; PROP.msg[id] = ess || ancien ? 'Validée ; enregistrement dans le dépouillement…' : ''; rerenderSeq();
     try {
       const rep = await enchainer(() => call(action, extra));
-      if (rep.propositions) { PROP.liste = rep.propositions; PROP.lu = Date.now(); majAttente(); }
+      if (rep.propositions) { PROP.liste = rep.propositions; PROP.lu = Date.now(); majAttente(); } else if (rep.relire) PROP.lu = 0;
       if (rep.questions && W.payload) { W.payload.questions = rep.questions; put('projet', W.payload); }
       delete PROP.conflits[id]; delete PROP.armed[id];
       PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le dépouillement.' : 'Validée : écrite dans le dépouillement.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
@@ -860,7 +977,7 @@
       ${admin ? `<div class="row"><button class="btn primary" type="button" data-act="webPLot" data-imp="${esc(g.imp)}" data-decision="valider"${dis}>Tout valider${nConf ? ' (sauf conflits)' : ''}</button><button class="btn" type="button" data-act="webPLot" data-imp="${esc(g.imp)}" data-decision="refuser"${dis}>Tout refuser</button>${lot.busy ? '<span class="hint">Écriture dans le dépouillement…</span>' : ''}</div>` : ''}
       <details${g.liste.length <= 6 ? ' open' : ''}><summary class="hint">Voir ${g.liste.length > 1 ? 'les ' + g.liste.length + ' changements' : 'le changement'} (validables un par un)</summary><div class="plist">${g.liste.map(carte).join('')}</div></details></div>`;
   }
-  const nomCourt = e => e || '?';
+  const nomCourt = e => e || '?', LOT = 200;
   async function deciderLot(imp, decision) {
     const L = (PROP.liste || []).filter(p => p.statut === 'en attente' && p.donnees && p.donnees.import === imp);
     if (!L.length) return;
@@ -868,11 +985,11 @@
     const lot = PROP.lots[imp] = { busy: true, msg: '' }; rerenderSeq();
     let ok = 0, ko = 0;
     try {
-      for (let i = 0; i < ids.length; i += 40) {
-        const part = ids.slice(i, i + 40), textes = {};
+      for (let i = 0; i < ids.length; i += LOT) {   // version 18 : par blocs de 200, écrits en une fois ; la liste est relue à la fin
+        const part = ids.slice(i, i + LOT), textes = {};
         part.forEach(id => { if (PROP.edits[id] != null) textes[id] = PROP.edits[id]; });
         lot.msg = (decision === 'valider' ? 'Validation' : 'Refus') + ' en cours : ' + Math.min(i + part.length, ids.length) + ' / ' + ids.length + '…'; rerenderSeq();
-        const rep = await enchainer(() => call('deciderLot', { ids: part, decision, textes }));
+        const rep = await enchainer(() => call('deciderLot', { ids: part, decision, textes, sansListe: i + LOT < ids.length }));
         rep.resultats.forEach(r => { if (r.ok) ok++; else { ko++; if (r.code === 'CONFLIT') PROP.conflits[r.id] = true; } });
         if (rep.propositions) { PROP.liste = rep.propositions; PROP.lu = Date.now(); majAttente(); }
         if (rep.questions && W.payload) W.payload.questions = rep.questions;
@@ -880,7 +997,10 @@
       const reste = L.length - ids.length + ko;
       lot.msg = (decision === 'valider' ? ok + ' validée' + (ok > 1 ? 's' : '') + ' et écrite' + (ok > 1 ? 's' : '') + ' dans le dépouillement' : ok + ' refusée' + (ok > 1 ? 's' : '')) + (reste ? ' · ' + reste + ' en attente (conflit ou erreur : à voir une par une)' : '') + '.';
       if (decision === 'valider' && ok) refresh(true);
-    } catch (e) { if (!refusal(e)) lot.msg = '⚠ ' + e.message; }
+    } catch (e) {
+      if (!refusal(e)) lot.msg = '⚠ ' + (ok ? ok + ' déjà ' + (decision === 'valider' ? 'validée' : 'refusée') + (ok > 1 ? 's' : '') + '. ' : '') + e.message;
+      if (ok) { PROP.liste = null; if (decision === 'valider') W.relireApres = true; }
+    }
     finally { lot.busy = false; PROP.lotMsg = lot.msg; renderMsg(); quandLibre(rerenderSeq); }
   }
   W.propositionsHTML = function () {
@@ -898,75 +1018,112 @@
       </section></div>`;
   };
 
-  // écran Journal (#journal) : toutes les écritures ; un administrateur annule une écriture de cellule
+  // écran Journal (#journal) : les écritures, par pages de 300 ; un administrateur annule une écriture ou tout un import.
+  // Version 18 : tous les imports sont listés, même anciens ou interrompus ; une écriture est désignée par son identifiant
+  // (par son numéro de ligne pour les plus anciennes, écrites avant la version 18).
+  const cleJ = e => e.id || String(e.n);
+  function journalRecu(rep) {   // les pages plus anciennes déjà affichées sont relues au clic suivant sur « Voir plus ancien »
+    if (!rep.journal) { PROP.journal = null; return; }
+    PROP.journal = rep.journal; PROP.jlu = Date.now(); PROP.jsuite = !!rep.suite; PROP.jancien = rep.plusAncien || 0; PROP.imports = rep.imports || null;
+  }
   async function chargerJournal(force) {
     if (!W.peut('journal') || PROP.jbusy || !W.jeton) return;
     if (!force && PROP.journal && Date.now() - PROP.jlu < 20000) return;
-    PROP.jbusy = true; PROP.jerr = '';
-    try { await chaine; const rep = await call('journal'); PROP.journal = rep.journal; PROP.jlu = Date.now(); }
-    catch (e) { if (!refusal(e)) PROP.jerr = e.message; }
+    PROP.jbusy = true; PROP.jerr = ''; PROP.jpanne = '';
+    try { await chaine; journalRecu(await call('journal')); }
+    catch (e) { if (!refusal(e)) { PROP.jerr = e.message; if (PROP.journal) PROP.jpanne = e.message; } }
     finally { PROP.jbusy = false; rerenderSeq(); }
   }
-  async function annuler(n, force) {
-    if (PROP.jEnCours[n]) return;
-    const e0 = PROP.journal && PROP.journal.find(x => x.n === n);
+  async function journalAncien() {
+    if (PROP.jbusy || !PROP.jsuite || !PROP.jancien) return;
+    PROP.jbusy = true; PROP.jpanne = ''; rerenderSeq();
+    const n0 = PROP.journal.length;
+    try {
+      const rep = await call('journal', { avantLigne: PROP.jancien }), vues = new Set(PROP.journal.map(cleJ));
+      PROP.journal = PROP.journal.concat((rep.journal || []).filter(e => !vues.has(cleJ(e))));
+      PROP.jsuite = !!rep.suite; PROP.jancien = rep.plusAncien || 0;
+    } catch (e) { if (!refusal(e)) PROP.jpanne = e.message; }
+    finally {
+      PROP.jbusy = false; rerenderSeq();
+      const suivante = document.querySelectorAll('#jList .jrow')[n0]; if (suivante) { suivante.tabIndex = -1; suivante.focus({ preventScroll: true }); }
+    }
+  }
+  async function annuler(k, force) {
+    if (PROP.jEnCours[k]) return;
+    const e0 = PROP.journal && PROP.journal.find(x => cleJ(x) === k);
+    if (!e0) return;
     let ess = null;
-    const surDep = !e0 || !e0.onglet || e0.onglet === 'DEPOUILLEMENT';
-    if (e0 && surDep && (force || PROP.jconf[n] == null)) {
+    const surDep = !e0.onglet || e0.onglet === 'DEPOUILLEMENT';
+    if (surDep && (force || PROP.jconf[k] == null)) {
       const d = dep(), c = d && d.columns.find(x => P.fold(x.name).trim() === P.fold(e0.colonne || '').trim());
       const ligne = d && (d.rows.find(r => String(r.cells[d.roles.seq] || '').trim() === String(e0.seq || '').trim()) || {}).row;
       if (c && ligne) ess = essayer(ligne, colIdx(c.key), e0.avant || '');
     }
-    PROP.jEnCours[n] = 1; PROP.jmsg = ess ? 'Texte d’avant affiché ; enregistrement dans le dépouillement…' : ''; rerenderSeq();
+    PROP.jEnCours[k] = 1; PROP.jmsg = ess ? 'Texte d’avant affiché ; enregistrement dans le dépouillement…' : ''; rerenderSeq();
     try {
-      const rep = await enchainer(() => call('annuler', { n, seqColonne: seqColName(), force: !!force }));
-      PROP.journal = rep.journal; PROP.jlu = Date.now(); delete PROP.jconf[n];
-      const act = e0 ? e0.action : '';
+      const rep = await enchainer(() => call('annuler', Object.assign(e0.id ? { id: e0.id } : { n: e0.n }, { seqColonne: seqColName(), force: !!force })));
+      journalRecu(rep); delete PROP.jconf[k];
+      const act = e0.action;
       PROP.jmsg = act === 'question posée' ? 'Annulé : la question est retirée de l’onglet QUESTIONS.'
         : act === 'séquence ajoutée' ? `Annulé : la séquence ${e0.seq} est retirée du dépouillement.`
         : act === 'séquence supprimée' ? `Annulé : la séquence ${e0.seq} est remise dans le dépouillement, à sa place.`
         : act === 'informations du projet' ? 'Annulé : les informations du projet reprennent leur texte d’avant.'
-        : 'Annulé : le texte d’avant est remis dans le dépouillement' + (e0 && e0.onglet && !surDep ? ' (onglet ' + e0.onglet + ')' : '') + '.';
+        : rep.pdt !== undefined ? 'Annulé : le plan de travail d’avant est remis en place.'
+        : 'Annulé : le texte d’avant est remis dans le dépouillement' + (e0.onglet && !surDep ? ' (onglet ' + e0.onglet + ')' : '') + '.';
       // jalon 4b : fiches décors (onglet DECORS) et questions (onglet QUESTIONS) annulables aussi
       if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
       else if (rep.questions && W.payload) { W.payload.questions = rep.questions; majLocale(); }
+      else if (rep.pdt !== undefined && W.payload) { W.payload.pdt = rep.pdt; majLocale(); }
       else if (rep.parametres && W.payload) { W.payload.parametres = rep.parametres; majLocale(); }
       else if (rep.ligneRetiree || rep.ligneRemise) { appliquer(rep); if (rep.ligneRemise) refresh(true); }   // séquence retirée ou remise tout de suite ; relecture pour les couleurs
       else if (surDep && !appliquer(rep) && !ess) refresh(true);
     }
     catch (e) {
       revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
-      if (!refusal(e)) { PROP.jmsg = '⚠ ' + e.message; if (e.code === 'CONFLIT') PROP.jconf[n] = e.rep && e.rep.actuel != null ? e.rep.actuel : ''; }
+      if (!refusal(e)) { PROP.jmsg = '⚠ ' + e.message; if (e.code === 'CONFLIT') PROP.jconf[k] = e.rep && e.rep.actuel != null ? e.rep.actuel : ''; }
     }
-    finally { delete PROP.jEnCours[n]; delete PROP.jarmed[n]; renderMsg(); quandLibre(rerenderSeq); }
+    finally { delete PROP.jEnCours[k]; delete PROP.jarmed[k]; renderMsg(); quandLibre(rerenderSeq); }
   }
   const court = t => t.length > 160 ? t.slice(0, 160) + '…' : t;
+  // tous les imports (liste envoyée par le script) ; script plus ancien : ceux des écritures affichées
+  function importsJournal() {
+    if (PROP.imports) return PROP.imports.map(g => Object.assign({ actifs: g.n - (g.annulees || 0) }, g));
+    const out = [];
+    PROP.journal.forEach(e => {
+      if (!e.import || e.action === 'annulation') return;
+      let g = out.find(x => x.id === e.import);
+      if (!g) { g = { id: e.import, n: 0, actifs: 0, date: e.date, email: e.email, etat: 'terminé' }; out.push(g); }
+      g.n++; if (!e.annulePar) g.actifs++;
+    });
+    return out;
+  }
+  function importLigne(g) {
+    const pl = (n, t) => n + ' ' + t + (n > 1 ? 's' : ''), deja = g.n - g.actifs;
+    const etat = g.etat === 'incomplet' ? '<span class="chip warn">incomplet</span>' : g.etat === 'en cours' ? '<span class="chip">en cours</span>' : !g.actifs && g.n ? '<span class="chip">annulé</span>' : '';
+    const quoi = [esc(g.email), pl(g.n, 'écriture'), (g.colonnes || []).length ? pl(g.colonnes.length, 'colonne') + ' créée' + (g.colonnes.length > 1 ? 's' : '') : '', deja && g.actifs ? deja + ' déjà annulée' + (deja > 1 ? 's' : '') : ''].filter(Boolean).join(' · ');
+    return `<div class="li jrow" data-imp="${esc(g.id)}"><span class="label">${esc(quand(g.date))}</span><span><b>${esc(g.fichier || 'Import ' + g.id)}</b> ${etat}<br><span class="hint">${quoi}${g.membre && g.membre !== g.email ? ' · tableau de ' + esc(g.membre) : ''}</span>
+        ${g.etat === 'incomplet' && g.actifs ? '<br><span class="hint">L’import s’est arrêté en route. Relance-le pour écrire le reste, ou annule ce qui a été écrit.</span>' : ''}
+        ${g.actifs && g.etat !== 'en cours' ? `<span class="row"><button class="btn small" type="button" data-act="webJImport" data-imp="${esc(g.id)}"${PROP.impBusy ? ' disabled' : ''}>${PROP.impArmed === g.id ? 'Confirmer : annuler tout l’import' : 'Annuler l’import'}</button></span>` : ''}</span></div>`;
+  }
   W.journalHTML = function () {
     const head = `<div class="view-title"><h1>Historique</h1><span class="vtbtns">${W.peut('journal') ? rafraichir('webJList', PROP.jbusy) : ''}<a class="btn small" href="#projet">‹ Projet</a></span></div>`;
     if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2></div>';
-    if (!PROP.journal) { setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Historique indisponible' : 'Lecture de l’historique…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du dépouillement.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
+    if (!PROP.journal) { if (!PROP.jerr) setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Historique indisponible' : 'Lecture de l’historique…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du dépouillement.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
     const rows = PROP.journal.map(e => {
-      const conf = PROP.jconf[e.n], dis = PROP.jEnCours[e.n] ? ' disabled' : '';
-      return `<div class="li jrow" data-n="${e.n}"><span class="label">${esc(quand(e.date))}</span><span><b>${esc(e.action)}</b>${e.seq ? ' · séq. ' + seqLink(e.seq) : ''}${e.colonne && e.colonne[0] !== '(' ? ' · ' + esc(e.colonne) : ''} · <span class="hint">${esc(e.email)}</span>
+      const k = cleJ(e), conf = PROP.jconf[k], dis = PROP.jEnCours[k] ? ' disabled' : '';
+      return `<div class="li jrow" data-j="${esc(k)}"><span class="label">${esc(quand(e.date))}</span><span><b>${esc(e.action)}</b>${e.seq ? ' · séq. ' + seqLink(e.seq) : ''}${e.colonne && e.colonne[0] !== '(' ? ' · ' + esc(e.colonne) : ''} · <span class="hint">${esc(e.email)}</span>
         ${e.avant || e.apres ? `<br><span class="jdiff">${e.avant ? `<del>${esc(court(e.avant))}</del> ` : ''}${e.apres ? `<ins>${esc(court(e.apres))}</ins>` : ''}</span>` : ''}
         ${e.propose ? `<br><span class="hint">Texte proposé : ${esc(court(e.propose))}</span>` : ''}${e.annulePar ? `<br><span class="chip">annulé par ${esc(e.annulePar)}</span>` : ''}
         ${conf != null ? `<br><span class="chip warn">Conflit</span> <span class="hint">${e.onglet && e.onglet !== 'DEPOUILLEMENT' ? 'Contient' : 'La cellule contient'} maintenant : ${esc(court(conf || '(vide)'))}</span>` : ''}
-        ${e.annulable && estAdmin() ? `<span class="row"><button class="btn small" type="button" data-act="webJAnnuler" data-n="${e.n}"${dis}>${PROP.jarmed[e.n] ? 'Confirmer l’annulation' : 'Annuler'}</button>${conf != null ? `<button class="btn small" type="button" data-act="webJForcer" data-n="${e.n}"${dis}>Annuler quand même</button>` : ''}</span>` : ''}</span></div>`;
+        ${e.annulable && estAdmin() ? `<span class="row"><button class="btn small" type="button" data-act="webJAnnuler" data-j="${esc(k)}"${dis}>${PROP.jarmed[k] ? 'Confirmer l’annulation' : 'Annuler'}</button>${conf != null ? `<button class="btn small" type="button" data-act="webJForcer" data-j="${esc(k)}"${dis}>Annuler quand même</button>` : ''}</span>` : ''}</span></div>`;
     }).join('');
-    // version 14 : un import (tableau ou réimport Excel) s'annule en un clic
-    const imports = [];
-    PROP.journal.forEach(e => {
-      if (!e.import || e.action === 'annulation') return;
-      let g = imports.find(x => x.id === e.import);
-      if (!g) { g = { id: e.import, n: 0, actifs: 0, date: e.date, email: e.email }; imports.push(g); }
-      g.n++; if (!e.annulePar) g.actifs++;
-    });
-    const impHTML = estAdmin() && imports.length ? `<div class="list" id="jImports">${imports.map(g => `<div class="li jrow" data-imp="${esc(g.id)}"><span class="label">${esc(quand(g.date))}</span><span><b>Import ${esc(g.id)}</b> · <span class="hint">${esc(g.email)} · ${g.n} écriture${g.n > 1 ? 's' : ''}${g.actifs < g.n ? ' · ' + (g.n - g.actifs) + ' déjà annulée' + (g.n - g.actifs > 1 ? 's' : '') : ''}</span>
-        ${g.actifs ? `<span class="row"><button class="btn small" type="button" data-act="webJImport" data-imp="${esc(g.id)}"${PROP.impBusy ? ' disabled' : ''}>${PROP.impArmed === g.id ? 'Confirmer : annuler tout l’import' : 'Annuler l’import'}</button></span>` : ''}</span></div>`).join('')}</div>` : '';
-    return head + `${impHTML ? `<section class="panel webpanel"><h2>Imports</h2>${impHTML}</section>` : ''}<section class="panel webpanel"><h2>${PROP.journal.length} dernières écritures</h2>
+    const imports = estAdmin() ? importsJournal() : [], nImp = PROP.jImpTous ? imports.length : Math.min(imports.length, 5);
+    const suite = PROP.jsuite ? `<div class="row"><button class="btn" type="button" data-act="webJSuite" id="jSuite"${PROP.jbusy ? ' disabled' : ''}>${PROP.jbusy ? 'Lecture…' : 'Voir plus ancien'}</button></div>` : '';
+    return head + `${imports.length ? `<section class="panel webpanel"><h2>Imports · ${imports.length}</h2><div class="list" id="jImports">${imports.slice(0, nImp).map(importLigne).join('')}</div>${imports.length > nImp ? `<div class="row"><button class="btn small" type="button" data-act="webJImpTous" id="jImpTous">Voir les ${imports.length} imports</button></div>` : ''}</section>` : ''}<section class="panel webpanel"><h2>${PROP.journal.length} dernière${PROP.journal.length > 1 ? 's' : ''} écriture${PROP.journal.length > 1 ? 's' : ''}</h2>
       ${PROP.jmsg ? `<p class="log${/^⚠/.test(PROP.jmsg) ? ' err' : ''}" id="jMsg" style="margin:0 0 10px">${esc(PROP.jmsg)}</p>` : ''}
       ${rows ? `<div class="list" id="jList">${rows}</div>` : '<p class="hint">Aucune écriture pour l’instant.</p>'}
-      <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du dépouillement. ${estAdmin() ? 'Annuler remet le texte d’avant (cellule du dépouillement, champ d’une fiche décor, réponse à une question, informations du projet) si personne ne l’a modifié depuis ; une question sans réponse est retirée ; une séquence ajoutée est retirée, une séquence supprimée revient à sa place avec ses couleurs. L’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture : cellule, séquence ajoutée ou supprimée, fiche décor, question, réponse ou informations du projet.'}</p></section>`;
+      ${PROP.jpanne ? `<p class="log err" id="jPanne" style="margin:10px 0 0">${esc(PROP.jpanne)}</p>` : ''}${suite}
+      <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du dépouillement. ${estAdmin() ? 'Annuler remet le texte d’avant (cellule du dépouillement, champ d’une fiche décor, réponse à une question, informations du projet, plan de travail) si personne ne l’a modifié depuis ; une question sans réponse est retirée ; une séquence ajoutée est retirée, une séquence supprimée revient à sa place avec ses couleurs. L’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture : cellule, séquence ajoutée ou supprimée, fiche décor, question, réponse ou informations du projet.'}</p></section>`;
   };
 
   document.addEventListener('input', e => {
@@ -998,9 +1155,11 @@
     }
     else if (a === 'webPRetirer' && p) agir('retirerProposition', { id }, id);
     else if (a === 'webPCommenter' && p) { if ((PROP.comments[id] || '').trim()) agir('commenterProposition', { id, texte: PROP.comments[id] }, id); }
-    else if (a === 'webJList') { PROP.jmsg = ''; chargerJournal(true); }
-    else if (a === 'webJAnnuler') { const n = +b.dataset.n; if (!PROP.jarmed[n]) { PROP.jarmed[n] = 1; rerenderSeq(); return; } annuler(n, false); }
-    else if (a === 'webJForcer') annuler(+b.dataset.n, true);
+    else if (a === 'webJList') { PROP.jmsg = ''; PROP.jerr = ''; chargerJournal(true); rerenderSeq(); }
+    else if (a === 'webJSuite') journalAncien();
+    else if (a === 'webJImpTous') { PROP.jImpTous = true; rerenderSeq(); }
+    else if (a === 'webJAnnuler') { const k = b.dataset.j; if (!PROP.jarmed[k]) { PROP.jarmed[k] = 1; rerenderSeq(); return; } annuler(k, false); }
+    else if (a === 'webJForcer') annuler(b.dataset.j, true);
   });
 
   // photos du dépouillement (dossier VERSIONS) : comparées avec la version lue par le bouton « Comparer » de la v4
@@ -1017,14 +1176,38 @@
   const epName = s => { const parts = (lastSnap && lastSnap.scen && lastSnap.scen.parts) || []; const p = parts.find(x => x.name === s.nom); return p ? 'Ép. ' + p.ep : '—'; };
   let lastSnap = null;
 
-  async function wipeLocal() { await dbReady; try { await kv('clear'); } catch (e) {} ls.del('who'); ls.del('scen-ids'); }
+  // version 18 : la copie de l'appareil comprend le dépouillement et les scénarios (IndexedDB), les FDS et PDT lus et les derniers
+  // écrans ouverts (localStorage)
+  async function wipeLocal() {
+    ls.del('who'); ls.del('scen-ids');
+    try { Object.keys(localStorage).filter(k => /^(fds:|pdt:|dep-recent$|depouillement-prenom$)/.test(k)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+    await dbReady; try { await kv('clear'); } catch (e) {}
+  }
+  // efface la copie et ce qui est gardé en mémoire : plus rien du projet à l'écran
+  function oublierTout() {
+    fermerModal(true);
+    W.payload = null; W.scen = {}; W.scenErr = {}; W.role = ''; W.droits = []; W.etape = { connexion: false, pret: false }; W.premiere = true; lastSnap = null; docs = {};
+    Object.assign(PERS, { liste: null, demandes: [], proprio: '', edits: {}, ok: '', err: '' }); Object.assign(PROP, { open: null, liste: null, journal: null, imports: null, msg: {}, edits: {}, comments: {}, conflits: {}, lots: {}, lotMsg: '', ok: '' });
+    Object.assign(EM, { prefs: null, form: null, ok: '', err: '' }); Object.assign(INFO, { edit: false, avant: null, lignes: [] }); Object.assign(XL, { analyse: null, ok: '', err: '' });
+    impReset(); IMP.memo = null; IMP.soumission = ''; if (W.oublierPdt) W.oublierPdt();
+    if (W.app && W.app.oublier) W.app.oublier();
+    const fini = wipeLocal();
+    setMsg('', ''); publish();
+    return fini;
+  }
+  async function deconnecter(b) {
+    if (W.ecritures > 0) { b.disabled = true; toast('Fin de l’enregistrement en cours, puis déconnexion…'); await chaine; }
+    dropJeton(); W.email = ''; await oublierTout();
+    log('déconnecté, copie de l’appareil effacée');
+    showLogin('Déconnecté. La copie du dépouillement est effacée de cet appareil.');
+  }
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act^="web"]'); if (!b) return;
     const a = b.dataset.act;
     if (a === 'webReload') refresh(true);
     else if (a === 'webPhoto') prendrePhoto();
-    else if (a === 'webLogin') { if (W.payload) showLogin(''); else showLogin(''); }
-    else if (a === 'webLogout') { dropJeton(); W.email = ''; W.role = ''; log('déconnecté'); showLogin('Déconnecté.'); }
+    else if (a === 'webLogin') showLogin('');
+    else if (a === 'webLogout') deconnecter(b);
     else if (a === 'webWipe') { if (b.dataset.armed) { wipeLocal().then(() => { dropJeton(); location.reload(); }); } else { b.dataset.armed = '1'; b.textContent = 'Confirmer : effacer'; b.classList.add('primary'); } }
     else if (a === 'webPReload') { PERS.ok = ''; chargerPersonnes(true); }
     else if (a === 'webPAdd') {
@@ -1060,10 +1243,10 @@
   // =====================================================================================
   const toastQ = [];
   function toast(t, kind) {
-    let el = document.getElementById('webToast');
-    if (!el) { el = document.createElement('div'); el.id = 'webToast'; el.setAttribute('role', 'status'); document.body.appendChild(el); }
+    const el = document.getElementById('webToast');
     el.className = 'webtoast ' + (kind || 'ok'); el.innerHTML = t; el.hidden = false;
-    clearTimeout(toastQ[0]); toastQ[0] = setTimeout(() => { el.hidden = true; }, 4000);
+    annoncer(el.textContent);
+    clearTimeout(toastQ[0]); toastQ[0] = setTimeout(() => { el.hidden = true; }, Math.max(kind === 'ko' ? 8000 : 4000, 70 * el.textContent.length));
   }
   W.toast = toast;
   // retours du 07/12/2026 : « Relire » devient « Rafraîchir », avec la flèche qui tourne
@@ -1092,7 +1275,6 @@
     const avant = {}; modCols().forEach(c => { avant[c.key] = String(s.cells[c.key] || ''); });
     MOD = { seq: s.id, avant, vals: Object.assign({}, avant), err: '', conflits: {} };
     PROP.open = null; PROP.ok = '';
-    rerenderSeq();
     dessinerMod();
   }
   // fenêtre « Modifier » : tous les champs permis, puis « Écrire dans le dépouillement » (admin) ou « Envoyer » (contributeur)
@@ -1100,13 +1282,12 @@
     const s = MOD && ((W.app && W.app.seqs()) || []).find(x => x.id === MOD.seq);
     if (!s) return modal('');
     const peutSeq = W.peut('proposerSequence'), admin = estAdmin();
-    modal(`<div class="wmhead"><div><b>Modifier · Séq. ${esc(seqText(s) || s.label)}</b><span class="hint">${esc([s.decor, s.sous, effLab(s)].filter(Boolean).join(' · '))}</span></div><button class="wmx" type="button" data-act="webModCancel" aria-label="Fermer">×</button></div>
+    modal(`${fenTete('Modifier · Séq. ' + esc(seqText(s) || s.label), esc([s.decor, s.sous, effLab(s)].filter(Boolean).join(' · ')), 'webModCancel')}
       <p class="hint" style="margin:0">${admin ? 'Rien n’est écrit avant « Écrire dans le dépouillement ».' : 'Rien n’est envoyé avant « Envoyer » : chaque champ modifié devient une proposition, validée par un administrateur.'}</p>
       ${MOD.err ? `<p class="log err" id="modErr" style="margin:0">${esc(MOD.err)}</p>` : ''}
       <dl class="fields modfields">${dep().columns.map(c => modDD(s, c)).join('')}</dl>
       ${peutSeq ? `<div class="row"><button class="btn small" type="button" data-act="webPropAjout">${admin ? 'Ajouter' : 'Proposer'} une séquence après</button><button class="btn small" type="button" data-act="webPropSuppr">${admin ? 'Supprimer' : 'Proposer la suppression de'} cette séquence</button></div>` : ''}
-      <div class="row wmfoot modbar" id="modBar"><span class="modcount" id="modCount">${esc(modBarTxt())}</span><span class="modbtns"><button class="btn" type="button" data-act="webModCancel">Annuler</button><button class="btn primary" type="button" data-act="webModSend" id="modSend">${admin ? 'Écrire dans le dépouillement' : 'Envoyer'}</button></span></div>`);
-    setTimeout(() => { const t = document.querySelector('#webModal [data-mod]'); if (t && !document.activeElement.closest('#webModal')) t.focus(); }, 30);
+      <div class="row wmfoot modbar" id="modBar"><span class="modcount" id="modCount">${esc(modBarTxt())}</span><span class="modbtns"><button class="btn" type="button" data-act="webModCancel">Annuler</button><button class="btn primary" type="button" data-act="webModSend" id="modSend">${admin ? 'Écrire dans le dépouillement' : 'Envoyer'}</button></span></div>`, '[data-mod]');
   }
   const modChanges = () => MOD ? Object.keys(MOD.vals).filter(k => nettoyer(MOD.vals[k]) !== nettoyer(MOD.avant[k])) : [];
   W.modDD = () => '';   // la page séquence reste en lecture (champs modifiables dans la fenêtre)
@@ -1140,10 +1321,11 @@
     const n = document.getElementById('modCount'); if (n) n.textContent = modBarTxt();
   }
   async function modEnvoyer() {
-    const s = seqCourante(), d = dep();
-    if (!s || !d || !enModSeq(s)) return;
+    // la séquence est celle de la fenêtre : elle peut s'être rouverte (envoi raté) alors qu'on regarde déjà une autre page
+    const s = MOD && ((W.app && W.app.seqs()) || []).find(x => x.id === MOD.seq), d = dep();
+    if (!s || !d) return;
     const keys = modChanges();
-    if (!keys.length) { MOD.err = 'Aucun champ modifié.'; rerenderSeq(); return; }
+    if (!keys.length) { MOD.err = 'Aucun champ modifié : rien à écrire.'; dessinerMod(); return; }
     const seq = seqText(s), admin = estAdmin(), m = MOD;
     const cols = keys.map(k => d.columns.find(c => c.key === k)).filter(Boolean);
     const lot = cols.map(c => ({ type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: m.avant[c.key], texte: nettoyer(m.vals[c.key]) }));
@@ -1151,7 +1333,7 @@
     const ess = admin ? cols.map(c => essayer(s.row, colIdx(c.key), nettoyer(m.vals[c.key]))) : [];
     const tmp = admin ? [] : cols.map((c, i) => ({ id: 'envoi-' + Date.now() + '-' + i, type: 'cellule', seq, colonne: c.name, email: W.email }));
     if (tmp.length && W.payload) { W.payload.attente = (W.payload.attente || []).concat(tmp); }
-    MOD = null; PROP.ok = ''; modal(''); rerenderSeq();
+    PROP.ok = ''; fermerModal(); rerenderSeq();
     setMsg('Enregistrement dans le dépouillement… ' + cols.length + ' modification' + (cols.length > 1 ? 's' : '') + ' · Séq. ' + seq, 'busy');
     let rep;
     try {
@@ -1159,10 +1341,12 @@
     } catch (e) {
       if (W.payload) W.payload.attente = (W.payload.attente || []).filter(x => tmp.indexOf(x) < 0);
       ess.forEach(x => revenir(x, null));
-      if (refusal(e)) return;
-      MOD = Object.assign(m, { err: 'Le dépouillement ne répond pas (' + e.message + '). Ta modification n’a pas été écrite ; ta saisie est gardée. Réessaie.' });
-      renderMsg(); quandLibre(rerenderSeq); dessinerMod(); return;
+      const expire = refusal(e); if (expire && !W.payload) return;
+      if (!expire) setMsg('', '');
+      MOD = Object.assign(m, { err: expire ? 'Ta connexion a expiré. Copie ton texte, puis reconnecte-toi.' : e.message + ' Ta saisie est gardée ici.' });
+      quandLibre(rerenderSeq); dessinerMod(); return;
     }
+    setMsg('', '');
     if (setWho(rep)) publish();
     if (W.payload && rep.attente) W.payload.attente = rep.attente;
     const ok = [], ko = [];
@@ -1181,7 +1365,7 @@
     }
     PROP.okSeq = s.id; PROP.liste = null;
     renderMsg(); quandLibre(rerenderSeq); if (MOD) dessinerMod();
-    if (ok.length) toast(admin ? `✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · noté dans le journal` : `✓ <b>Proposition${ok.length > 1 ? 's' : ''} envoyée${ok.length > 1 ? 's' : ''}</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · un administrateur va valider`, 'ok');
+    if (ok.length) toast(admin ? `✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · noté dans l’historique` : `✓ <b>Proposition${ok.length > 1 ? 's' : ''} envoyée${ok.length > 1 ? 's' : ''}</b> · Séq. ${esc(seq)} · ${esc(ok.join(', '))} · un administrateur va valider`, 'ok');
   }
 
   // ---------- questions : onglet QUESTIONS (une ligne par question) ----------
@@ -1258,40 +1442,116 @@
     return h;
   };
 
-  // fenêtres « Poser une question » et « Répondre » (plein écran sur téléphone)
+  // ---------- fenêtres (plein écran sur téléphone) ----------
+  // Version 18 : Modifier, Question, Réponse et Cellule s'ouvrent et se quittent de la même façon. Le titre est annoncé, Tab reste
+  // dedans, Échap ferme, le focus revient au bouton d'où l'on vient. Aucune saisie n'est perdue sans question : clic à côté, ×,
+  // Annuler, Échap et retour en arrière passent tous par quitterFenetre().
   const QM = { mode: '', seq: '', id: '', texte: '', pour: { MES: false, DECO: false }, avant: '', busy: false, err: '' };
-  function modal(html) {
-    let bg = document.getElementById('webModal');
-    if (!bg) { bg = document.createElement('div'); bg.id = 'webModal'; bg.className = 'wmodalbg'; document.body.appendChild(bg); bg.addEventListener('click', e => { if (e.target === bg) fermerModal(); }); }
-    bg.hidden = !html; bg.innerHTML = html ? `<div class="wmodal" role="dialog" aria-modal="true">${html}</div>` : '';
-    document.body.classList.toggle('wmodal-open', !!html);
+  const FEN = { origine: null, tenu: null, suite: null, confirme: false }, fen = zone('webModal', 'wmodalbg');
+  const fenOuverte = () => !fen.hidden;
+  const fenTete = (titre, sous, act) => `<div class="wmhead"><div><b id="wmTitre">${titre}</b><span class="hint" id="wmSous">${sous}</span></div><button class="wmx" type="button" data-act="${act}" aria-label="Fermer">×</button></div>`;
+  // retient l'élément actif d'une zone avant un nouveau dessin. La fonction rendue le retrouve (identifiant, sinon balise, action et
+  // rang) et lui redonne le focus, curseur compris ; elle rend false s'il n'existe plus ou s'il est grisé.
+  function tenir(dans) {
+    const a = document.activeElement;
+    if (!a || a === document.body || !dans.contains(a)) return null;
+    let deb = null, fin = null; try { deb = a.selectionStart; fin = a.selectionEnd; } catch (e) {}
+    const id = a.id, val = a.value, titre = a.getAttribute('tabindex') === '-1', act = a.dataset ? a.dataset.act : '';
+    const sel = a.tagName.toLowerCase() + [...a.attributes].filter(x => /^(data-|href$|name$|type$)/.test(x.name) && x.name !== 'data-armed').map(x => `[${x.name}="${CSS.escape(x.value)}"]`).join('');
+    const rang = [...dans.querySelectorAll(sel)].indexOf(a);
+    return () => {
+      const el = id ? document.getElementById(id) : dans.querySelectorAll(sel)[rang] || dans.querySelector(sel) || (act ? dans.querySelector(`[data-act="${CSS.escape(act)}"]`) : null);
+      if (!el || el.disabled) return false;
+      if (titre) el.tabIndex = -1;
+      el.focus({ preventScroll: true });
+      if (deb != null && el.value === val) try { el.setSelectionRange(deb, fin); } catch (e) {}
+      return true;
+    };
   }
-  function fermerModal() { QM.mode = ''; CM.open = false; CM.s = null; MOD = null; modal(''); }
+  // premier : champ à activer à l'ouverture ; quand la fenêtre est seulement redessinée, le champ tenu le reste
+  function modal(html, premier) {
+    const ouverte = fenOuverte(), boite = fen.firstElementChild;
+    if (ouverte && html) FEN.tenu = document.activeElement === boite && FEN.tenu || tenir(fen);
+    if (html && !ouverte) { FEN.origine = tenir(document.body); FEN.tenu = null; }
+    fen.hidden = !html; FEN.confirme = false; FEN.suite = null; fond(!!html);
+    fen.innerHTML = html ? `<div class="wmodal" role="dialog" aria-modal="true" aria-labelledby="wmTitre" aria-describedby="wmSous" tabindex="-1">${html}</div>` : '';
+    document.body.classList.toggle('wmodal-open', !!html);
+    if (html && ouverte) { if (!FEN.tenu || !FEN.tenu()) fen.firstElementChild.focus({ preventScroll: true }); }
+    else if (html) setTimeout(() => { if (fenOuverte() && !fen.contains(document.activeElement)) (premier && fen.querySelector(premier) || fen.firstElementChild).focus(); }, 30);
+    else if (ouverte && FEN.origine) { const o = FEN.origine; FEN.origine = null; setTimeout(() => { if (!fenOuverte() && document.activeElement === document.body) o(); }, 0); }
+    direMessages();
+  }
+  // ailleurs : on part vers un autre endroit de l'app, le focus n'est pas rendu au bouton d'origine
+  function fermerModal(ailleurs) { if (ailleurs) FEN.origine = null; QM.mode = ''; CM.open = false; CM.s = null; MOD = null; modal(''); }
+  const aSaisie = () => MOD ? modChanges().length > 0 : QM.mode ? nettoyer(QM.texte) !== nettoyer(QM.avant)
+    : !!(CM.open && CM.s && CM.col) && nettoyer(CM.texte) !== nettoyer(CM.actuel != null ? CM.actuel : CM.s.cells[CM.col]);
+  const occupee = () => QM.busy || CM.busy;
+  // suite : ce qui était demandé en plus de fermer (page d'avant, ajout d'une séquence…), fait seulement si la saisie est abandonnée
+  function quitterFenetre(suite) {
+    if (!fenOuverte() || occupee()) return;
+    if (!aSaisie()) { fermerModal(!!suite); if (suite) suite(); return; }
+    FEN.suite = suite || null; if (FEN.confirme) return;
+    FEN.tenu = tenir(fen); FEN.confirme = true; fen.firstElementChild.inert = true;
+    fen.insertAdjacentHTML('beforeend', `<div class="wmconf"><div class="wmconfb" role="alertdialog" aria-modal="true" aria-labelledby="wmConfT" aria-describedby="wmConfP"><b id="wmConfT">Abandonner la saisie ?</b><p id="wmConfP">Ton texte n’est pas enregistré.</p>
+      <div class="row"><button class="btn" type="button" data-act="webFenAbandon">Abandonner</button><button class="btn primary" type="button" data-act="webFenGarder" id="wmGarder">Continuer la saisie</button></div></div></div>`);
+    document.getElementById('wmGarder').focus();
+  }
+  function garderSaisie() {
+    const c = fen.querySelector('.wmconf'); if (c) c.remove();
+    FEN.confirme = false; FEN.suite = null; fen.firstElementChild.inert = false;
+    if (!FEN.tenu || !FEN.tenu()) fen.firstElementChild.focus({ preventScroll: true });
+  }
+  // un texte sélectionné jusqu'au bord ne ferme pas la fenêtre : le clic doit commencer et finir à côté
+  let clicDehors = false;
+  fen.addEventListener('pointerdown', e => { clicDehors = e.target === fen || e.target.classList.contains('wmconf'); });
+  fen.addEventListener('click', e => {
+    const b = e.target.closest('[data-act^="webFen"]'), dehors = clicDehors; clicDehors = false;
+    if (b ? b.dataset.act === 'webFenGarder' : dehors && e.target.classList.contains('wmconf')) garderSaisie();
+    else if (b) { const suite = FEN.suite; fermerModal(!!suite); if (suite) suite(); }
+    else if (dehors && e.target === fen) quitterFenetre();
+  });
+  document.addEventListener('keydown', e => {
+    if (!fenOuverte() || e.isComposing) return;
+    if (e.key === 'Escape') { e.preventDefault(); if (FEN.confirme) garderSaisie(); else quitterFenetre(); return; }
+    if (e.key !== 'Tab') return;
+    const boite = fen.querySelector('.wmconfb') || fen.firstElementChild;
+    const L = [...boite.querySelectorAll('a[href], button, input, select, textarea, summary, [tabindex="0"]')].filter(x => !x.disabled && x.type !== 'hidden' && x.getClientRects().length);
+    const i = L.indexOf(document.activeElement); if (!L.length) { e.preventDefault(); return; }
+    if (e.shiftKey ? i <= 0 : i < 0 || i === L.length - 1) { e.preventDefault(); L[e.shiftKey ? L.length - 1 : 0].focus(); }
+  });
+  // retour en arrière (ou autre adresse) avec une fenêtre ouverte : elle se ferme ; s'il y a une saisie, on reste et on demande.
+  // Cet écouteur passe avant celui qui change de page (04-routes-ui.js), enregistré après.
+  addEventListener('hashchange', e => {
+    if (!fenOuverte()) return;
+    if (!occupee() && !aSaisie()) { fermerModal(true); return; }
+    e.stopImmediatePropagation();
+    history.pushState(null, '', new URL(e.oldURL).hash || '#sequences');
+    quitterFenetre(() => history.back());
+  });
   function dessinerModal() {
     if (!QM.mode) return modal('');
     const s = seqOf(QM.seq), titre = `Séq. ${esc(QM.seq)}${s && s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}`;
-    const dis = QM.busy ? ' disabled' : '', err = QM.err ? `<p class="log err" id="qmErr">${esc(QM.err)}</p>` : '';
+    const dis = QM.busy ? ' disabled' : '', err = QM.err ? `<p class="log err" id="qmErr">${esc(QM.err)}</p>` : '', lie = QM.err ? ' aria-describedby="qmErr"' + (QM.texte.trim() ? '' : ' aria-invalid="true"') : '';
     if (QM.mode === 'poser') {
-      modal(`<div class="wmhead"><div><b>Poser une question</b><span class="hint">${titre}</span></div><button class="wmx" type="button" data-act="webQClose" aria-label="Fermer">×</button></div>
-        <label class="pl"><span class="label">Question</span><textarea id="qmTexte" rows="4"${dis}>${esc(QM.texte)}</textarea></label>
+      modal(`${fenTete('Poser une question', titre, 'webQClose')}
+        <label class="pl"><span class="label">Question</span><textarea id="qmTexte" rows="4"${lie}${dis}>${esc(QM.texte)}</textarea></label>
         <fieldset class="qmpour"><legend class="label">Question pour</legend><label><input type="checkbox" id="qmMes"${QM.pour.MES ? ' checked' : ''}${dis}> la MES</label><label><input type="checkbox" id="qmDeco"${QM.pour.DECO ? ' checked' : ''}${dis}> la DÉCO</label></fieldset>
         <p class="hint">Envoyée tout de suite dans le dépouillement (onglet QUESTIONS), sans validation. Signée à ton nom.</p>${err}
-        <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la question'}</button></div>`);
+        <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la question'}</button></div>`, '#qmTexte');
     } else {
       const q = questions().find(x => x.id === QM.id) || {};
-      modal(`<div class="wmhead"><div><b>Répondre</b><span class="hint">${titre}</span></div><button class="wmx" type="button" data-act="webQClose" aria-label="Fermer">×</button></div>
+      modal(`${fenTete('Répondre', titre, 'webQClose')}
         <div class="qmq"><div>${pourTags(q)} <span class="hint">posée par ${esc(q.par || '?')}${q.le ? ' · ' + esc(q.le) : ''}</span></div><p>${esc(q.question || '')}</p></div>
         ${QM.avant ? `<div class="pl"><span class="label">Réponse actuelle</span>${bloc(QM.avant)}</div>` : ''}
-        <label class="pl"><span class="label">Ta réponse</span><textarea id="qmTexte" rows="4"${dis}>${esc(QM.texte)}</textarea></label>
+        <label class="pl"><span class="label">Ta réponse</span><textarea id="qmTexte" rows="4"${lie}${dis}>${esc(QM.texte)}</textarea></label>
         ${estAdmin() ? '' : '<p class="hint">Tu es contributeur : ta réponse part aux administrateurs et s’affiche ici une fois validée.</p>'}${err}
-        <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la réponse'}</button></div>`);
+        <div class="row wmfoot"><button class="btn" type="button" data-act="webQClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webQEnvoyer" id="qmSend"${dis}>${QM.busy ? 'Envoi…' : 'Envoyer la réponse'}</button></div>`, '#qmTexte');
     }
-    if (!QM.busy) setTimeout(() => { const t = document.getElementById('qmTexte'); if (t && document.activeElement !== t) t.focus(); }, 30);
   }
   async function qEnvoyer() {
     if (QM.busy) return;
     const t = nettoyer(QM.texte);
-    if (!t) { QM.err = QM.mode === 'poser' ? 'Écris la question.' : 'Écris la réponse.'; return dessinerModal(); }
+    if (!t) { QM.err = QM.mode === 'poser' ? 'Écris la question.' : 'Écris la réponse.'; dessinerModal(); document.getElementById('qmTexte').focus(); return; }
     if (QM.mode === 'poser' && !QM.pour.MES && !QM.pour.DECO) { QM.err = 'Coche à qui s’adresse la question : la MES, la DÉCO ou les deux.'; return dessinerModal(); }
     QM.busy = true; QM.err = ''; dessinerModal();
     try {
@@ -1300,11 +1560,11 @@
       if (setWho(rep)) publish();
       if (W.payload) { if (rep.questions) W.payload.questions = rep.questions; if (rep.attente) W.payload.attente = rep.attente; put('projet', W.payload); }
       const mode = QM.mode; QM.busy = false; fermerModal(); renderMsg(); rerenderQ();
-      toast(mode === 'poser' ? '✓ <b>Question envoyée</b> · écrite dans l’onglet QUESTIONS' : rep.fait === 'ecrit' ? '✓ <b>Réponse écrite dans le dépouillement</b> · notée dans le journal' : '✓ <b>Réponse envoyée</b> · un administrateur va la valider');
+      toast(mode === 'poser' ? '✓ <b>Question envoyée</b> · écrite dans l’onglet QUESTIONS' : rep.fait === 'ecrit' ? '✓ <b>Réponse écrite dans le dépouillement</b> · notée dans l’historique' : '✓ <b>Réponse envoyée</b> · un administrateur va la valider');
     } catch (e) {
       QM.busy = false;
-      if (refusal(e)) { fermerModal(); return; }
-      QM.err = e.message;
+      const expire = refusal(e); if (expire && !W.payload) return;
+      QM.err = expire ? 'Ta connexion a expiré. Copie ton texte, puis reconnecte-toi.' : e.message;
       if (e.code === 'CONFLIT' && e.rep) { QM.avant = e.rep.actuel || ''; }
       dessinerModal();
     }
@@ -1349,7 +1609,7 @@
       const rep = await enchainer(() => call('modifierInfos', { titre: INFO.titre, lignes: INFO.lignes.filter(l => l.label.trim()), avant: INFO.avant }));
       if (W.payload && rep.parametres) { W.payload.parametres = rep.parametres; majLocale(); }
       Object.assign(INFO, { edit: false, ok: '' });
-      toast('✓ <b>Informations du projet écrites dans le dépouillement</b> · notées dans le journal');
+      toast('✓ <b>Informations du projet écrites dans le dépouillement</b> · notées dans l’historique');
     } catch (e) {
       if (!refusal(e)) {
         INFO.err = e.message;
@@ -1436,16 +1696,14 @@
     if (e.target.id === 'qmMes') QM.pour.MES = e.target.checked;
     else if (e.target.id === 'qmDeco') QM.pour.DECO = e.target.checked;
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && QM.mode && !QM.busy) fermerModal(); });
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act^="webMod"],[data-act^="webQ"],[data-act^="webInfo"]'); if (!b) return;
     const a = b.dataset.act;
     if (a === 'webModOn') modOuvrir(seqCourante());
-    else if (a === 'webModCancel') { MOD = null; PROP.open = null; modal(''); rerenderSeq(); }
+    else if (a === 'webModCancel' || a === 'webQClose') quitterFenetre();
     else if (a === 'webModSend') modEnvoyer();
     else if (a === 'webQPoser') { const s = seqCourante(); if (!s) return; Object.assign(QM, { mode: 'poser', seq: seqText(s) || s.label, id: '', texte: '', pour: { MES: false, DECO: false }, avant: '', err: '' }); dessinerModal(); }
     else if (a === 'webQRep') { const q = questions().find(x => x.id === b.dataset.id); if (!q) return; Object.assign(QM, { mode: 'repondre', seq: q.seq, id: q.id, texte: q.reponse || '', avant: q.reponse || '', err: '' }); dessinerModal(); }
-    else if (a === 'webQClose') { if (!QM.busy) fermerModal(); }
     else if (a === 'webQEnvoyer') qEnvoyer();
     else if (a === 'webQF') { QF[b.dataset.k] = b.dataset.val; const A = W.app; if (A) A.render(); }
     else if (a === 'webInfoEdit') infoOuvrir();
@@ -1454,8 +1712,6 @@
     else if (a === 'webInfoDel') { INFO.lignes.splice(+b.dataset.i, 1); rerender(); }
     else if (a === 'webInfoSave') infoEnregistrer();
   });
-  // une autre séquence ouverte : le mode Modifier se ferme (rien n'a été envoyé)
-  window.addEventListener('hashchange', () => { if (MOD && !(seqCourante() && seqCourante().id === MOD.seq)) MOD = null; });
 
   // =====================================================================================
   // Jalon 4b
@@ -1574,7 +1830,6 @@
     const s = hash ? seqsAvecLigne().find(x => x.hash === hash) || null : null;
     Object.assign(CM, { open: true, s, seqTxt: s ? seqText(s) || s.label : '', col: '', texte: '', actuel: null, busy: false, err: '' });
     dessinerCrayon();
-    setTimeout(() => { const t = document.getElementById(s ? 'crCol' : 'crSeq'); if (t) t.focus(); }, 30);
   }
   function choisirSeq(t) {
     const v = normSeq(t), s = v ? seqsAvecLigne().find(x => normSeq(seqText(x) || x.label) === v) || null : null;
@@ -1590,21 +1845,22 @@
     const actuel = !s || !c ? '' : CM.actuel != null ? CM.actuel : String(s.cells[c.key] || '');
     const dis = CM.busy ? ' disabled' : '', admin = estAdmin();
     const saisie = c && estSugg(c) ? `<input id="crTexte" list="sg-${esc(c.key)}" value="${esc(CM.texte)}" autocomplete="off"${dis}>${datalist(c)}` : `<textarea id="crTexte" rows="4"${dis}>${esc(CM.texte)}</textarea>`;
-    modal(`<div class="wmhead"><div><b>${admin ? 'Modifier une cellule' : 'Demander une modification'}</b><span class="hint">${s ? `Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}` : 'Choisis la séquence et la colonne'}</span></div><button class="wmx" type="button" data-act="webCrClose" aria-label="Fermer">×</button></div>
-      <label class="pl"><span class="label">Séquence</span><input id="crSeq" list="crSeqs" value="${esc(CM.seqTxt)}" placeholder="N° de séquence" autocomplete="off" inputmode="text"${dis}><datalist id="crSeqs">${seqsAvecLigne().map(x => `<option value="${esc(seqText(x) || x.label)}">${esc(x.decor || '')}</option>`).join('')}</datalist></label>
+    const lie = (vide, plus) => CM.err ? ` aria-describedby="crErr"${vide ? ' aria-invalid="true"' : ''}` : plus ? ` aria-describedby="${plus}"` : '';
+    modal(`${fenTete(admin ? 'Modifier une cellule' : 'Demander une modification', s ? `Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}` : 'Choisis la séquence et la colonne', 'webCrClose')}
+      <label class="pl"><span class="label">Séquence</span><input id="crSeq"${lie(!s, CM.seqTxt && !s ? 'crSeqKo' : '')} list="crSeqs" value="${esc(CM.seqTxt)}" placeholder="N° de séquence" autocomplete="off" inputmode="text"${dis}><datalist id="crSeqs">${seqsAvecLigne().map(x => `<option value="${esc(seqText(x) || x.label)}">${esc(x.decor || '')}</option>`).join('')}</datalist></label>
       ${CM.seqTxt && !s ? `<p class="hint" id="crSeqKo" style="margin:0">Aucune séquence « ${esc(CM.seqTxt)} » dans le dépouillement.</p>` : ''}
-      <label class="pl"><span class="label">Colonne</span><select id="crCol"${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+      <label class="pl"><span class="label">Colonne</span><select id="crCol"${lie(!!s && !c)}${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       ${c && s ? `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>
       <label class="pl"><span class="label">Nouveau texte</span>${saisie}</label>${alerteHTML(c, CM.texte, 'id="crWarn"')}` : ''}
       <p class="hint">${admin ? 'Tu es administrateur : le changement est effectif immédiatement.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS : elle ne se modifie pas.'}</p>
       ${CM.err ? `<p class="log err" id="crErr">${esc(CM.err)}</p>` : ''}
-      <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`);
+      <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`, s ? '#crCol' : '#crSeq');
   }
   async function crayonEnvoyer() {
     const s = CM.s, c = modCols().find(x => x.key === CM.col);
     if (CM.busy) return;
-    if (!s) { CM.err = 'Choisis la séquence (son numéro).'; return dessinerCrayon(); }
-    if (!c) { CM.err = 'Choisis la colonne à modifier.'; return dessinerCrayon(); }
+    if (!s) { CM.err = 'Choisis la séquence (son numéro).'; dessinerCrayon(); document.getElementById('crSeq').focus(); return; }
+    if (!c) { CM.err = 'Choisis la colonne à modifier.'; dessinerCrayon(); document.getElementById('crCol').focus(); return; }
     const actuel = CM.actuel != null ? CM.actuel : String(s.cells[c.key] || ''), texte = nettoyer(CM.texte);
     if (texte === nettoyer(actuel)) { CM.err = 'Le nouveau texte est identique à celui d’aujourd’hui.'; return dessinerCrayon(); }
     CM.busy = true; CM.err = ''; dessinerCrayon();
@@ -1614,14 +1870,14 @@
       const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte }));
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      CM.busy = false; CM.open = false; CM.s = null; modal(''); renderMsg();
-      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(c.name)} · noté dans le journal`); }
+      CM.busy = false; fermerModal(); renderMsg();
+      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Écrit dans le dépouillement</b> · Séq. ${esc(seq)} · ${esc(c.name)} · noté dans l’historique`); }
       else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
     } catch (e) {
       revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
       CM.busy = false;
-      if (refusal(e)) { CM.open = false; CM.s = null; modal(''); return; }
-      CM.err = e.message;
+      const expire = refusal(e); if (expire && !W.payload) return;
+      CM.err = expire ? 'Ta connexion a expiré. Copie ton texte, puis reconnecte-toi.' : e.message;
       if (e.code === 'CONFLIT' && e.rep && e.rep.actuel != null) { CM.actuel = e.rep.actuel; CM.err += ' Le texte d’aujourd’hui est mis à jour ; ta saisie est gardée.'; }
       dessinerCrayon();
     }
@@ -2411,7 +2667,7 @@
     const b = e.target.closest('[data-act^="webCr"],[data-act^="webEm"],[data-act^="webXl"],[data-act="webFicheInt"]'); if (!b) return;
     const a = b.dataset.act;
     if (a === 'webCrayon') { e.preventDefault(); e.stopPropagation(); crayonOuvrir(b.dataset.h); }
-    else if (a === 'webCrClose') { if (!CM.busy) { CM.open = false; CM.s = null; modal(''); } }
+    else if (a === 'webCrClose') quitterFenetre();
     else if (a === 'webCrEnvoyer') crayonEnvoyer();
     else if (a === 'webEmSave') emailsEnregistrer();
     else if (a === 'webEmCancel') { EM.form = null; rerender(); }
@@ -2420,7 +2676,6 @@
     else if (a === 'webXlCancel') { XL.analyse = null; XL.err = ''; rerenderXl(); }
     else if (a === 'webFicheInt') ouvrirFiche(b.dataset.id);
   }, true);
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && CM.open && !CM.busy) { CM.open = false; CM.s = null; modal(''); } });
 
   // ---------- app installable (icône sur l'écran d'accueil) ----------
   if ('serviceWorker' in navigator && location.protocol === 'https:') { try { navigator.serviceWorker.register('sw.js?v=' + APPV).catch(() => {}); } catch (e) {} }
