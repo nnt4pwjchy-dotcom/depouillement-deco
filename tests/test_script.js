@@ -28,6 +28,7 @@ const p2 = n => String(n).padStart(2, '0');
 const affiche = x => x instanceof Date ? p2(x.getDate()) + '/' + p2(x.getMonth() + 1) + '/' + x.getFullYear() + ' ' + p2(x.getHours()) + ':' + p2(x.getMinutes()) + ':' + p2(x.getSeconds())
   : typeof x === 'string' && x[0] === "'" ? x.slice(1) : String(x == null ? '' : x);
 const BGDEP = {};
+const MAXCOLS = {};   // colonnes de l'onglet, vides comprises (26 par défaut, comme un Sheet neuf)
 const APPELS = { insert: 0, del: 0, flush: 0 };   // version 15 : l'import écrit par blocs
 const MERGES = [];   // cellules fusionnées de DEPOUILLEMENT [ligne, colonne, lignes, colonnes] (1 = première)    // couleurs posées par le script sur DEPOUILLEMENT ("ligne:colonne" -> null = effacée)
 function sheet(n) {
@@ -45,9 +46,15 @@ function sheet(n) {
       setValue: x => setCell(r0, c0, x),
       clearContent: () => { for (let r = 0; r < (nr || 1); r++) for (let c = 0; c < (nc || 1); c++) if (v()[r0 - 1 + r]) setCell(r0 + r, c0 + c, ''); },
       setValues: vals => vals.forEach((row, i) => row.forEach((x, j) => setCell(r0 + i, c0 + j, x))),
-      setBackground: col => { for (let c = 0; c < (nc || 1); c++) BGDEP[n + ':' + r0 + ':' + (c0 + c)] = col; },
+      setBackground: col => { for (let r = 0; r < (nr || 1); r++) for (let c = 0; c < (nc || 1); c++) BGDEP[n + ':' + (r0 + r) + ':' + (c0 + c)] = col; },
+      setWrap: () => {}, copyTo: (cible, o) => { APPELS.format = (APPELS.format || 0) + (o && o.formatOnly ? 1 : 0); },
     }),
+    // comme Google : dernière ligne et dernière colonne remplies ; l'onglet a des lignes et des colonnes vides après elles
     getLastRow: () => v().length,
+    getLastColumn: () => v().reduce((m, r) => { let k = r.length; while (k && affiche(r[k - 1]) === '') k--; return Math.max(m, k); }, 0),
+    getMaxRows: () => Math.max(v().length, 1000), getMaxColumns: () => Math.max(w(), MAXCOLS[n] || 26),
+    insertColumnsAfter: (c, k) => { APPELS.colonnes = (APPELS.colonnes || 0) + k; MAXCOLS[n] = Math.max(w(), MAXCOLS[n] || 26) + k; v().forEach(r => { if (r.length > c) r.splice(c, 0, ...Array(k).fill('')); }); },
+    deleteColumn: c => { v().forEach(r => { if (r.length >= c) r.splice(c - 1, 1); }); },
     appendRow: row => { v().push(row.slice()); },
     deleteRow: r => { APPELS.del++; v().splice(r - 1, 1); },
     insertRowAfter: r => { APPELS.insert++; v().splice(r, 0, Array(w()).fill('')); },
@@ -79,11 +86,17 @@ function fApi(f) {
     createFile: (n, content, mime) => typeof n === 'object' ? dApi(file(n.name, n.mime, f, n.bytes)) : dApi(file(n, mime, f, Buffer.from(content, 'utf8'))),
   };
 }
+const personne = email => ({ getEmail: () => email });
+const folderById = id => allFolders().find(x => x.id === id);
 function dApi(d) {
   return {
     getId: () => d.id, getName: () => d.name, getMimeType: () => d.mime, getSize: () => d.bytes.length, getUrl: () => 'https://drive.test/file/' + d.id,
     getLastUpdated: () => new Date(d.updated), isTrashed: () => d.trashed, setTrashed: v => { d.trashed = v; },
     getParents: () => it([fApi(d.parent)]),
+    // version 18 : partage du fichier (qui peut l'ouvrir) et copie complète du Sheet
+    getOwner: () => personne(d.proprietaire || 'admin@test.fr'), getEditors: () => (d.editeurs || []).map(personne), getViewers: () => (d.lecteurs || []).map(personne),
+    getSharingAccess: () => d.lien ? 'ANYONE_WITH_LINK' : 'PRIVATE',
+    makeCopy: (nom, dossier) => { const c = folderById(dossier.getId()); return dApi(file(nom, d.mime, c, d.bytes, Date.now())); },
     getBlob: () => ({ getBytes: () => Array.from(d.bytes), getDataAsString: () => d.bytes.toString('utf8') }),
   };
 }
@@ -155,7 +168,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version v15', r.ok === true && /^v15/.test(r.version));
+test('doGet répond avec la version v18', r.ok === true && /^v18/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -264,10 +277,12 @@ test('personnes : liste lue par l’admin, telle qu’écrite (rôle illisible s
   && r.personnes[0].email === 'admin@test.fr' && r.personnes[0].role === 'administrateur' && r.personnes[0].nom === 'Admin'
   && r.personnes[3].role === '' && r.personnes[3].roleEcrit === 'chef' && r.personnes[4].role === '' && r.personnes[4].roleEcrit === 'lecteur');
 const J0 = SHEETS.JOURNAL.length;
+const util = i => (SHEETS.UTILISATEURS[i] || []).map(affiche), users = () => SHEETS.UTILISATEURS.map(l => l.map(affiche));   // version 18 : les textes sont écrits avec l'apostrophe (texte forcé)
+const jl = i => (SHEETS.JOURNAL[i < 0 ? SHEETS.JOURNAL.length + i : i] || []).map(affiche);
 r = post({ action: 'ajouterPersonne', idToken: 'admin', email: ' Nouvelle@Test.fr ', role: 'Administrateur', nom: 'Nouvelle' });
 test('ajouter : un 2e administrateur nommé depuis l’app', r.ok && r.fait === 'ajouter' && r.personnes.some(p => p.email === 'nouvelle@test.fr' && p.role === 'administrateur' && p.nom === 'Nouvelle'));
-test('ajouter : écrit dans UTILISATEURS (adresse en minuscules, note « ajouté par »)', SHEETS.UTILISATEURS.some(l => l[0] === 'nouvelle@test.fr' && l[1] === 'administrateur' && /admin@test\.fr/.test(l[3])));
-test('ajouter : noté dans JOURNAL', SHEETS.JOURNAL.length === J0 + 1 && SHEETS.JOURNAL[J0][1] === 'admin@test.fr' && SHEETS.JOURNAL[J0][2] === 'personne ajoutée' && SHEETS.JOURNAL[J0][3] === 'UTILISATEURS');
+test('ajouter : écrit dans UTILISATEURS (adresse en minuscules, note « ajouté par »)', users().some(l => l[0] === 'nouvelle@test.fr' && l[1] === 'administrateur' && /admin@test\.fr/.test(l[3])));
+test('ajouter : noté dans JOURNAL', SHEETS.JOURNAL.length === J0 + 1 && jl(J0)[1] === 'admin@test.fr' && jl(J0)[2] === 'personne ajoutée' && jl(J0)[3] === 'UTILISATEURS');
 r = post({ action: 'projet', idToken: 'nouvelle' });
 test('le nouvel administrateur est reconnu tout de suite', r.ok && r.role === 'administrateur');
 r = post({ action: 'ajouterPersonne', idToken: 'admin', email: 'nouvelle@test.fr', role: 'contributeur' });
@@ -278,16 +293,16 @@ for (const [e, ro, nom] of [['pas-une-adresse', 'contributeur', 'adresse invalid
   test('ajouter : ' + nom + ' refusé', !r.ok && r.code === 'INVALIDE');
 }
 r = post({ action: 'ajouterPersonne', idToken: 'admin', email: 'formule@test.fr', role: 'contributeur', nom: '=IMPORTXML("x")' });
-test('ajouter : un nom commençant par = n’est jamais une formule', SHEETS.UTILISATEURS.some(l => l[0] === 'formule@test.fr' && l[2] === "'=IMPORTXML(\"x\")"));
+test('ajouter : un nom commençant par = n’est jamais une formule', SHEETS.UTILISATEURS.some(l => affiche(l[0]) === 'formule@test.fr' && l[2] === "'=IMPORTXML(\"x\")"));
 post({ action: 'retirerPersonne', idToken: 'admin', email: 'formule@test.fr' });
 r = post({ action: 'modifierPersonne', idToken: 'admin', email: 'lect@test.fr', role: 'contributeur', nom: 'Lecteur Fictif' });
-test('modifier : rôle et nom changés, deux lignes de JOURNAL', r.ok && SHEETS.UTILISATEURS[2][1] === 'contributeur' && SHEETS.UTILISATEURS[2][2] === 'Lecteur Fictif'
-  && SHEETS.JOURNAL.slice(-2).map(l => l[2]).join() === 'rôle modifié,nom modifié' && SHEETS.JOURNAL.slice(-2)[0][6] === 'Contributeur');
+test('modifier : rôle et nom changés, deux lignes de JOURNAL', r.ok && util(2)[1] === 'contributeur' && util(2)[2] === 'Lecteur Fictif'
+  && [jl(-2)[2], jl(-1)[2]].join() === 'rôle modifié,nom modifié' && jl(-2)[6] === 'Contributeur');
 r = post({ action: 'moi', idToken: 'lect' });
 test('modifier : le nouveau rôle s’applique à l’appel suivant', r.role === 'contributeur' && r.droits.includes('proposerCellule'));
 post({ action: 'modifierPersonne', idToken: 'admin', email: 'lect@test.fr', role: 'contributeur' });
 r = post({ action: 'modifierPersonne', idToken: 'admin', email: 'bizarre@test.fr', role: 'contributeur' });
-test('modifier : un rôle illisible (« chef ») corrigé depuis l’app', r.ok && SHEETS.UTILISATEURS[4][1] === 'contributeur' && post({ action: 'moi', idToken: 'bizarre' }).role === 'contributeur');
+test('modifier : un rôle illisible (« chef ») corrigé depuis l’app', r.ok && util(4)[1] === 'contributeur' && post({ action: 'moi', idToken: 'bizarre' }).role === 'contributeur');
 r = post({ action: 'modifierPersonne', idToken: 'admin', email: 'absent@test.fr', role: 'contributeur' });
 test('modifier : adresse absente refusée', !r.ok && r.code === 'INTROUVABLE');
 r = post({ action: 'modifierPersonne', idToken: 'nouvelle', email: 'admin@test.fr', role: 'contributeur' });
@@ -308,7 +323,7 @@ test('dernier administrateur : ne peut pas être retiré', !r.ok && r.code === '
 ctx.Session.getEffectiveUser = () => ({ getEmail: () => 'admin@test.fr' });
 const n0 = SHEETS.UTILISATEURS.length;
 r = post({ action: 'retirerPersonne', idToken: 'admin', email: 'NOUVELLE@test.fr' });
-test('retirer : ligne supprimée, notée dans JOURNAL', r.ok && SHEETS.UTILISATEURS.length === n0 - 1 && !SHEETS.UTILISATEURS.some(l => l[0] === 'nouvelle@test.fr') && SHEETS.JOURNAL[SHEETS.JOURNAL.length - 1][2] === 'personne retirée');
+test('retirer : ligne supprimée, notée dans JOURNAL', r.ok && SHEETS.UTILISATEURS.length === n0 - 1 && !users().some(l => l[0] === 'nouvelle@test.fr') && jl(-1)[2] === 'personne retirée');
 r = post({ action: 'projet', idToken: 'nouvelle' });
 test('retirer : la personne retirée est refusée', !r.ok && r.code === 'NON_AUTORISE');
 r = post({ action: 'retirerPersonne', idToken: 'admin', email: 'nouvelle@test.fr' });
@@ -345,6 +360,8 @@ test('proposer : séquence absente du Sheet → conflit', !r.ok && r.code === 'C
 r = prop('contrib', { seq: '1', ligne: lig('1'), colonne: 'COLONNE INVENTEE', avant: '', texte: 'X' });
 test('proposer : colonne absente → conflit', !r.ok && r.code === 'CONFLIT');
 r = post({ action: 'projet', idToken: 'lect' });
+test('version 18 · projet : un contributeur ne reçoit que ses propres propositions en attente', r.ok && r.attente.length === 0);
+r = post({ action: 'projet', idToken: 'contrib' });
 test('projet : propositions en attente envoyées à part (empreinte inchangée)', r.ok && r.attente.length === 1 && r.empreinte === post({ action: 'projet', idToken: 'lect' }).empreinte);
 r = post({ action: 'propositions', idToken: 'lect' });
 test('propositions : refusé à un contributeur', !r.ok && r.code === 'REFUSE');
@@ -447,7 +464,7 @@ test('journal : lu par un administrateur, le plus récent d’abord, écriture a
 r = post({ action: 'annuler', idToken: 'contrib', n: eQ.n, seqColonne: 'SEQUENCE' });
 test('annuler : refusé à un contributeur', !r.ok && r.code === 'REFUSE');
 r = post({ action: 'annuler', idToken: 'admin', n: eQ.n, seqColonne: 'SEQUENCE' });
-test('annuler : l’admin remet le texte d’avant, noté dans JOURNAL', r.ok && cel('2', 'QUESTIONS MES') === 'Quel modèle de téléphone ?' && (j => j.ACTION === 'annulation' && j.SOUMISSION === 'J' + eQ.n)(jrn()[jrn().length - 1]));
+test('annuler : l’admin remet le texte d’avant, noté dans JOURNAL', r.ok && cel('2', 'QUESTIONS MES') === 'Quel modèle de téléphone ?' && (j => j.ACTION === 'annulation' && /^E\d/.test(eQ.id) && j.SOUMISSION === eQ.id)(jrn()[jrn().length - 1]));
 test('vitesse : l’annulation renvoie la cellule remise', r.cellule && r.cellule.ligne === lig('2') && r.cellule.texte === 'Quel modèle de téléphone ?');
 test('annuler : l’écriture annulée n’est plus annulable', !r.journal.find(e => e.n === eQ.n).annulable && r.journal.find(e => e.n === eQ.n).annulePar === 'admin@test.fr');
 r = post({ action: 'annuler', idToken: 'admin', n: eQ.n, seqColonne: 'SEQUENCE' });
@@ -566,17 +583,29 @@ r = post({ action: 'prendrePhoto', idToken: 'contrib' });
 test('photo : refusée à un contributeur', !r.ok && r.code === 'REFUSE');
 r = post({ action: 'prendrePhoto', idToken: 'admin' });
 const VERS = ROOT.folders.find(f => f.name === 'VERSIONS');
-test('photo : prise par un admin dans VERSIONS à côté du Sheet', r.ok && r.photo.prise && VERS && VERS.files.length === 1 && r.photos.length === 1);
+const photos = () => VERS.files.filter(f => /^depouillement-/.test(f.name)), copies = () => VERS.files.filter(f => !f.trashed && /^Copie complète /.test(f.name));
+test('photo : prise par un admin dans VERSIONS à côté du Sheet', r.ok && r.photo.prise && VERS && photos().length === 1 && r.photos.length === 1);
 ctx.photoQuotidienne();
-test('photo quotidienne : rien de nouveau si le dépouillement n’a pas changé', VERS.files.length === 1);
+test('photo quotidienne : rien de nouveau si le dépouillement n’a pas changé', photos().length === 1);
+test('version 18 · photo quotidienne : le Sheet entier est copié dans VERSIONS (tous les onglets)', copies().length === 1 && copies()[0].mime === 'application/vnd.google-apps.spreadsheet' && /^Copie complète \d{4}-\d\d-\d\d · TEST Jalon 1$/.test(copies()[0].name));
 SHEETS.DEPOUILLEMENT[1][ci('NOTES')] = 'Changé pour la photo.';
 VERS.files[0].name = VERS.files[0].name.replace(/\d{4}-(\d{2})-(\d{2})/, '2026-01-01');
 ctx.photoQuotidienne();
-test('photo quotidienne : nouvelle photo quand le dépouillement change', VERS.files.length === 2);
+test('photo quotidienne : nouvelle photo quand le dépouillement change', photos().length === 2);
+test('version 18 · copie complète : pas une deuxième dans la même semaine', copies().length === 1);
+{ // huit copies plus anciennes : la neuvième est faite au bout d'une semaine, la plus ancienne part à la corbeille
+  const jourAvant = n => { const d = new Date(Date.now() - n * 86400000); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); };
+  copies()[0].name = 'Copie complète ' + jourAvant(7) + ' · TEST Jalon 1';
+  for (let k = 2; k <= 8; k++) file('Copie complète ' + jourAvant(7 * k) + ' · TEST Jalon 1', 'application/vnd.google-apps.spreadsheet', VERS, Buffer.from(''));
+  ctx.photoQuotidienne();
+  test('version 18 · copie complète : une par semaine, les 8 dernières gardées', copies().length === 8 && copies().some(f => f.name.includes(jourAvant(0))) && !copies().some(f => f.name.includes(jourAvant(56))));
+}
 r = post({ action: 'projet', idToken: 'lect' });
 test('projet : liste des photos, la plus récente d’abord', r.photos.length === 2 && r.photos[0].nom > r.photos[1].nom);
 const ph = post({ action: 'photo', idToken: 'lect', id: r.photos[1].id });
 test('photo : relue par un contributeur (texte affiché + couleurs)', ph.ok && (j => j.dep.valeurs[0][0] === 'SEQUENCE' && j.dep.valeurs[1][ci('NOTES')] === '' && Object.keys(j.dep.fonds).length > 0)(JSON.parse(ph.json)));
+r = post({ action: 'photo', idToken: 'lect', id: copies()[0].id });
+test('version 18 · photo : la copie complète du Sheet ne se lit pas par l’app', !r.ok && r.code === 'INTROUVABLE');
 r = post({ action: 'photo', idToken: 'lect', id: PDFS[1].id });
 test('photo : un fichier hors du dossier VERSIONS est refusé', !r.ok && r.code === 'INTROUVABLE');
 SHEETS.DEPOUILLEMENT[1][ci('NOTES')] = '';
@@ -717,7 +746,7 @@ r = post({ action: 'mesEmails', idToken: 'lect', alertes: 'concerne', recap: tru
 test('4b · Mes e-mails : un contributeur peut activer récap et alertes', r.ok && r.emails.alertes === 'concerne' && r.emails.recap === true);
 r = post({ action: 'poserQuestion', idToken: 'lect', seq: '201', question: 'Quelle marque de pied de biche ?', pour: ['DECO'] });
 const Q4 = r.id;
-test('4b · question : adresse de la personne gardée (colonne EMAIL)', r.ok && SHEETS.QUESTIONS.find(l => l[0] === Q4)[SHEETS.QUESTIONS[0].indexOf('EMAIL')] === 'lect@test.fr');
+test('4b · question : adresse de la personne gardée (colonne EMAIL)', r.ok && affiche(SHEETS.QUESTIONS.find(l => affiche(l[0]) === Q4)[SHEETS.QUESTIONS[0].indexOf('EMAIL')]) === 'lect@test.fr');
 MAILS.length = 0;
 r = post({ action: 'repondreQuestion', idToken: 'admin', id: Q4, reponse: 'Aucune marque visible.', avant: '' });
 const mQ = MAILS.find(m => m.to === 'lect@test.fr');
@@ -728,7 +757,7 @@ test('4b · journal : la réponse est annulable', eR && eR.annulable);
 r = post({ action: 'annuler', idToken: 'contrib', n: eR.n });
 test('4b · annuler une réponse : refusé à un contributeur', !r.ok && r.code === 'REFUSE');
 r = post({ action: 'annuler', idToken: 'admin', n: eR.n });
-const lQ4 = () => SHEETS.QUESTIONS.find(l => l[0] === Q4);
+const lQ4 = () => SHEETS.QUESTIONS.find(l => affiche(l[0]) === Q4);
 test('4b · annuler une réponse : question de nouveau ouverte (réponse et « répondu par » effacés)', r.ok && Array.isArray(r.questions) && affiche(lQ4()[6]) === '' && affiche(lQ4()[7]) === '' && jrn()[jrn().length - 1].ACTION === 'annulation');
 // annuler une question posée : retirée si personne n'y a répondu
 let eP = post({ action: 'journal', idToken: 'admin' }).journal.find(e => e.action === 'question posée' && e.donnees.question === Q4);
@@ -739,7 +768,7 @@ const Q5 = r.id;
 post({ action: 'repondreQuestion', idToken: 'admin', id: Q5, reponse: 'Oui.', avant: '' });
 eP = post({ action: 'journal', idToken: 'admin' }).journal.find(e => e.action === 'question posée' && e.donnees.question === Q5);
 r = post({ action: 'annuler', idToken: 'admin', n: eP.n });
-test('4b · annuler une question qui a déjà une réponse : conflit, rien retiré', !r.ok && r.code === 'CONFLIT' && SHEETS.QUESTIONS.some(l => l[0] === Q5));
+test('4b · annuler une question qui a déjà une réponse : conflit, rien retiré', !r.ok && r.code === 'CONFLIT' && SHEETS.QUESTIONS.some(l => affiche(l[0]) === Q5));
 // annuler un champ de fiche décor
 const eF = post({ action: 'journal', idToken: 'admin' }).journal.find(e => e.action === 'fiche décor' && e.colonne === 'PARKING');   // la plus récente : Parking public → Rue, côté pair
 test('4b · journal : un champ de fiche décor est annulable', eF && eF.annulable);
@@ -770,7 +799,8 @@ MAILS.length = 0;
 r = post({ action: 'accepterAcces', idToken: 'admin', email: 'inconnu@test.fr', role: 'contributeur', nom: 'Camille' });
 const INV = MAILS.find(m => m.to === 'inconnu@test.fr');
 test('4b · accepter : ajouté avec le rôle choisi, demande « acceptée », plus en attente', r.ok && r.personnes.some(p => p.email === 'inconnu@test.fr' && p.role === 'contributeur') && affiche(SHEETS.DEMANDES[1][3]) === 'acceptée' && r.demandes.length === 0);
-test('4b · invitation : envoyée, « Bonjour Camille », nomme l’admin, Plan de tournage, sans le rôle', r.invitation === 'envoyée' && INV && /^Bonjour Camille,/.test(INV.corps) && /Admin t’a ajouté/.test(INV.corps) && /Plan de tournage/.test(INV.corps) && !/d’après les FDS/.test(INV.corps) && !/lecteur|contribut|administrat/i.test(INV.corps));
+test('4b · invitation : envoyée, « Bonjour Camille », nomme l’admin, sans le rôle', r.invitation === 'envoyée' && INV && /^Bonjour Camille,/.test(INV.corps) && /Admin t’a ajouté/.test(INV.corps) && !/lecteur|contribut|administrat/i.test(INV.corps));
+test('version 18 · invitation : les 5 onglets de l’app, dans l’ordre du menu', INV && (INV.corps.match(/^- ([^ ]+) :/gm) || []).join() === '- Dépouillement :,- Décors :,- Questions :,- Tournage :,- Projet :', INV && INV.corps);
 post({ action: 'retirerPersonne', idToken: 'admin', email: 'inconnu@test.fr' });
 post({ action: 'demanderAcces', idToken: 'nouvelle' });
 r = post({ action: 'refuserAcces', idToken: 'admin', email: 'nouvelle@test.fr' });
@@ -838,7 +868,7 @@ r = post({ action: 'proposer', idToken: 'admin', type: 'ajout', seqColonne: 'SEQ
 let eJ = jEntree('séquence ajoutée', e => e.seq === '4 C');
 test('4b+ · séquence ajoutée : annulable depuis le journal', r.ok && lig('4 C') === lig('4 B') + 1 && eJ && eJ.annulable);
 r = post({ action: 'annuler', idToken: 'admin', n: eJ.n, seqColonne: 'SEQUENCE' });
-test('4b+ · annuler un ajout : la ligne est retirée, noté dans JOURNAL', r.ok && !lig('4 C') && SHEETS.DEPOUILLEMENT.length === nLignes0 && (j => j.ACTION === 'annulation' && j.SOUMISSION === 'J' + eJ.n && j.APRES === '(séquence retirée)')(jrn()[jrn().length - 1]));
+test('4b+ · annuler un ajout : la ligne est retirée, noté dans JOURNAL', r.ok && !lig('4 C') && SHEETS.DEPOUILLEMENT.length === nLignes0 && (j => j.ACTION === 'annulation' && j.SOUMISSION === eJ.id && j.APRES === '(séquence retirée)')(jrn()[jrn().length - 1]));
 r = post({ action: 'proposer', idToken: 'admin', type: 'ajout', seqColonne: 'SEQUENCE', apres: '4 B', apresLigne: lig('4 B'), valeurs: { SEQUENCE: '4 D', DECOR: 'GARAGE' } });
 eJ = jEntree('séquence ajoutée', e => e.seq === '4 D');
 SHEETS.DEPOUILLEMENT[lig('4 D') - 1][ci('ACCESSOIRES')] = 'Clés.';
@@ -851,11 +881,11 @@ const l302 = lig('302'), avant302 = SHEETS.DEPOUILLEMENT[l302 - 1].map(affiche),
 const fonds302 = Array.from({ length: H.length }, (_, c) => BG[(l302 - 1) + ':' + c] || '#ffffff');
 r = post({ action: 'proposer', idToken: 'admin', type: 'suppression', seqColonne: 'SEQUENCE', seq: '302', ligne: l302 });
 eJ = jEntree('séquence supprimée', e => e.seq === '302');
-test('4b+ · séquence supprimée : annulable (ligne et couleurs gardées dans JOURNAL)', r.ok && !lig('302') && eJ && eJ.annulable && eJ.donnees.ligne.length >= 10 && eJ.donnees.fonds.length > 0);
+test('4b+ · séquence supprimée : annulable (ligne et couleurs gardées dans JOURNAL)', r.ok && !lig('302') && eJ && eJ.annulable && eJ.donnees.cols.some(c => c.c === 'DECOR' && c.i === ci('DECOR') && c.t === avant302[ci('DECOR')]) && eJ.donnees.dessus === dessus302);
 SHEETS.DEPOUILLEMENT.splice(1, 0, SHEETS.DEPOUILLEMENT[1].map(() => '')); SHEETS.DEPOUILLEMENT[1][0] = '0';   // une ligne ajoutée plus haut entre-temps
 r = post({ action: 'annuler', idToken: 'admin', n: eJ.n, seqColonne: 'SEQUENCE' });
 test('4b+ · annuler une suppression : la ligne revient sous sa voisine d’avant, mêmes textes', r.ok && lig('302') === lig(dessus302) + 1 && JSON.stringify(SHEETS.DEPOUILLEMENT[lig('302') - 1].map(affiche).slice(0, avant302.length)) === JSON.stringify(avant302), [lig('302'), lig(dessus302)]);
-test('4b+ · annuler une suppression : couleurs remises', fonds302.every((c, j) => BGDEP['DEPOUILLEMENT:' + lig('302') + ':' + (j + 1)] === c));
+test('4b+ · annuler une suppression : couleurs remises', fonds302.every((c, j) => (BGDEP['DEPOUILLEMENT:' + lig('302') + ':' + (j + 1)] || '#ffffff') === c));
 SHEETS.DEPOUILLEMENT.splice(1, 1);
 r = post({ action: 'proposer', idToken: 'admin', type: 'suppression', seqColonne: 'SEQUENCE', seq: '302', ligne: lig('302') });
 eJ = jEntree('séquence supprimée', e => e.seq === '302' && !e.annulePar);
@@ -924,7 +954,7 @@ r = post({ action: 'projet', idToken: 'contrib' });
 test('v14 · Drive : la liste arrive avec le dépouillement (menu instantané)', r.ok && r.drive && r.drive.dossiers.length === ROOT.folders.length);
 // heure du récap et décors suivis
 r = post({ action: 'mesEmails', idToken: 'contrib', heure: 6, decors: ['Garage', ' commissariat ', 'GARAGE'], alertes: 'concerne', recap: true });
-const ligC = SHEETS.UTILISATEURS.find(l => String(l[0]).trim() === 'contrib@test.fr');
+const ligC = users().find(l => l[0].trim() === 'contrib@test.fr');
 test('v14 · Mes e-mails : heure et décors suivis écrits (colonnes HEURE RECAP, DECORS SUIVIS, sans doublon)', r.ok && r.emails.heure === 6 && r.emails.decors.join('|') === 'Garage|commissariat'
   && SHEETS.UTILISATEURS[0][6] === 'HEURE RECAP' && SHEETS.UTILISATEURS[0][7] === 'DECORS SUIVIS' && ligC[6] === '6 h' && ligC[7] === 'Garage\ncommissariat');
 r = post({ action: 'mesEmails', idToken: 'contrib', heure: 24 });
@@ -946,10 +976,25 @@ const T1 = [['Liste déco de Jacky', '', ''], ['N°', 'Lieu du décor', 'Accesso
 const T1ID = 'S' + 'z'.repeat(24);
 AUTRES[T1ID] = { 'Feuille 1': T1, 'Archive': [['vieux']] };
 all().push({ id: T1ID, name: 'Tableau Jacky', mime: 'application/vnd.google-apps.spreadsheet', parent: ROOT, bytes: Buffer.from(''), trashed: false });
-const allAvant = all; ctx.DriveApp.getFileById = id => { const d = all().concat(id === T1ID ? [{ id: T1ID, name: 'Tableau Jacky', mime: 'application/vnd.google-apps.spreadsheet', parent: ROOT, bytes: Buffer.from(''), trashed: false }] : []).find(x => x.id === id); if (!d) throw new Error('introuvable'); return dApi(d); };
+const JACKY = { id: T1ID, name: 'Tableau Jacky', mime: 'application/vnd.google-apps.spreadsheet', parent: ROOT, bytes: Buffer.from(''), trashed: false };
+ctx.DriveApp.getFileById = id => { const d = all().concat(JACKY).find(x => x.id === id); if (!d) throw new Error('introuvable'); return dApi(d); };
+r = post({ action: 'lireDrive', idToken: 'contrib', lien: 'https://docs.google.com/spreadsheets/d/' + T1ID + '/edit#gid=0' });
+test('version 18 · import depuis Drive : fichier pas partagé avec la personne : refus clair, avec quoi faire', !r.ok && r.code === 'INTROUVABLE' && !r.grille && /contrib@test\.fr/.test(r.message));
+r = post({ action: 'lireDrive', idToken: 'admin', lien: T1ID });
+test('version 18 · import depuis Drive : l’administrateur lit ce que le compte du script peut ouvrir', r.ok && r.grille.length === 5);
+for (const [o, nom] of [[{ proprietaire: 'contrib@test.fr' }, 'son propre fichier'], [{ editeurs: ['Contrib@Test.fr'] }, 'partagé en modification'], [{ lien: true }, 'ouvert à toute personne qui a le lien']]) {
+  Object.assign(JACKY, o);
+  test('version 18 · import depuis Drive : lu par un contributeur (' + nom + ')', post({ action: 'lireDrive', idToken: 'contrib', lien: T1ID }).ok);
+  Object.keys(o).forEach(k => delete JACKY[k]);
+}
+for (const t of ['contrib', 'admin']) {
+  r = post({ action: 'lireDrive', idToken: t, lien: 'https://docs.google.com/spreadsheets/d/' + SHEET_FILE.id + '/edit' });
+  test('version 18 · import depuis Drive : jamais le dépouillement lui-même (' + t + ')', !r.ok && r.code === 'INVALIDE' && !r.grille);
+}
+JACKY.lecteurs = ['contrib@test.fr'];
 r = post({ action: 'lireDrive', idToken: 'contrib', lien: 'https://docs.google.com/spreadsheets/d/' + T1ID + '/edit#gid=0' });
 test('v14 · import depuis Drive : Google Sheet lu par son lien (onglets, texte affiché)', r.ok && r.type === 'sheet' && r.onglets.join() === 'Feuille 1,Archive' && r.grille.length === 5 && r.grille[2][2] === 'Clé à molette, chiffon, bidon.');
-r = post({ action: 'lireDrive', idToken: 'contrib', lien: 'https://drive.google.com/file/d/' + PDFS[0].id + '/view' });
+r = post({ action: 'lireDrive', idToken: 'admin', lien: 'https://drive.google.com/file/d/' + PDFS[0].id + '/view' });
 test('v14 · import depuis Drive : un PDF est refusé', !r.ok && r.code === 'INVALIDE');
 r = post({ action: 'lireDrive', idToken: 'ancien', lien: T1ID });
 test('v14 · import depuis Drive : refusé à un ancien lecteur', !r.ok && r.code === 'NON_AUTORISE');
@@ -984,14 +1029,16 @@ test('v14 · import : cellule remplacée, séquence ajoutée, numéro d’import
 test('v14 · import : une case vide du fichier ne vide jamais une case', affiche(SHEETS.DEPOUILLEMENT[lig('3') - 1][ci('ACCESSOIRES')]) === 'Poubelle.');
 test('v14 · import : case changée depuis l’aperçu = conflit signalé, rien écrit', r.conflits.some(c => /Séq\. 2 · ACCESSOIRES/.test(c)) && affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('ACCESSOIRES')]) === 'Agenda.');
 test('v14 · import : DATE TOURNAGE jamais écrite', r.conflits.some(c => /DATE TOURNAGE/.test(c)));
-test('v14 · import : chaque écriture notée au JOURNAL avec le numéro d’import', SHEETS.JOURNAL.length === nJ + 2 && (h => SHEETS.JOURNAL.slice(nJ).every(l => l[h.indexOf('IMPORT')] === IMPV1))(SHEETS.JOURNAL[0].map(String)));
+test('v14 · import : chaque écriture notée au JOURNAL avec le numéro d’import', SHEETS.JOURNAL.length === nJ + 3 && jrn().slice(nJ - 1).every(l => l.IMPORT === IMPV1));
+test('version 18 · import : une ligne « import d’un tableau » en tête, avec le membre, le fichier et « terminé »', (l => l.ACTION === 'import d’un tableau' && l.APRES === 'Tableau Jacky' && l.SOUMISSION === TB
+  && (d => d.membre === 'contrib@test.fr' && d.prevu === 2 && d.etat === 'terminé')(JSON.parse(l.DONNEES)))(jrn()[nJ - 1]));
 test('v14 · import : le tableau du contributeur passe « validée »', (x => x.STATUT === 'validée' && /2 écritures · import I/.test(x['TEXTE ECRIT']))(soum().find(x => x.ID === TB)));
 test('v14 · correspondance mémorisée pour ce membre (onglet CORRESPONDANCES, colonne non reprise notée)', SHEETS.CORRESPONDANCES && SHEETS.CORRESPONDANCES.length === 5
-  && SHEETS.CORRESPONDANCES.slice(1).some(l => l[0] === 'contrib@test.fr' && l[1] === 'Couleur' && l[2] === '(non reprise)'));
+  && SHEETS.CORRESPONDANCES.slice(1).map(l => l.map(affiche)).some(l => l[0] === 'contrib@test.fr' && l[1] === 'Couleur' && l[2] === '(non reprise)'));
 r = post({ action: 'correspondances', idToken: 'admin' });
 test('v14 · correspondance relue au prochain import du même membre', r.ok && r.correspondances['contrib@test.fr']['ACCESSOIRES (JACKY)'] === 'ACCESSOIRES' && r.correspondances['contrib@test.fr']['N°'] === 'SEQUENCE');
 r = post({ action: 'journal', idToken: 'admin' });
-test('v14 · Historique : écritures de l’import repérées (numéro), annulables', r.ok && r.journal.filter(e => e.import === IMPV1).length === 2 && r.journal.filter(e => e.import === IMPV1).every(e => e.annulable));
+test('v14 · Historique : écritures de l’import repérées (numéro), annulables', r.ok && r.journal.filter(e => e.import === IMPV1 && e.annulable).length === 2 && (i => i && i.n === 2 && i.annulees === 0 && i.fichier === 'Tableau Jacky' && i.membre === 'contrib@test.fr' && i.etat === 'terminé')(r.imports.find(i => i.id === IMPV1)));
 // annuler l'import en un clic
 SHEETS.DEPOUILLEMENT[lig('5') - 1][ci('NOTES')] = '';
 r = post({ action: 'annulerImport', idToken: 'contrib', import: IMPV1, seqColonne: 'SEQUENCE' });
@@ -1004,7 +1051,7 @@ test('v14 · annuler deux fois : rien à annuler', !r.ok && r.code === 'INTROUVA
 r = post({ action: 'importerTableau', idToken: 'admin', fichier: 'Liste.xlsx', membre: 'Jacky (hors app)', seqColonne: 'SEQUENCE', correspondance: [{ fichier: 'Seq', colonne: 'SEQUENCE' }], changements: [
   { type: 'cellule', seq: '201', colonne: 'NOTES', avant: affiche(SHEETS.DEPOUILLEMENT[lig('201') - 1][ci('NOTES')]), texte: 'Note importée.' }] });
 const IMPX2 = r.import;
-test('v14 · import direct par un admin, membre hors de l’app (nom libre)', r.ok && r.ecrits === 1 && SHEETS.CORRESPONDANCES.slice(1).some(l => l[0] === 'jacky (hors app)'));
+test('v14 · import direct par un admin, membre hors de l’app (nom libre)', r.ok && r.ecrits === 1 && SHEETS.CORRESPONDANCES.slice(1).some(l => affiche(l[0]) === 'jacky (hors app)'));
 SHEETS.DEPOUILLEMENT[lig('201') - 1][ci('NOTES')] = 'Retouchée à la main.';
 r = post({ action: 'annulerImport', idToken: 'admin', import: IMPX2, seqColonne: 'SEQUENCE' });
 test('v14 · annuler un import : une case changée depuis est laissée et signalée', r.ok && r.defaits === 0 && r.laisses.length === 1 && affiche(SHEETS.DEPOUILLEMENT[lig('201') - 1][ci('NOTES')]) === 'Retouchée à la main.');
@@ -1024,23 +1071,265 @@ test('v14 · import direct : refusé à un contributeur', !r.ok && r.code === 'R
   Object.assign(APPELS, { insert: 0, del: 0, flush: 0 });
   r = post({ action: 'importerTableau', idToken: 'admin', fichier: 'Gros tableau.xlsx', membre: 'admin@test.fr', seqColonne: 'SEQUENCE', correspondance: [{ fichier: 'N', colonne: 'SEQUENCE' }], changements: ch15 });
   const I15 = r.import;
-  test('v15 · import : 42 séquences ajoutées en 2 insertions (une par bloc), une seule attente de Google', r.ok && r.ajoutees === 42 && APPELS.insert === 2 && APPELS.flush <= 1 && SHEETS.DEPOUILLEMENT.length === avantLignes + 42, [r.ajoutees, APPELS]);
+  test('v15 · import : 42 séquences ajoutées en 2 insertions (une par bloc), écrit par paquets', r.ok && r.ajoutees === 42 && APPELS.insert === 2 && APPELS.flush <= 6 && SHEETS.DEPOUILLEMENT.length === avantLignes + 42, [r.ajoutees, APPELS]);
   test('v15 · import : chaque séquence sous celle qui la précède dans le fichier, contenu juste', lig('10') === lig('3') + 1 && lig('39') === lig('10') + 29 && lig('260') === lig('201') + 1 && lig('271') === lig('260') + 11
     && affiche(SHEETS.DEPOUILLEMENT[lig('25') - 1][ci('DECOR')]) === 'BLOC A 15' && affiche(SHEETS.DEPOUILLEMENT[lig('265') - 1][ci('DECOR')]) === 'BLOC B 5');
   test('v15 · import : séquence déjà présente pas ajoutée (signalée), cellules écrites', r.conflits.some(c => /Séq\. 3 : déjà/.test(c)) && affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('ACCESSOIRES')]) === 'Valise.' && affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('NOTES')]) === 'Note v15.');
-  const j15 = SHEETS.JOURNAL.slice(nJ15), hj = SHEETS.JOURNAL[0].map(String);
-  test('v15 · import : 44 lignes de journal avec le numéro d’import et la bonne ligne', j15.length === 44 && j15.every(l => l[hj.indexOf('IMPORT')] === I15)
-    && j15.filter(l => l[hj.indexOf('ACTION')] === 'séquence ajoutée').every(l => lig(affiche(l[hj.indexOf('SEQUENCE')])) === Number(affiche(l[hj.indexOf('LIGNE')]))));
+  const j15 = jrn().slice(nJ15 - 1);
+  test('v15 · import : 44 lignes de journal (et celle de l’import) avec le numéro d’import et la bonne ligne', j15.length === 45 && j15.every(l => l.IMPORT === I15)
+    && j15.filter(l => l.ACTION === 'séquence ajoutée').every(l => lig(l.SEQUENCE) === Number(l.LIGNE)));
   SHEETS.DEPOUILLEMENT[lig('12') - 1][ci('NOTES')] = 'Retouchée.';
   Object.assign(APPELS, { insert: 0, del: 0, flush: 0 });
   r = post({ action: 'annulerImport', idToken: 'admin', import: I15, seqColonne: 'SEQUENCE' });
-  test('v15 · annuler l’import : lignes retirées par blocs, séquence retouchée laissée', r.ok && r.defaits === 43 && r.laisses.length === 1 && /Séq\. 12/.test(r.laisses[0]) && APPELS.del <= 3 && APPELS.flush <= 1
+  test('v15 · annuler l’import : lignes retirées par blocs, séquence retouchée laissée', r.ok && r.defaits === 43 && r.laisses.length === 1 && /Séq\. 12/.test(r.laisses[0]) && APPELS.del <= 3 && APPELS.flush <= 4
     && SHEETS.DEPOUILLEMENT.length === avantLignes + 1 && lig('12') > 0 && lig('13') === 0 && lig('265') === 0, [r.defaits, r.laisses, APPELS]);
   test('v15 · annuler l’import : cellules remises, annulations notées au journal', affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('ACCESSOIRES')]) !== 'Valise.' && affiche(SHEETS.DEPOUILLEMENT[lig('2') - 1][ci('NOTES')]) !== 'Note v15.'
-    && SHEETS.JOURNAL.slice(nJ15 + 44).filter(l => l[hj.indexOf('ACTION')] === 'annulation').length === 43);
+    && jrn().slice(nJ15 + 44).filter(l => l.ACTION === 'annulation' && l.COLONNE !== '(tableau)').length === 43);
   r = post({ action: 'annulerImport', idToken: 'admin', import: I15, seqColonne: 'SEQUENCE' });
   test('v15 · annuler encore : seule la séquence retouchée reste (laissée)', r.ok && r.defaits === 0 && r.laisses.length === 1);
   SHEETS.DEPOUILLEMENT.splice(lig('12') - 1, 1);
+}
+
+// ---------- version 18 ----------
+{
+  Object.keys(cacheStore).filter(k => /^envois_/.test(k)).forEach(k => delete cacheStore[k]);
+  MAILS.length = 0;
+  const S = SHEETS, adm = o => post(Object.assign({ idToken: 'admin', seqColonne: 'SEQUENCE' }, o)), con = o => post(Object.assign({ idToken: 'contrib', seqColonne: 'SEQUENCE' }, o));
+  const tete = () => S.DEPOUILLEMENT[0].map(affiche), col = nom => tete().indexOf(nom), txt = (seq, nom) => affiche(S.DEPOUILLEMENT[lig(seq) - 1][col(nom)]), poser = (seq, nom, x) => { S.DEPOUILLEMENT[lig(seq) - 1][col(nom)] = x; };
+  const ecrire = (seq, nom, texte) => adm({ action: 'proposer', type: 'cellule', seq, ligne: lig(seq), colonne: nom, avant: txt(seq, nom).trim(), texte });
+  const etatDep = () => JSON.stringify(S.DEPOUILLEMENT.map(l => l.map(affiche)));
+  const DEP18 = etatDep();
+
+  // textes que Google transformait : écrits en texte forcé
+  for (const t of ['14 JUILLET', '301E2', '3/4', '1.50', '+33 6', 'VRAI', '10%', '=1+1']) {
+    ecrire('203', 'NOTES', t);
+    test('v18 · « ' + t + ' » : écrit en texte forcé, relu à l’identique', S.DEPOUILLEMENT[lig('203') - 1][col('NOTES')] === "'" + t && txt('203', 'NOTES') === t);
+  }
+  ecrire('203', 'NOTES', '');
+  test('v18 · une case vidée est vraiment vide (pas d’apostrophe seule)', S.DEPOUILLEMENT[lig('203') - 1][col('NOTES')] === '');
+  poser('203', 'NOTES', 'Bureau en désordre.');
+
+  // même demande envoyée deux fois (réponse perdue en route)
+  const cle = 'cle-de-test-0001';
+  let a = con({ action: 'proposer', type: 'cellule', seq: '204', ligne: lig('204'), colonne: 'MEUBLAGE', avant: txt('204', 'MEUBLAGE'), texte: 'Bureau de renvoi.', cle }), n1 = S.SOUMISSIONS.length;
+  let b = con({ action: 'proposer', type: 'cellule', seq: '204', ligne: lig('204'), colonne: 'MEUBLAGE', avant: txt('204', 'MEUBLAGE'), texte: 'Bureau de renvoi.', cle });
+  test('v18 · demande renvoyée avec la même clé : même réponse, rien écrit deux fois', a.ok && b.ok && b.dejaRecue && b.id === a.id && S.SOUMISSIONS.length === n1);
+  b = adm({ action: 'proposer', type: 'cellule', seq: '204', ligne: lig('204'), colonne: 'NOTES', avant: txt('204', 'NOTES'), texte: 'Autre personne.', cle });
+  test('v18 · la clé d’une autre personne ne rend pas sa réponse', b.ok && !b.dejaRecue && b.fait === 'ecrit');
+  poser('204', 'NOTES', '');
+  con({ action: 'retirerProposition', id: a.id });
+  cacheStore['cle_cle-de-test-0002'] = 'EN COURS';
+  b = con({ action: 'poserQuestion', seq: '204', question: 'Encore ?', pour: ['MES'], cle: 'cle-de-test-0002' });
+  test('v18 · demande renvoyée pendant que la première travaille : EN_COURS, rien écrit', !b.ok && b.code === 'EN_COURS' && !S.QUESTIONS.some(l => affiche(l[2]) === 'Encore ?'));
+  b = con({ action: 'proposer', type: 'cellule', seq: '204', ligne: lig('204'), colonne: 'MEUBLAGE', avant: 'pas ce texte', texte: 'x', cle: 'cle-de-test-0003' });
+  test('v18 · un refus n’est pas gardé : la même demande peut réussir ensuite', !b.ok && b.code === 'CONFLIT' && !('cle_cle-de-test-0003' in cacheStore));
+
+  // verrou occupé, erreur inattendue : une phrase claire
+  const verrou = ctx.LockService.getScriptLock;
+  ctx.LockService.getScriptLock = () => ({ waitLock: () => { throw new Error('Lock timeout: another process was holding the lock for too long.'); }, releaseLock: () => {} });
+  b = ecrire('203', 'NOTES', 'Pendant un import');
+  test('v18 · une autre écriture en cours : refus clair, rien écrit', !b.ok && b.code === 'OCCUPE' && /réessaie/.test(b.message) && !/Lock/.test(b.message) && txt('203', 'NOTES') === 'Bureau en désordre.');
+  ctx.LockService.getScriptLock = () => { throw new Error('Service Spreadsheets failed while accessing document'); };
+  b = ecrire('203', 'NOTES', 'x');
+  test('v18 · erreur de Google : phrase en français, détail à part', !b.ok && b.code === 'ERREUR' && /Réessaie/.test(b.message) && /Spreadsheets/.test(b.detail));
+  ctx.LockService.getScriptLock = verrou;
+
+  // numéros de séquence comparés sans les espaces ni les majuscules
+  b = adm({ action: 'proposer', type: 'ajout', apres: '4 B', apresLigne: lig('4 B'), valeurs: { SEQUENCE: '4b', DECOR: 'X' } });
+  test('v18 · « 4b » n’est pas ajoutée quand « 4 B » existe', !b.ok && b.code === 'EXISTE' && /4 B/.test(b.message));
+  b = adm({ action: 'proposer', type: 'cellule', seq: '4B', ligne: 0, colonne: 'NOTES', avant: txt('4 B', 'NOTES'), texte: 'Retrouvée.' });
+  test('v18 · une séquence est retrouvée aux espaces près', b.ok && b.cellule.seq === '4 B' && b.cellule.colonne === 'NOTES' && txt('4 B', 'NOTES') === 'Retrouvée.');
+  adm({ action: 'annuler', n: adm({ action: 'journal' }).journal[0].n });
+
+  // annulation par nom de colonne : une colonne insérée entre la suppression et son annulation
+  const l203 = txt('203', 'DECOR'), acc = txt('203', 'MEUBLAGE');
+  b = adm({ action: 'proposer', type: 'suppression', seq: '203', ligne: lig('203') });
+  let e = adm({ action: 'journal' }).journal.find(x => x.action === 'séquence supprimée' && x.seq === '203' && !x.annulePar);
+  S.DEPOUILLEMENT.forEach((l, i) => l.splice(1, 0, i ? '' : 'NOUVELLE'));
+  b = adm({ action: 'annuler', id: e.id });
+  test('v18 · suppression annulée après l’insertion d’une colonne : chaque texte dans sa colonne', b.ok && txt('203', 'DECOR') === l203 && txt('203', 'MEUBLAGE') === acc && txt('203', 'NOUVELLE') === '');
+  adm({ action: 'proposer', type: 'suppression', seq: '203', ligne: lig('203') });
+  e = adm({ action: 'journal' }).journal.find(x => x.action === 'séquence supprimée' && x.seq === '203' && !x.annulePar);
+  S.DEPOUILLEMENT.forEach(l => l.splice(1, 1));
+  const iM = col('MEUBLAGE'), gardeM = S.DEPOUILLEMENT.map(l => l.splice(iM, 1)[0]);
+  b = adm({ action: 'annuler', id: e.id });
+  test('v18 · suppression annulée alors qu’une colonne a disparu : conflit, le texte perdu est montré', !b.ok && b.code === 'CONFLIT' && b.actuel === 'MEUBLAGE : ' + acc && !lig('203'));
+  S.DEPOUILLEMENT.forEach((l, i) => l.splice(iM, 0, gardeM[i]));
+  b = adm({ action: 'annuler', id: e.id });
+  test('v18 · … la colonne revenue, l’annulation passe', b.ok && txt('203', 'MEUBLAGE') === acc);
+  // écriture d'avant la version 18 : ligne gardée par position, sans identifiant
+  const vieille = { valeurs: S.DEPOUILLEMENT[lig('203') - 1].map(affiche) };
+  const hj = S.JOURNAL[0].map(affiche), ligneJ = Array(hj.length).fill('');
+  Object.assign(ligneJ, { [hj.indexOf('DATE')]: new Date(), [hj.indexOf('EMAIL')]: 'admin@test.fr', [hj.indexOf('ACTION')]: 'séquence supprimée', [hj.indexOf('ONGLET')]: 'DEPOUILLEMENT', [hj.indexOf('LIGNE')]: String(lig('203')),
+    [hj.indexOf('AVANT')]: tete().map((k, i) => [k.replace(/\s+/g, ' '), vieille.valeurs[i]]).filter(x => x[0] && x[1]).map(x => x.join(' : ')).join('\n'), [hj.indexOf('SEQUENCE')]: '203',
+    [hj.indexOf('DONNEES')]: JSON.stringify({ ligne: vieille.valeurs, fonds: vieille.valeurs.map(() => '#ffffff'), dessus: S.DEPOUILLEMENT[lig('203') - 2].map(affiche) }) });
+  S.JOURNAL.push(ligneJ); S.DEPOUILLEMENT.splice(lig('203') - 1, 1);
+  S.DEPOUILLEMENT.forEach((l, i) => l.splice(1, 0, i ? '' : 'NOUVELLE'));
+  e = adm({ action: 'journal' }).journal[0];
+  b = adm({ action: 'annuler', n: e.n });
+  test('v18 · suppression d’avant la version 18 : remise colonne par colonne aussi, marque « J… » gardée', b.ok && !e.id && txt('203', 'DECOR') === l203 && txt('203', 'MEUBLAGE') === acc && jrn()[jrn().length - 1].SOUMISSION === 'J' + e.n);
+  S.DEPOUILLEMENT.forEach(l => l.splice(1, 1));
+  test('v18 · le dépouillement est revenu à l’état de départ', etatDep() === DEP18);
+
+  // historique : toutes les pages, et une vieille écriture annulée par son identifiant même si des lignes du JOURNAL ont bougé
+  ecrire('203', 'NOTES', 'À retrouver plus tard.');
+  const vieux = adm({ action: 'journal' }).journal[0];
+  for (let k = 0; k < 320; k++) S.JOURNAL.push([new Date(), 'admin@test.fr', 'remarque', 'REMARQUES', '', '', '', 'Remplissage ' + k]);
+  let p1 = adm({ action: 'journal' }), p2j = adm({ action: 'journal', avantLigne: p1.journal[p1.journal.length - 1].n });
+  test('v18 · historique : 300 écritures, puis « Voir plus ancien »', p1.journal.length === 300 && p1.plusAncien && !p1.suite && p2j.suite && p2j.journal[0].n === p1.journal[299].n - 1 && p2j.journal.some(x => x.id === vieux.id));
+  S.JOURNAL.splice(5, 1);
+  b = adm({ action: 'annuler', id: vieux.id });
+  test('v18 · une écriture plus ancienne que la page s’annule, même si des lignes du JOURNAL ont été retirées', b.ok && txt('203', 'NOTES') === 'Bureau en désordre.' && jrn()[jrn().length - 1].SOUMISSION === vieux.id);
+  S.JOURNAL = S.JOURNAL.filter(l => !/^Remplissage/.test(affiche(l[7])));
+
+  // propositions : toutes celles en attente, même au-delà de 300 ; un gros fichier Excel compte pour un envoi
+  const h18 = S.SOUMISSIONS[0].map(affiche), nP = S.SOUMISSIONS.length;
+  for (let k = 0; k < 350; k++) { const l = Array(h18.length).fill(''); Object.assign(l, { [h18.indexOf('ID')]: 'PX' + k, [h18.indexOf('DATE')]: new Date(), [h18.indexOf('EMAIL')]: 'bizarre@test.fr', [h18.indexOf('SEQUENCE')]: '203', [h18.indexOf('COLONNE')]: 'NOTES', [h18.indexOf('TEXTE ACTUEL')]: 'Bureau en désordre.', [h18.indexOf('NOUVEAU TEXTE')]: 'v' + k, [h18.indexOf('STATUT')]: 'en attente', [h18.indexOf('TYPE')]: 'cellule', [h18.indexOf('DONNEES')]: JSON.stringify({ seqColonne: 'SEQUENCE', import: 'I1' }) }); S.SOUMISSIONS.push(l); }
+  b = adm({ action: 'propositions' });
+  test('v18 · toutes les propositions en attente sont listées (350)', b.propositions.filter(p => /^PX/.test(p.id)).length === 350);
+  test('v18 · limite : un fichier compte pour un envoi, compteur recalculé de la même façon', ctx.compterEnvoisDansOnglets_('bizarre@test.fr') === 1);
+  b = con({ action: 'commenterProposition', id: 'PX3', texte: 'coucou' });
+  test('v18 · un contributeur ne commente que ses propres propositions', !b.ok && b.code === 'INTROUVABLE');
+  Object.assign(APPELS, { flush: 0 }); MAILS.length = 0;
+  b = adm({ action: 'deciderLot', ids: b.ok ? [] : Array.from({ length: 200 }, (_, k) => 'PX' + k), decision: 'refuser', sansListe: true });
+  test('v18 · « Tout refuser » : 200 décisions en un appel, sans renvoyer la liste', b.ok && b.resultats.length === 200 && b.resultats.every(x => x.ok) && !b.propositions && APPELS.flush <= 3);
+  test('v18 · un clic qui décide 200 lignes : un seul e-mail groupé à son auteur', MAILS.length === 1 && MAILS[0].to === 'bizarre@test.fr' && /refuser 200 cases/.test(MAILS[0].corps), MAILS.map(m => m.sujet));
+  S.SOUMISSIONS.length = nP;
+
+  // plusieurs champs d'un clic = un envoi, même quand le compteur en cache a expiré
+  Object.keys(cacheStore).filter(k => /^envois_/.test(k)).forEach(k => delete cacheStore[k]);
+  const nEnv = ctx.compterEnvoisDansOnglets_('contrib@test.fr'); delete ctx.MEMO_['t:SOUMISSIONS'];
+  a = con({ action: 'proposerLot', lot: [['MEUBLAGE', 'M'], ['GRAPHISME', 'G'], ['ACCESSOIRES', 'A']].map(([c, x]) => ({ type: 'cellule', seqColonne: 'SEQUENCE', seq: '201', ligne: lig('201'), colonne: c, avant: txt('201', c), texte: x })) });
+  ctx.MEMO_ = {};
+  test('v18 · limite : trois champs d’un même clic comptent pour un envoi', a.ok && a.resultats.every(x => x.ok) && ctx.compterEnvoisDansOnglets_('contrib@test.fr') === nEnv + 1);
+  a.resultats.forEach(x => con({ action: 'retirerProposition', id: x.id }));
+
+  // ---------- import : colonne créée, place par numéro, textes trop longs, coupure ----------
+  const nCol = S.DEPOUILLEMENT[0].length;
+  const impo = o => adm(Object.assign({ action: 'importerTableau', fichier: 'Essai V7.xlsx', membre: 'admin@test.fr', correspondance: [{ fichier: 'N', colonne: 'SEQUENCE' }] }, o));
+  b = impo({ version: '7', colonnesCreees: ['Véhicules  de jeu', 'DATE TOURNAGE', 'accessoires'], changements: [
+    { type: 'cellule', seq: '1', colonne: 'Véhicules de jeu', avant: '', texte: 'Fourgon blanc.' },
+    { type: 'cellule', seq: '4B', colonne: 'VEHICULES DE JEU', avant: '', texte: 'Moto.' },
+    { type: 'cellule', seq: '1', colonne: 'NOTES', avant: txt('1', 'NOTES'), texte: 'x'.repeat(5001) },
+    { type: 'ajout', seq: '2 bis', apres: 'introuvable', valeurs: { DECOR: 'COUR', 'Véhicules de jeu': 'Vélo.', NOTES: 'y'.repeat(5001) } },
+    { type: 'ajout', seq: '900', valeurs: { DECOR: 'TOIT' } }, { type: 'ajout', seq: '0 A', valeurs: { DECOR: 'QUAI' } }] });
+  const I18 = b.import, iV = S.DEPOUILLEMENT[0].map(affiche).indexOf('Véhicules  de jeu');
+  test('v18 · import : colonne créée à la fin, titre tel quel, remplie', b.ok && b.colonnes.join() === 'Véhicules de jeu' && iV === nCol && affiche(S.DEPOUILLEMENT[lig('1') - 1][iV]) === 'Fourgon blanc.' && affiche(S.DEPOUILLEMENT[lig('4 B') - 1][iV]) === 'Moto.', [b, iV, nCol]);
+  test('v18 · import : la date de tournage n’est pas créée, une colonne qui existe n’est pas doublée', b.conflits.some(c => /DATE TOURNAGE/.test(c)) && S.DEPOUILLEMENT[0].map(affiche).filter(x => /accessoires/i.test(x)).length === 1);
+  test('v18 · import : textes de plus de 5000 caractères signalés, jamais coupés', b.conflits.filter(c => /5001 caractères/.test(c)).length === 2 && affiche(S.DEPOUILLEMENT[lig('2 bis') - 1][col('NOTES')]) === '');
+  test('v18 · import : chaque séquence ajoutée à sa place d’après son numéro', lig('2 bis') === lig('2') + 1 && lig('0 A') === 2 && lig('900') === lig('307') + 1, [lig('2 bis'), lig('2'), lig('0 A'), lig('900'), lig('307')]);
+  test('v18 · import : version du dépouillement affichée, notée avec l’import', S.PARAMETRES.some(l => affiche(l[0]) === 'VERSION DEPOUILLEMENT' && affiche(l[1]) === '7') && jrn().some(j => j.ACTION === 'version du dépouillement' && j.IMPORT === I18));
+  test('v18 · import : colonne créée notée au JOURNAL', jrn().some(j => j.ACTION === 'colonne créée' && j.IMPORT === I18 && j.COLONNE === 'Véhicules de jeu'));
+  b = adm({ action: 'journal' });
+  test('v18 · historique : la colonne créée est dite dans le résumé de l’import', b.imports[0].id === I18 && b.imports[0].colonnes.join() === 'Véhicules de jeu' && b.imports[0].n === 6 && b.imports[0].etat === 'terminé', b.imports[0]);
+  // la colonne est déplacée dans le Sheet, puis l'import est annulé : elle est retrouvée par son titre
+  S.DEPOUILLEMENT.forEach(l => l.splice(3, 0, l.splice(iV, 1)[0]));
+  b = adm({ action: 'annulerImport', import: I18 });
+  test('v18 · annuler l’import : colonne retrouvée après un déplacement et retirée, tout revient', b.ok && b.defaits === 6 && !b.laisses.length && etatDep() === DEP18, [b.defaits, b.laisses]);
+  test('v18 · annuler l’import : la version affichée du dépouillement revient aussi', S.PARAMETRES.some(l => affiche(l[0]) === 'VERSION DEPOUILLEMENT' && affiche(l[1]) === ''));
+  b = impo({ colonnesCreees: ['Véhicules'], changements: [{ type: 'cellule', seq: '1', colonne: 'Véhicules', avant: '', texte: 'Fourgon.' }] });
+  poser('3', 'Véhicules', 'Ajouté à la main.');
+  b = adm({ action: 'annulerImport', import: b.import });
+  test('v18 · annuler l’import : une colonne remplie depuis reste, et c’est dit', b.ok && b.laisses.length === 1 && /Véhicules/.test(b.laisses[0]) && /remplie depuis/.test(b.laisses[0]) && col('Véhicules') === nCol && txt('1', 'Véhicules') === '');
+  S.DEPOUILLEMENT.forEach(l => l.splice(nCol, 1));
+
+  // import coupé en route : noté avant d'être écrit, donc visible et annulable ; relancé, il ne fait que le reste
+  const deuxCases = [{ type: 'cellule', seq: '1', colonne: 'NOTES', avant: txt('1', 'NOTES'), texte: 'Coupure 1.' }, { type: 'cellule', seq: '3', colonne: 'NOTES', avant: txt('3', 'NOTES'), texte: 'Coupure 3.' }, { type: 'ajout', seq: '3 C', valeurs: { DECOR: 'COULOIR' } }];
+  const ecrireCases = ctx.ecrireCases_;
+  ctx.ecrireCases_ = (f, cases) => { if (cases.some(c => /Coupure 1/.test(c.v))) { ecrireCases(f, cases.slice(0, 1)); throw new Error('Service Spreadsheets timed out'); } return ecrireCases(f, cases); };
+  b = impo({ changements: deuxCases });
+  ctx.ecrireCases_ = ecrireCases;
+  test('v18 · import coupé : phrase claire, avec ce qui est fait', !b.ok && b.code === 'IMPORT_COUPE' && /Relance l’aperçu/.test(b.message) && lig('3 C') > 0, b);
+  let im = adm({ action: 'journal' }).imports[0];
+  test('v18 · import coupé : « incomplet » dans l’historique', im.etat === 'incomplet' && im.n === 3);
+  const avantReprise = S.JOURNAL.length;
+  b = impo({ changements: deuxCases });
+  test('v18 · import relancé : seulement ce qui manquait', b.ok && b.ecrits === 1 && b.ajoutees === 0 && txt('3', 'NOTES') === 'Coupure 3.' && b.conflits.length === 1 && /3 C : déjà/.test(b.conflits[0]) && S.JOURNAL.length === avantReprise + 2, b);
+  let u = adm({ action: 'annulerImport', import: b.import });
+  test('v18 · le deuxième import s’annule seul', u.ok && u.defaits === 1 && txt('3', 'NOTES') !== 'Coupure 3.' && txt('1', 'NOTES') === 'Coupure 1.');
+  u = adm({ action: 'annulerImport', import: im.id });
+  test('v18 · l’import coupé s’annule comme un autre (une écriture notée mais jamais faite n’a rien à défaire)', u.ok && u.defaits === 2 && u.dejaFaits === 1 && !u.laisses.length && etatDep() === DEP18, [u.defaits, u.dejaFaits, u.laisses]);
+
+  // import trop long pour Google : il s'arrête proprement et dit ce qui reste
+  const temps = ctx.TEMPS_IMPORT_MS; ctx.TEMPS_IMPORT_MS = -1;
+  b = impo({ changements: deuxCases }); ctx.TEMPS_IMPORT_MS = temps;
+  test('v18 · import trop long : rien de perdu, le reste est annoncé', b.ok && b.ecrits === 0 && b.restees === 3 && b.conflits.some(c => /3 écritures pas faites/.test(c)) && etatDep() === DEP18, b);
+
+  // le tableau d'un contributeur revient en attente quand son import est annulé
+  const TC = con({ action: 'envoyerTableau', fichier: 'Liste.xlsx', titres: 0, grille: [['N', 'Notes'], ['1', 'De la liste.']] }).id;
+  b = impo({ soumission: TC, membre: 'contrib@test.fr', changements: [{ type: 'cellule', seq: '1', colonne: 'NOTES', avant: txt('1', 'NOTES'), texte: 'De la liste.' }] });
+  test('v18 · tableau d’un contributeur importé : validé', b.ok && soum().find(x => x.ID === TC).STATUT === 'validée');
+  adm({ action: 'annulerImport', import: b.import });
+  test('v18 · import annulé : son tableau revient « en attente »', (x => x.STATUT === 'en attente' && !x['DECIDE PAR'] && !x['TEXTE ECRIT'])(soum().find(x => x.ID === TC)) && etatDep() === DEP18);
+  con({ action: 'retirerProposition', id: TC });
+  b = con({ action: 'envoyerTableau', fichier: 'Large.xlsx', titres: 0, grille: [Array(101).fill('t'), ['1']] });
+  test('v18 · tableau de plus de 100 colonnes : refusé, jamais coupé en silence', !b.ok && b.code === 'TROP_GROS' && /101 colonnes/.test(b.message));
+
+  // ---------- fiches décors et questions détachées ----------
+  const D = () => S.DECORS.map(l => l.map(affiche)), nD = S.DECORS.length;
+  b = con({ action: 'ficheDecor', decor: 'GARAGE', lieu: '', champs: { parking: 'Sans lieu' } });
+  test('v18 · un décor sans LIEU a sa propre fiche, celle de LYON · GARAGE n’est pas touchée', b.ok && S.DECORS.length === nD + 1 && D()[1][5] !== 'Sans lieu' && D()[nD][0] === '' && D()[nD][5] === 'Sans lieu');
+  b = con({ action: 'rattacherFiche', lieu: '', decor: 'GARAGE', versLieu: 'LYON', versDecor: 'CAVE' });
+  test('v18 · rattacher une fiche : réservé aux administrateurs', !b.ok && b.code === 'REFUSE');
+  b = adm({ action: 'rattacherFiche', lieu: '', decor: 'GARAGE', versLieu: 'LYON', versDecor: 'GARAGE' });
+  test('v18 · rattacher une fiche à un décor qui en a déjà une : refusé, rien n’est écrasé', !b.ok && b.code === 'EXISTE' && D()[nD][1] === 'GARAGE');
+  b = adm({ action: 'rattacherFiche', lieu: '', decor: 'GARAGE', versLieu: 'LYON', versDecor: 'CAVE' });
+  test('v18 · fiche rattachée à un autre décor, notée au JOURNAL', b.ok && D()[nD][0] === 'LYON' && D()[nD][1] === 'CAVE' && b.decors.length === nD + 1 && jrn()[jrn().length - 1].ACTION === 'fiche rattachée');
+  b = adm({ action: 'annuler', id: adm({ action: 'journal' }).journal[0].id });
+  test('v18 · fiche rattachée : annulée depuis l’historique', b.ok && D()[nD][0] === '' && D()[nD][1] === 'GARAGE');
+  S.DECORS.splice(nD, 1);
+  const QD = con({ action: 'poserQuestion', seq: '999', question: 'Sur une séquence renumérotée ?', pour: ['MES'] }).id, qd = () => S.QUESTIONS.map(l => l.map(affiche)).find(l => l[0] === QD);
+  b = adm({ action: 'rattacherQuestion', id: QD, seq: '888' });
+  test('v18 · rattacher une question à une séquence absente : refusé', !b.ok && b.code === 'CONFLIT');
+  b = adm({ action: 'rattacherQuestion', id: QD, seq: '4b' });
+  test('v18 · question rattachée (numéro écrit comme dans le dépouillement)', b.ok && qd()[1] === '4 B' && b.questions.length === S.QUESTIONS.length);
+  b = adm({ action: 'annuler', id: adm({ action: 'journal' }).journal[0].id });
+  test('v18 · question rattachée : annulée depuis l’historique', b.ok && qd()[1] === '999');
+
+  // ---------- plan de travail (PDT) ----------
+  const pdf = x => Buffer.from('%PDF-1.4 ' + x).toString('base64');
+  test('v18 · PDT : rien tant qu’aucun PDT n’est appliqué', post({ action: 'projet', idToken: 'lect' }).pdt === null);
+  for (const act of ['deposerPdt', 'pdtPdf', 'pdtLus', 'enregistrerPdt', 'appliquerPdt', 'garderPdt']) test('v18 · PDT : ' + act + ' réservé aux administrateurs', (x => !x.ok && x.code === 'REFUSE')(con({ action: act, nom: 'x.pdf', base64: pdf('x') })));
+  test('v18 · PDT : la liste des PDT reçus n’est pas envoyée à un contributeur', !('pdt' in post({ action: 'listeFds', idToken: 'lect' })));
+  b = adm({ action: 'deposerPdt', nom: 'PDT 3.0.pdf', base64: pdf('trois') });
+  const DP = ROOT.folders.find(f => f.name === 'PDT'), F30 = b.pdt && b.pdt.files[0];
+  test('v18 · PDT : déposé, dossier PDT créé à côté du Sheet, noté au JOURNAL', b.ok && DP && F30 && F30.name === 'PDT 3.0.pdf' && jrn()[jrn().length - 1].ACTION === 'PDT déposé');
+  b = adm({ action: 'pdtPdf', id: F30.id });
+  test('v18 · PDT : PDF renvoyé pour être lu', b.ok && Buffer.from(b.base64, 'base64').toString() === '%PDF-1.4 trois' && !adm({ action: 'pdtPdf', id: PDFS[0].id }).ok);
+  b = adm({ action: 'enregistrerPdt', id: F30.id, maj: F30.maj, json: '{"lignes":[]}', lecteur: 1 });
+  b = adm({ action: 'pdtLus', ids: [{ id: F30.id, maj: F30.maj }], lecteur: 1 });
+  test('v18 · PDT : lecture gardée dans CACHE et relue', b.ok && b.lus[F30.id] === '{"lignes":[]}');
+  const L30 = [{ seq: '1', numero: '1', date: '14/01/2027', jour: '3', ville: 'GRENOBLE', decor: 'GARAGE', pages: '1 1/8' }, { seq: '', numero: '12pel', date: '15/01/2027', jour: '4', ville: '?', note: 'laissée de côté' }, { seq: '4 B', numero: '4B' }];
+  b = adm({ action: 'appliquerPdt', id: F30.id, maj: F30.maj, version: '', lignes: L30 });
+  test('v18 · PDT : version demandée', !b.ok && b.code === 'INVALIDE');
+  b = adm({ action: 'appliquerPdt', id: F30.id, maj: F30.maj, version: '3.0', lignes: [{ seq: '1', numero: '1', date: 'le 14' }] });
+  test('v18 · PDT : date illisible refusée', !b.ok && b.code === 'INVALIDE' && !S.PDT);
+  b = adm({ action: 'appliquerPdt', id: F30.id, maj: F30.maj, version: '3.0', lignes: L30 });
+  test('v18 · PDT appliqué : onglet PDT écrit, renvoyé à l’app', b.ok && b.fait === 'applique' && b.pdt.version === '3.0' && b.pdt.fichier === 'PDT 3.0.pdf' && b.pdt.lignes.length === 3 && L30.every((l, i) => Object.keys(l).every(k => (b.pdt.lignes[i][k] || '') === l[k])) && S.PDT.length === 4, b.pdt);
+  const e30 = post({ action: 'projet', idToken: 'lect' });
+  test('v18 · PDT : envoyé avec le dépouillement à toute l’équipe', e30.pdt.version === '3.0' && e30.pdt.lignes.length === 3 && e30.maj);
+  test('v18 · PDT : dates et pages écrites en texte forcé (jamais converties par Google)', S.PDT.slice(1).some(l => l.includes("'14/01/2027") && l.includes("'1 1/8")));
+  b = adm({ action: 'deposerPdt', nom: 'PDT 3.1.pdf', base64: pdf('trois un') });
+  const F31 = b.pdt.files.find(f => f.name === 'PDT 3.1.pdf');
+  b = adm({ action: 'garderPdt', id: F31.id, maj: F31.maj });
+  test('v18 · « Garder la V3.0 » : le nouveau PDT n’est plus proposé, celui en place reste', b.ok && b.pdt.laisses.includes(F31.id + '-' + F31.maj) && post({ action: 'projet', idToken: 'lect' }).pdt.version === '3.0');
+  b = adm({ action: 'appliquerPdt', id: F31.id, maj: F31.maj, version: '3.1', lignes: [{ seq: '1', numero: '1', date: '20/01/2027', jour: '8', ville: 'LYON' }] });
+  test('v18 · PDT suivant : remplace tout l’ancien (aucune ligne en trop)', b.ok && b.pdt.version === '3.1' && b.pdt.lignes.length === 1 && post({ action: 'projet', idToken: 'lect' }).empreinte !== e30.empreinte);
+  e = adm({ action: 'journal' }).journal.find(x => x.action === 'PDT appliqué');
+  test('v18 · PDT : l’historique dit de quelle version à quelle version', e.annulable && e.avant === 'V3.0 · PDT 3.0.pdf' && e.apres === 'V3.1 · PDT 3.1.pdf');
+  b = adm({ action: 'annuler', id: e.id });
+  test('v18 · PDT : « Annuler » remet la V3.0 en entier', b.ok && b.pdt.version === '3.0' && b.pdt.lignes.length === 3 && b.pdt.lignes[1].note === 'laissée de côté' && b.pdt.lignes[2].seq === '4 B');
+  e = adm({ action: 'journal' }).journal.filter(x => x.action === 'PDT appliqué')[1];
+  b = adm({ action: 'annuler', id: e.id });
+  test('v18 · PDT : annuler le premier vide l’onglet', b.ok && b.pdt === null && S.PDT.slice(1).every(l => l.every(x => x === '')));
+
+  // ---------- FDS : lectures par version du lecteur ----------
+  const FD = post({ action: 'listeFds', idToken: 'lect' }).files.find(f => f.name === 'FDS J3.pdf');
+  test('v18 · FDS : une lecture d’avant la version 18 reste lisible par l’ancienne app', FD.lu && FD.lus.join() === '1' && post({ action: 'fdsLues', idToken: 'lect', ids: [{ id: FD.id, maj: FD.maj }] }).lues[FD.id]);
+  test('v18 · FDS : … mais pas par le nouveau lecteur, qui relit le PDF', !post({ action: 'fdsLues', idToken: 'lect', ids: [{ id: FD.id, maj: FD.maj }], lecteur: 2 }).lues[FD.id]);
+  adm({ action: 'enregistrerFds', id: FD.id, maj: FD.maj, json: '{"date":"2027-01-14","v":2}', lecteur: 2 });
+  test('v18 · FDS : la nouvelle lecture est gardée pour toute l’équipe', post({ action: 'fdsLues', idToken: 'lect', ids: [{ id: FD.id, maj: FD.maj }], lecteur: 2 }).lues[FD.id] === '{"date":"2027-01-14","v":2}' && post({ action: 'listeFds', idToken: 'lect' }).files.find(f => f.id === FD.id).lus.join() === '2');
+  test('v18 · le dépouillement n’a pas bougé pendant ces essais', etatDep() === DEP18);
 }
 
 // ---------- jalon 0 gardé ----------
