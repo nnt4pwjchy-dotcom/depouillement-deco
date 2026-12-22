@@ -304,7 +304,7 @@ function viewTournageDecor() {
   const D = decorStats().filter(d => d.name !== '(sans décor)').map(d => {
     const dates = {}; let nu = 0;
     d.seqs.forEach(s => { const i = infoTour(s); if (!i.dates.length && !s.tour) nu++; i.dates.forEach(x => { (dates[x.iso] = dates[x.iso] || { src: x.src, J: x.J }); }); });
-    const isos = Object.keys(dates).sort(), villes = sansDoublon([].concat(...d.seqs.map(s => { const i = infoTour(s); return i.villes; })));
+    const isos = Object.keys(dates).sort(), villes = sansDoublon([].concat(...d.seqs.map(s => infoTour(s).villes)));
     return { d, dates, isos, nu: T.pdt ? nu : 0, villes };
   }).filter(x => x.isos.length || x.nu);
   const cle = x => (x.isos.find(i => i >= auj) ? x.isos[0] : '9999');
@@ -342,7 +342,7 @@ function viewFDS() {
 // ce que la FDS écrit à la place d'un numéro, et ce que l'app en a lu
 function fdsAVerifier(day) {
   const V = (day.kind === 'fds' && day.fds.aVerifier) || [], inconnus = itemsDu(day).filter(it => !it.s).map(it => it.tok);
-  const l = V.map(v => (v.lu ? `« ${esc(v.ecrit)} » est lu comme la séquence ${esc(v.lu)}.` : `« ${esc(v.ecrit)} » n’est pas lu comme un numéro.`)).concat(inconnus.length ? [`${inconnus.length > 1 ? 'Pas dans le dépouillement : ' : 'Pas dans le dépouillement : '}${inconnus.map(esc).join(', ')}.`] : []);
+  const l = V.map(v => (v.lu ? `« ${esc(v.ecrit)} » est lu comme la séquence ${esc(v.lu)}.` : `« ${esc(v.ecrit)} » n’est pas lu comme un numéro.`)).concat(inconnus.length ? [`Pas dans le dépouillement : ${inconnus.map(esc).join(', ')}.`] : []);
   return l.length ? `<div class="ecartbox"><b>À vérifier dans cette FDS</b>${l.map(t => `<span>${t}</span>`).join('')}</div>` : '';
 }
 
