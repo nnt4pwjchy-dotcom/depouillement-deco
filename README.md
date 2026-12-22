@@ -18,7 +18,7 @@ Contenu décidé par Corentin le 22/12/2026 : l'audit de la version 17 (29 point
 - **Projet › À vérifier** (administrateurs) : script pas à jour, numéros en double, textes dans une colonne sans titre, fiches décors et questions à rattacher après un changement de nom ou de numéro, scènes sans ligne.
 - **Sauvegarde** : chaque semaine, copie complète du Sheet dans VERSIONS (les 8 dernières sont gardées), par le déclencheur de 3 h déjà installé.
 - **Lisibilité et accessibilité** : texte de 12,5 px au moins, contrastes AA, champs à 16 px et cibles de 44 px au doigt, tout au clavier, fenêtres avec « Abandonner la saisie ? », place et focus gardés quand la page se redessine (`avantRendu`, `apresRendu`).
-- Le script v18-1 marche avec l'app v17 : il se publie en premier. L'app v18 avec un script plus ancien le signale dans Projet.
+- Le script v18-1 marche avec les apps v16 (en ligne jusqu'ici) et v17 : il se publie en premier. L'app v18 avec un script plus ancien le signale dans Projet. Retour en arrière possible : l'app v16 et le script v15-1 relisent un Sheet qui a servi avec la version 18.
 
 Gestes : coller `script/Code.gs` (CLIENT_ID rempli), lancer `testerDepuisEditeur` ; Déployer › Gérer les déploiements › Nouvelle version ; PUIS fusionner la PR. `installerAutomatismes` n'est pas à relancer.
 
