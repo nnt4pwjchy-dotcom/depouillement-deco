@@ -2,9 +2,11 @@
    Une ligne par séquence : numéro, INT ou EXT, effet, décor… pages… ville. Le jour de tournage est écrit dans la bande SOUS ses séquences :
    « --- END OF DAY 38 -- mercredi 28 avril 2027 -- 8:00 ---- 1 1/8p » (ou « FIN DU JOUR 38 »…). Dans une ligne, « J14 » est le jour de
    l'histoire, pas celui du tournage.
-   Rien n'est deviné : numéros, décors et villes sont repris tels qu'écrits, et ce qui ne tombe pas juste est signalé (alertes). */
+   Rien n'est deviné : numéros, décors et villes sont repris tels qu'écrits, et ce qui ne tombe pas juste est signalé (alertes).
+   Changer LECTEUR à chaque évolution : un PDT en attente, déjà lu par une version d'avant, est lu à nouveau. */
 (function (root) {
   'use strict';
+  const LECTEUR = 1;
   const fold = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[’`]/g, "'").toLowerCase();
   const pad = n => String(n).padStart(2, '0');
   const MOIS = ['janv', 'fevr', 'mars', 'avr', 'mai', 'juin', 'juil', 'aout', 'sept', 'oct', 'nov', 'dec'];
@@ -105,6 +107,7 @@
         const lu = surs.reduce((n, g) => n + huitiemes(g.l.pages), 0);
         res.jours.push({ jour: b.jour, date: b.date, n: surs.length, annonce: b.annonce == null ? '' : pagesTexte(b.annonce), lu: pagesTexte(lu) });
         if (saut) res.alertes.push({ type: 'saut', de: avant.n + 1, a: b.n - 1 });
+        else if (!avant && b.n > 1) res.alertes.push({ type: 'debut', n: b.n });
         if (!b.date) res.alertes.push({ type: 'date', jour: b.jour, texte: b.texte });
         else if (semaineFausse(b.texte, b.date)) res.alertes.push({ type: 'semaine', jour: b.jour, date: b.date, texte: b.texte });
         if (b.annonce != null && iPages != null && b.annonce !== lu) res.alertes.push({ type: 'pages', jour: b.jour, date: b.date, annonce: pagesTexte(b.annonce), lu: pagesTexte(lu), moins: lu < b.annonce });
@@ -132,6 +135,6 @@
     return res;
   }
 
-  const api = { parsePDT, lireDate, huitiemes, pagesTexte };
+  const api = { parsePDT, lireDate, huitiemes, pagesTexte, LECTEUR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.PDT = api;
 })(typeof self !== 'undefined' ? self : this);

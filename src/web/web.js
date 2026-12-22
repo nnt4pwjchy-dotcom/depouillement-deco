@@ -29,8 +29,10 @@
   const APPV = '__APP_VERSION_N__';
   const SCRIPT_MIN = 18;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
   // à changer quand la lecture des PDF change (parser.js) : les scénarios sont alors relus
-  const LECTURE_V = 'lecture-1';
+  const LECTURE_V = 'lecture-2';
   const P = window.DepParser;
+  // FDS et PDT : version du lecteur (src/fds.js, src/pdt.js) ; une lecture gardée par une version d'avant est refaite
+  const LECTEUR = { fds: window.FDS.LECTEUR, pdt: window.PDT.LECTEUR };
   const RESERVED = { 'TITRE': 'title', 'EPISODES': 'episodes', "NOMBRE D'EPISODES": 'nbEpisodes', 'FILIGRANE': 'filigrane', 'DOSSIER SCENARIOS': 'dossier',
     // réglages du script (jalon 3) : pas des informations du projet
     'LIMITE ENVOIS PAR JOUR': 'limite', 'ALERTE A CHAQUE PROPOSITION': 'alerte', 'ADRESSE APP': 'adresse', 'DOSSIER FDS': 'dossierFds',
@@ -272,6 +274,7 @@
     if (W.ecritures > 0) { W.relireApres = true; return; }   // écritures en cours : on relira après (sinon l'affichage reviendrait en arrière)
     if (W.fetching || (!force && Date.now() - W.lastFetch < 60000)) return;
     W.fetching = true; W.panne = ''; setMsg(W.payload ? 'Mise à jour depuis le dépouillement…' : 'Lecture du dépouillement…', 'busy');
+    if (!W.payload && W.app) W.app.render();
     const n0 = W.nEcritures; let depassee = false;
     try {
       const rep = await call('projet', { connu: W.payload ? W.payload.empreinte : '' });
@@ -392,11 +395,22 @@
   }
 
   // ---------- assemblage : Sheet + scénarios -> snapshot de l'outil ----------
-  // version 15 : épisode écrit dans le nom du PDF (« BRI-EPISODE7 », « EP 7 », « ÉP.07 ») ; 0 = pas de numéro d'épisode dans le nom
+  // version 15 : épisode écrit dans le nom du PDF (« BRI-EPISODE7 », « EP 7 », « ÉP.07 » ; version 18 : « S03E07 », « E07 ») ; 0 = pas de numéro d'épisode
+  const nomNu = nom => P.fold(String(nom || '').replace(/\.[a-z0-9]{2,8}$/i, '')).toUpperCase();
   function epDuNom(nom) {
-    const m = /(?:^|[^A-Z])(?:EPISODES?|EPI|EP)[\s._\-]*0*(\d{1,2})(?!\d)/.exec(P.fold(String(nom || '').replace(/\.pdf$/i, '')).toUpperCase());
+    const t = nomNu(nom), m = /(?:^|[^A-Z])(?:EPISODES?|EPI|EP)[\s._\-]*0*(\d{1,2})(?!\d)/.exec(t) || /(?:S\d{1,2}[\s._\-]*|^|[^A-Z0-9])E0*(\d{1,2})(?!\d)/.exec(t);
     return m && +m[1] ? +m[1] : 0;
   }
+  // version 18 : version écrite dans le nom d'un fichier (« BRI EP2 V4 », « VERSION 12 », et pour un PDT « PDT 3.0 ») ; '' si elle n'y est
+  // pas ou si c'est peut-être une date (« PDT 12-01 ») : l'app la demande, elle ne la devine pas
+  function versionDuNom(nom, pdt) {
+    const t = ' ' + nomNu(nom) + ' ', num = '[\\s._\\-]*0*(\\d{1,3}(?:[.,]\\d{1,2})*[A-Z]?)(?![A-Z0-9]|[-.,/_]\\d)';
+    const m = new RegExp('[^A-Z0-9](?:VERSION|VERS|V)' + num).exec(t) || (pdt && new RegExp('[^A-Z](?:PDT|PLAN DE TRAVAIL)' + num).exec(t));
+    return m ? m[1].replace(/,/g, '.') : '';
+  }
+  // ce que la personne tape (« V3.1 », « v 3,1 », « 3.1 ») : le numéro seul
+  const versionTapee = t => String(t || '').trim().replace(/^v(?:ersion)?\s*\.?\s*(?=\d)/i, '').replace(/,/g, '.').slice(0, 20);
+  W.versionDuNom = versionDuNom; W.versionTapee = versionTapee;
   // règle des épisodes, comme dans l'outil : PARAMETRES › EPISODES, sinon COLONNE s'il y a une colonne ÉPISODE, sinon CENTAINES
   function modeEp(pr, dep) {
     const raw = P.fold(pr.episodes || '').toUpperCase().trim();
@@ -505,6 +519,14 @@
     if (t && kind !== 'busy' && t !== W.msg) annoncer(t);
     W.msg = t; W.msgKind = kind; W.sticky = !!sticky; W.reessayer = !!reessayer; renderMsg();
   }
+  const HORS_DONNEES = ['projet', 'personnes', 'propositions', 'journal', 'excel'];   // écrans qui s'affichent sans dépouillement lu
+  W.videHTML = function (erreur) {
+    const vide = (h, p, b) => `<div class="empty"><h2>${h}</h2><p>${p}</p>${b ? `<div class="tips">${b}</div>` : ''}</div>`;
+    const encore = '<button class="btn primary" type="button" data-act="webReload">Réessayer</button> <a class="btn" href="#projet">Voir l’onglet Projet</a>';
+    if (!W.jeton) return vide('Connecte-toi pour voir le dépouillement', 'Il est réservé aux personnes de la liste du projet.', '<button class="btn primary" type="button" data-act="webLogin">Se connecter</button>');
+    if (erreur || W.panne) return vide('Le dépouillement n’a pas pu être lu', esc(erreur || W.panne), encore);
+    return vide('Lecture du dépouillement…', 'Les séquences, les décors et les dates de tournage s’affichent ici dès que c’est lu.');
+  };
   function renderMsg() {
     const el = document.getElementById('webMsg'); if (!el) return;
     const t = W.msg || W.scenBusy;
@@ -519,7 +541,7 @@
         <ul class="wlsteps">${st(E.connexion, !E.connexion, 'Connexion')}${st(!!W.payload, E.connexion && !W.payload, 'Lecture du dépouillement' + (W.payload ? ' (' + nSeq + ' lignes)' : ''))}${st(false, !!W.payload, 'Scénarios' + (sc.total ? ' : ' + sc.fait + ' PDF sur ' + sc.total : ''))}${st(false, false, 'Prêt')}</ul>`;
     } else {
       el.className = 'webmsg ' + (W.msg ? W.msgKind : 'busy');
-      el.hidden = !t;
+      el.hidden = !t || (!W.payload && !!W.panne && !HORS_DONNEES.includes(W.app && W.app.view()));   // la page dit déjà la panne (videHTML)
       const maj = W.msgKind === 'busy' && /^Mise à jour/.test(W.msg) && W.payload && W.payload.lu ? `<span class="wlsub">Dernière mise à jour : ${esc(luLabel())}</span>` : '';
       const ko = W.msg && W.msgKind === 'ko' && W.reessayer ? ' <button class="btn small" type="button" data-act="webReload">Réessayer</button>' : '';
       el.innerHTML = t ? `<span class="wltxt">${esc(t)}${maj}</span>` + (!W.jeton && W.payload ? ' <button class="btn small" type="button" data-act="webLogin">Se connecter</button>' : '') + ko
@@ -784,7 +806,7 @@
       .map(m => (m[0] >= idx + (delta < 0 ? 1 : 0) ? [m[0] + delta].concat(m.slice(1)) : m).join(':'));
   }
   function majLocale() {
-    W.rev++;
+    W.rev++; W.payload.maj = new Date().toISOString();
     put('projet', W.payload);
     quandLibre(publish);
   }
@@ -1138,8 +1160,10 @@
     const b = e.target.closest('[data-act^="webP"],[data-act^="webJ"]'); if (!b) return;
     const a = b.dataset.act, id = b.dataset.id;
     const p = id && PROP.liste ? PROP.liste.find(x => x.id === id) : null;
-    if (a === 'webPropAjout') ouvrir(seqCourante(), 'ajout');
-    else if (a === 'webPropSuppr') ouvrir(seqCourante(), 'suppression');
+    if (a === 'webPropAjout' || a === 'webPropSuppr') {
+      const s = seqCourante(), suite = () => ouvrir(s, a === 'webPropAjout' ? 'ajout' : 'suppression');
+      if (fenOuverte()) quitterFenetre(suite); else suite();
+    }
     else if (a === 'webPropClose') { PROP.open = null; PROP.err = ''; rerenderSeq(); }
     else if (a === 'webPropSend') envoyer();
     else if (a === 'webPList') { PROP.msg = {}; PROP.lotMsg = ''; chargerPropositions(true); }
@@ -1471,6 +1495,7 @@
   // premier : champ à activer à l'ouverture ; quand la fenêtre est seulement redessinée, le champ tenu le reste
   function modal(html, premier) {
     const ouverte = fenOuverte(), boite = fen.firstElementChild;
+    if (!html && !ouverte) return;
     if (ouverte && html) FEN.tenu = document.activeElement === boite && FEN.tenu || tenir(fen);
     if (html && !ouverte) { FEN.origine = tenir(document.body); FEN.tenu = null; }
     fen.hidden = !html; FEN.confirme = false; FEN.suite = null; fond(!!html);
@@ -1620,33 +1645,59 @@
 
   // ---------- services du Drive pour les vues de la v4 : fiches décors, remarques, FDS ----------
   // Les vues de l'outil (fiche décor, bulle de remarques, onglet FDS) appellent S.srv ; ici, S.srv passe par le script.
-  const FDS = { maj: {}, force: false, dossier: null, depot: '', busy: false };
+  const FDS = { maj: {}, force: false, dossier: null, depot: '', busy: false, pdt: null };
   W.fds = FDS;
   const lsGet = k => { try { return localStorage.getItem(k); } catch (e) { return null; } };
+  const lsSet = (k, v) => { try { localStorage.setItem(k, v); } catch (e) {} };
+  // lecture d'une FDS ou d'un PDT gardée sur l'appareil : son nom porte la version du lecteur et la date du PDF
+  const cleLu = (quoi, f) => quoi + ':r' + LECTEUR[quoi] + ':' + f.id + ':' + f.updated;
+  // les lectures d'une version d'avant, ou de PDF retirés du dossier, ne servent plus
+  function rangerLus(quoi, files) {
+    const utiles = new Set(files.map(f => cleLu(quoi, f)));
+    try { Object.keys(localStorage).filter(k => k.startsWith(quoi + ':') && !utiles.has(k)).forEach(k => localStorage.removeItem(k)); } catch (e) {}
+  }
+  const dejaLu = (quoi, f) => (f.lus || []).includes(LECTEUR[quoi]);
+  function enBase64(buf) { const u = new Uint8Array(buf); let bin = ''; for (let i = 0; i < u.length; i += 0x8000) bin += String.fromCharCode.apply(null, u.subarray(i, i + 0x8000)); return btoa(bin); }
+  W.enBase64 = enBase64;
   window.__loadPdf = () => loadPdf();
   window.__server = {
     available: () => true,
+    cleFds: f => cleLu('fds', f),
     async listFDS() {
       if (!W.jeton) throw new Error('Connecte-toi pour lire les FDS');
       const rep = await call('listeFds', { force: FDS.force }); FDS.force = false;
-      FDS.dossier = rep.dossier; FDS.nom = rep.nom || 'FDS';
+      FDS.dossier = rep.dossier; FDS.nom = rep.nom || 'FDS'; FDS.pdt = rep.pdt || null;
       const files = (rep.files || []).map(f => { FDS.maj[f.id] = f.maj; return { id: f.id, name: f.name, updated: f.updated, url: f.url }; });
+      rangerLus('fds', files); if (FDS.pdt) rangerLus('pdt', FDS.pdt.files || []);
       // lectures déjà gardées sur le Drive (une seule requête) pour celles que l'appareil n'a pas encore
-      const manque = (rep.files || []).filter(f => f.lu && !lsGet('fds:' + f.id + ':' + f.updated)).map(f => ({ id: f.id, maj: f.maj }));
+      const manque = (rep.files || []).filter(f => dejaLu('fds', f) && !lsGet(cleLu('fds', f))).map(f => ({ id: f.id, maj: f.maj }));
       let parsed = {};
-      if (manque.length) { try { parsed = (await call('fdsLues', { ids: manque })).lues || {}; } catch (e) { log('lectures de FDS : ' + e.message); } }
+      if (manque.length) { try { parsed = (await call('fdsLues', { ids: manque, lecteur: LECTEUR.fds })).lues || {}; } catch (e) { log('lectures de FDS : ' + e.message); } }
       return { files, parsed };
     },
     async getFDS(id) { return (await call('fdsPdf', { id })).base64; },
-    async saveParsedFDS(id, updated, json) { if (W.peut('enregistrerLecture') && FDS.maj[id]) return call('enregistrerFds', { id, maj: FDS.maj[id], json }); },
+    async saveParsedFDS(id, updated, json) { if (W.peut('enregistrerLecture') && FDS.maj[id]) return call('enregistrerFds', { id, maj: FDS.maj[id], json, lecteur: LECTEUR.fds }); },
+    // version 18 : plan de travail (administrateurs) ; le PDF est lu dans l'app, une seule fois pour tous
+    pdtRecus: () => FDS.pdt,
+    async deposerPdt(nom, base64) { const rep = await enchainer(() => call('deposerPdt', { nom, base64 })); FDS.pdt = rep.pdt; return (rep.pdt.files || []).find(f => f.id === rep.id); },
+    async pdtPdf(f) { return (await call('pdtPdf', { id: f.id })).base64; },
+    async pdtLu(f) {
+      let t = lsGet(cleLu('pdt', f));
+      if (!t && dejaLu('pdt', f)) { t = ((await call('pdtLus', { ids: [{ id: f.id, maj: f.maj }], lecteur: LECTEUR.pdt })).lus || {})[f.id]; if (t) lsSet(cleLu('pdt', f), t); }
+      try { return t ? JSON.parse(t) : null; } catch (e) { return null; }
+    },
+    garderPdtLu(f, lu) {
+      const json = JSON.stringify(lu); lsSet(cleLu('pdt', f), json);
+      call('enregistrerPdt', { id: f.id, maj: f.maj, json, lecteur: LECTEUR.pdt }).catch(e => log('lecture du PDT non gardée sur le Drive : ' + e.message));
+    },
+    async appliquerPdt(f, version, lignes) { const rep = await enchainer(() => call('appliquerPdt', { id: f.id, maj: f.maj, version, lignes })); W.payload.pdt = rep.pdt; majLocale(); },
+    async garderPdt(f) { const rep = await enchainer(() => call('garderPdt', { id: f.id, maj: f.maj })); FDS.pdt = rep.pdt; },
     async getDecors() { return decorInfo(); },
-    async saveDecor(key, fields, author, base) {
-      const parts = String(key).split(' | ');
-      const decor = fields._decor || parts[parts.length - 1].toUpperCase(), lieu = fields._ville != null ? fields._ville : parts.length > 1 ? parts[0].toUpperCase() : '';
+    // version 18 : seuls les champs modifiés partent ; un champ changé entre-temps par quelqu'un d'autre n'est pas remis en arrière
+    async saveDecor(key, fields) {
       const champs = {}; ['adresse', 'contact', 'acces', 'parking', 'horaires', 'notes'].forEach(k => { if (fields[k] != null) champs[k] = fields[k]; });
-      // jalon 4b : pas de contrôle de conflit, la dernière écriture l'emporte (chaque champ reste annulable depuis le journal)
-      const rep = await enchainer(() => call('ficheDecor', { decor, lieu, champs }));
-      if (W.payload && rep.decors) { W.payload.decors = rep.decors; put('projet', W.payload); }
+      const rep = await enchainer(() => call('ficheDecor', { decor: fields._decor, lieu: fields._ville || '', sansLieu: !avecLieux(), champs }));
+      if (W.payload && rep.decors) { W.payload.decors = rep.decors; majLocale(); }
       return { ok: true, record: decorInfo()[key] || Object.assign({}, champs) };
     },
     async addRemark(who, about, msg) { return enchainer(() => call('remarque', { nom: who, concerne: about, message: msg })); }
@@ -1671,9 +1722,8 @@
       if (!/\.pdf$/i.test(f.name)) { FDS.depot = f.name + ' : seul un PDF peut être déposé.'; continue; }
       FDS.depot = 'Envoi de ' + f.name + '…'; rerenderFds();
       try {
-        const buf = new Uint8Array(await f.arrayBuffer()); let bin = '';
-        for (let i = 0; i < buf.length; i += 0x8000) bin += String.fromCharCode.apply(null, buf.subarray(i, i + 0x8000));
-        await enchainer(() => call('deposerFds', { nom: f.name, base64: btoa(bin) }));
+        const base64 = enBase64(await f.arrayBuffer());
+        await enchainer(() => call('deposerFds', { nom: f.name, base64 }));
         FDS.depot = f.name + ' déposée dans le dossier FDS.';
         toast('✓ <b>FDS déposée</b> · ' + esc(f.name));
       } catch (e) { if (!refusal(e)) FDS.depot = f.name + ' : ' + e.message; }
@@ -2634,7 +2684,7 @@
   function driveMenuHTML() {
     const dv = W.payload && W.payload.drive; if (!dv || !dv.dossier) return '';
     const lien = (f, cls) => `<a class="dmi${cls ? ' ' + cls : ''}" href="${esc(f.url)}" target="_blank" rel="noopener">${DOSSIER}<span>${esc(f.nom)}</span><span class="dmx" aria-hidden="true">↗</span></a>`;
-    return `<div class="drivebg" data-act="webDriveClose"></div><div class="drivemenu" id="driveMenu" role="menu" aria-label="Dossiers du projet dans Drive"><div class="dmhead"><b>Dossiers du projet</b><span class="hint">Un clic ouvre Drive dans ce dossier.</span></div>
+    return `<div class="drivebg" data-act="webDriveClose"></div><div class="drivemenu" id="driveMenu" role="group" aria-label="Dossiers du projet dans Drive"><div class="dmhead"><b>Dossiers du projet</b><span class="hint">Un clic ouvre Drive dans ce dossier.</span></div>
       ${lien(dv.dossier, 'dmroot')}${(dv.dossiers || []).map(f => lien(f)).join('')}${(dv.dossiers || []).length ? '' : '<p class="hint" style="margin:6px 12px">Aucun sous-dossier.</p>'}</div>`;
   }
   function majBarre() {
@@ -2642,23 +2692,25 @@
     const sb = document.querySelector('header.top .searchbar'); if (!sb) return;
     if (!el) { el = document.createElement('span'); el.id = 'webHBtns'; el.className = 'hbtns'; sb.appendChild(el); }
     const A = W.app, v = A ? A.view() : '', dv = W.payload && W.payload.drive && W.payload.drive.dossier;
-    const drive = dv ? `<span class="hdrive"><button class="btn drivebtn" type="button" data-act="webDrive" id="driveBtn" aria-haspopup="menu" aria-expanded="${driveOuvert}" aria-label="Dossiers Drive du projet" title="Dossiers Drive du projet">${DOSSIER}<span class="nosm">Drive ▾</span></button>${driveOuvert ? driveMenuHTML() : ''}</span>` : '';
+    const drive = dv ? `<span class="hdrive"><button class="btn drivebtn" type="button" data-act="webDrive" id="driveBtn" aria-expanded="${driveOuvert}" aria-controls="driveMenu" aria-label="Dossiers Drive du projet" title="Dossiers Drive du projet">${DOSSIER}<span class="nosm">Drive ▾</span></button>${driveOuvert ? driveMenuHTML() : ''}</span>` : '';
     const outils = v === 'sequences' && W.payload ? `<span class="nosm hseq">${W.crayonTab()}${W.excelLien()}</span>` : '';
     const html = outils + drive;
-    if (el.innerHTML !== html) el.innerHTML = html;
+    if (majBarre.html !== html) { const tenu = tenir(el); el.innerHTML = majBarre.html = html; if (tenu) tenu(); }
     document.body.classList.toggle('drive-open', driveOuvert);
     // version 17 : texte d'aide court sur téléphone (il était coupé)
     const q = document.getElementById('q'); if (q) q.placeholder = window.matchMedia('(max-width: 760px)').matches ? 'Rechercher' : 'N° de séquence, décor, objet, personnage…';
     majOngletProp();
   }
-  W.apresRendu = majBarre;
   W.majBarre = majBarre;
   document.addEventListener('click', e => {
     const b = e.target.closest('[data-act="webDrive"],[data-act="webDriveClose"],.dmi'); if (!b) { if (driveOuvert && !e.target.closest('#driveMenu')) { driveOuvert = false; majBarre(); } return; }
     if (b.dataset.act === 'webDrive') { driveOuvert = !driveOuvert; majBarre(); }
     else { driveOuvert = false; setTimeout(majBarre, 0); }
   });
-  document.addEventListener('keydown', e => { if (e.key === 'Escape' && driveOuvert) { driveOuvert = false; majBarre(); } });
+  document.addEventListener('keydown', e => {
+    if (e.key !== 'Escape' || !driveOuvert) return;
+    driveOuvert = false; majBarre(); const b = document.getElementById('driveBtn'); if (b) b.focus();
+  });
 
   document.addEventListener('input', e => { if (e.target.id === 'xlMotif') XL.motif = e.target.value; });
 

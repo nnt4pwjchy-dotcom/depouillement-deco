@@ -1,12 +1,15 @@
 /* Lecture d'une feuille de service (FDS) à partir des lignes extraites par DepParser.pdfToLines.
    Repères : « FEUILLE DE SERVICE DU JEUDI 9 AVRIL 2026 », « J18 », tableau des séquences (N°SÉQ … TOTAL),
    tableau des comédiens (N° Rôle Comédien 59B 60B … PICK UP), blocs par département (« DÉCORATION / ACCESSOIRES : PAT : 09H30 »),
-   prévisions (« PRÉVISIONS DU VENDREDI 10 AVRIL 2026 - J19 »). */
+   prévisions (« PRÉVISIONS DU VENDREDI 10 AVRIL 2026 - J19 »).
+   Version 18 : les numéros de séquence sont lus en entier (« 4 B », « 311 BIS », « 431ABC », « 12-13 ») ; ce qui, à la place d'un numéro, n'en est
+   pas un, ou est suivi d'autre chose, est gardé dans aVerifier pour être montré. Changer LECTEUR à chaque évolution : les FDS déjà lues le sont à nouveau. */
 (function (root) {
   'use strict';
+  const LECTEUR = 2;
+  const P = typeof module !== 'undefined' && module.exports ? require('./parser.js') : root.DepParser;
   const MONTHS = { janvier: 1, fevrier: 2, mars: 3, avril: 4, mai: 5, juin: 6, juillet: 7, aout: 8, septembre: 9, octobre: 10, novembre: 11, decembre: 12 };
   const fold = s => String(s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').replace(/[’`]/g, "'").toLowerCase();
-  const SEQ = /^\d{1,3}(?:[A-Z]{1,2})?$/;
   const pad = n => String(n).padStart(2, '0');
 
   function parseDate(text) {
@@ -17,16 +20,16 @@
     if (!mo) return null;
     return m[3] + '-' + pad(mo) + '-' + pad(+m[1]);
   }
-  function seqTokens(s) {
-    return s.split(/[\s,;\/]+|\s-\s/).map(t => t.replace(/[().]/g, '').trim().toUpperCase()).filter(t => SEQ.test(t));
-  }
+  // numéros écrits dans un texte, sous la forme utilisée pour les retrouver dans le dépouillement (« 4 B » : 4B), sans doublon
+  const uniques = l => l.filter((x, i) => l.indexOf(x) === i);
+  function seqTokens(s) { return uniques(P.numeros(s).map(P.normId)); }
   const FOOTER = /^(merci de contribuer|formulaire dédié|éco-référente\.|eco-referente\.)/i;
   const DEPT = /^([A-ZÀ-ÖØ-Þ0-9'’ .\/&-]{3,60}?)\s*:\s*(?:PAT\s*:\s*(\d{1,2}\s*H\s*\d{2}))?\s*$/;
   const PLACE_KEYS = ['ADRESSE DU DÉCOR & LIEU DE RDV', 'ADRESSE DU DÉCOR', 'LIEU DE RDV', 'TRANSPORT EN COMMUN', 'HMC', 'LOGES COMÉDIENS', 'CANTINE', 'BUREAU PRODUCTION', 'PARKING', 'STATIONNEMENT', 'CAMIONS', 'CANTINE / PARKING'];
 
   function parseFDS(parsed) {
-    const lines = parsed.lines.map(l => ({ page: l.page, x: l.x, y: l.y, t: l.text.replace(/\s+/g, ' ').trim() })).filter(l => l.t && !FOOTER.test(l.t));
-    const res = { date: null, jour: null, title: '', horaires: '', pause: '', note: [], places: [], sequences: [], lunchAfter: null, depts: [], previsions: [], warnings: [] };
+    const lines = parsed.lines.map(l => ({ page: l.page, x: l.x, y: l.y, h: l.h, parts: l.parts, text: l.text, t: l.text.replace(/\s+/g, ' ').trim() })).filter(l => l.t && !FOOTER.test(l.t));
+    const res = { date: null, jour: null, title: '', horaires: '', pause: '', note: [], places: [], sequences: [], lunchAfter: null, depts: [], previsions: [], warnings: [], aVerifier: [], lecteur: LECTEUR };
     const iTitle = lines.findIndex(l => /FEUILLE DE SERVICE/i.test(l.t));
     if (iTitle >= 0) { res.title = lines[iTitle].t; res.date = parseDate(lines[iTitle].t); }
     // numéro de jour : dans l'en-tête (avant le titre), sinon n'importe où sur la page 1
@@ -61,13 +64,17 @@
     const iSeq = lines.findIndex(l => /N°\s?S[ÉE]Q/i.test(l.t));
     const fromTable = [];
     if (iSeq >= 0) {
-      const x0 = lines[iSeq].x;
+      // la colonne des numéros va de « N°SÉQ » au titre suivant, quand les titres sont des cases séparées
+      const tete = lines[iSeq], T = tete.parts || [], k = T.findIndex(p => /S[ÉE]Q/i.test(p.s));
+      const x0 = tete.x, x1 = k >= 0 && T[k + 1] ? T[k + 1].x - (tete.h || 10) * 0.3 : null;
       for (let i = iSeq + 1; i < lines.length; i++) {
         const l = lines[i];
         if (/^TOTAL\b/i.test(l.t) || l.page !== lines[iSeq].page) break;
         if (/COUPURE D[ÉE]JEUNER/i.test(l.t)) { res.lunchAfter = fromTable.length ? fromTable[fromTable.length - 1] : null; continue; }
-        const tok = l.t.split(' ')[0].toUpperCase();
-        if (l.x < x0 + 40 && SEQ.test(tok) && !fromTable.includes(tok)) fromTable.push(tok);
+        if (l.x >= x0 + 40) continue;
+        const { brut, nums, aVoir } = P.numerosEnTete(l, x1);
+        nums.map(P.normId).forEach(n => { if (!fromTable.includes(n)) fromTable.push(n); });
+        if (aVoir && brut.length <= 24) res.aVerifier.push({ ecrit: brut, lu: nums[0] ? P.normId(nums[0]) : '' });
       }
     }
     // séquences : en-tête du tableau des comédiens ou des animaux
@@ -96,7 +103,7 @@
         res.depts.push(cur); continue;
       }
       if (!cur) continue;
-      const sm = /^S[ée]q(?:uences?)?\.?\s+([0-9A-Z ,;\/&-]+?)\s*:\s*(.+)$/i.exec(l.t);
+      const sm = /^S[ée]q(?:uences?)?\.?\s+([0-9A-Z ,;\/&+.-]+?)\s*:\s*(.+)$/i.exec(l.t);
       if (sm) cur.items.push({ seqs: seqTokens(sm[1]), sub, text: sm[2].trim() });
       else cur.items.push({ seqs: [], sub, text: l.t });
     }
@@ -116,9 +123,8 @@
         else if (Object.keys(p.fields).length) { const ks = Object.keys(p.fields); p.fields[ks[ks.length - 1]] += ' ' + l.t; }
         prev = l;
       }
+      p.sequences = seqTokens((p.fields['SÉQUENCES'] || p.fields['SEQUENCES'] || '').replace(/\s-\s/g, ' , '));
       for (const k in p.fields) if (p.fields[k].length > 400) p.fields[k] = p.fields[k].slice(0, 400) + '…';
-      const sq = p.fields['SÉQUENCES'] || p.fields['SEQUENCES'] || '';
-      p.sequences = seqTokens(sq.replace(/\s-\s/g, ' '));
       res.previsions.push(p);
     }
     return res;
@@ -128,6 +134,6 @@
     }
   }
 
-  const api = { parseFDS, parseDate };
+  const api = { parseFDS, parseDate, LECTEUR };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.FDS = api;
 })(typeof self !== 'undefined' ? self : this);

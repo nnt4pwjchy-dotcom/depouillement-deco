@@ -645,8 +645,9 @@ function existeSeq_(v, h, iSeq, seq) {
   return '';
 }
 function dejaLa_(seq, ecrit) { return 'La séquence ' + seq + ' existe déjà dans le dépouillement' + (ecrit !== norm_(seq) ? ' (écrite « ' + ecrit + ' »)' : '') + '.'; }
-/** Ordre des numéros : le nombre, puis les lettres (12, 12 A, 12 BIS, 13). null si le texte ne commence pas par un nombre. */
-function rangSeq_(s) { var m = /^(\d+)(.*)$/.exec(cleSeq_(s)); return m ? { n: Number(m[1]), l: m[2] } : null; }
+/** Ordre des numéros, le même que dans l'app : le nombre, puis les lettres (12, 12 A, 12 BIS, 12 TER, 12 QUATER, 13). null si le texte ne commence pas par un nombre. */
+var RANG_LATIN = { BIS: '{2', TER: '{3', QUATER: '{4', QUINQUIES: '{5', SEXIES: '{6' };
+function rangSeq_(s) { var m = /^(\d+)(.*)$/.exec(cleSeq_(s)); return m ? { n: Number(m[1]), l: RANG_LATIN[m[2]] || m[2] } : null; }
 function avantSeq_(a, b) { return a.n !== b.n ? a.n < b.n : a.l < b.l; }
 /**
  * Place d'une nouvelle séquence d'après son numéro : la ligne sous laquelle elle va, c'est-à-dire celle du plus grand numéro qui la

@@ -1218,6 +1218,8 @@ test('v14 · import direct : refusé à un contributeur', !r.ok && r.code === 'R
   test('v18 · import : la date de tournage n’est pas créée, une colonne qui existe n’est pas doublée', b.conflits.some(c => /DATE TOURNAGE/.test(c)) && S.DEPOUILLEMENT[0].map(affiche).filter(x => /accessoires/i.test(x)).length === 1);
   test('v18 · import : textes de plus de 5000 caractères signalés, jamais coupés', b.conflits.filter(c => /5001 caractères/.test(c)).length === 2 && affiche(S.DEPOUILLEMENT[lig('2 bis') - 1][col('NOTES')]) === '');
   test('v18 · import : chaque séquence ajoutée à sa place d’après son numéro', lig('2 bis') === lig('2') + 1 && lig('0 A') === 2 && lig('900') === lig('307') + 1, [lig('2 bis'), lig('2'), lig('0 A'), lig('900'), lig('307')]);
+  const T12 = [['SEQUENCE'], ['12'], ['12 BIS'], ['12 TER'], ['12 quater'], ['13']];
+  test('v18 · place par numéro : 12 A avant 12 BIS, puis TER, QUATER (même ordre que l’app)', ctx.placeParNumero_(T12, 0, 0, '12 A') === 2 && ctx.placeParNumero_(T12, 0, 0, '12 QUINQUIES') === 5 && ctx.placeParNumero_(T12.filter(l => l[0] !== '12 quater'), 0, 0, '12 QUATER') === 4);
   test('v18 · import : version du dépouillement affichée, notée avec l’import', S.PARAMETRES.some(l => affiche(l[0]) === 'VERSION DEPOUILLEMENT' && affiche(l[1]) === '7') && jrn().some(j => j.ACTION === 'version du dépouillement' && j.IMPORT === I18));
   test('v18 · import : colonne créée notée au JOURNAL', jrn().some(j => j.ACTION === 'colonne créée' && j.IMPORT === I18 && j.COLONNE === 'Véhicules de jeu'));
   b = adm({ action: 'journal' });

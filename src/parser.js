@@ -54,23 +54,23 @@
   }
   // la première case d'une ligne, reconnue au blanc qui la suit ou à la position de la colonne suivante (xMax)
   function premiereCase(ligne, xMax) {
-    const h = ligne.h || 10;
-    let t = '', fin = null;
-    for (const p of ligne.parts || [{ x: ligne.x, fin: ligne.x, s: ligne.text }]) {
-      if (fin != null && (p.x - fin > h * 0.75 || p.x >= (xMax || Infinity))) break;
+    const h = ligne.h || 10, L = ligne.parts || [{ x: ligne.x, fin: ligne.x, s: ligne.text }];
+    let t = '', fin = null, seule = false;
+    for (const p of L) {
+      if (fin != null && (p.x - fin > h * 0.75 || p.x >= (xMax || Infinity))) { seule = true; break; }
       t += (fin != null && p.x - fin > h * 0.15 ? ' ' : '') + p.s; fin = p.fin;
-      if (/\s{2,}/.test(p.s)) break;
+      if (/\s{2,}/.test(p.s)) { seule = true; break; }
     }
-    return t.split(/\s{2,}/)[0].trim();
+    return { brut: t.split(/\s{2,}/)[0].trim(), seule };
   }
   // les numéros de cette case. Si elle contient aussi du texte (« 4 B BAR » sans colonnes séparées), seul le numéro du début compte,
-  // et J ou N y est l'effet (jour, nuit) : « 4 J BAR » est la séquence 4.
+  // et J ou N y est l'effet (jour, nuit) : « 4 J BAR » est la séquence 4. aVoir : la case n'est pas un simple numéro, à signaler.
   function numerosEnTete(ligne, xMax) {
-    const brut = premiereCase(ligne, xMax), t = brut.replace(MOT_NUM, '$1 ').trim();
+    const { brut, seule } = premiereCase(ligne, xMax), t = brut.replace(MOT_NUM, '$1 ').trim();
     const seuls = new RegExp('^(?:' + NUMERO + ')(?:(?:\\s*[,;/&+]\\s*|\\s+et\\s+|\\s+)(?:' + NUMERO + '))*$', 'i');
-    if (seuls.test(t)) return { brut, nums: numeros(t) };
+    if (seuls.test(t)) return { brut, nums: numeros(t), aVoir: false };
     const m = new RegExp('^' + NUMERO, 'i').exec(t);
-    return { brut, nums: m ? [m[0].replace(/^(\d+)\s[JN]$/i, '$1').trim()] : [] };
+    return { brut, nums: m ? [m[0].replace(/^(\d+)\s[JN]$/i, '$1').trim()] : [], aVoir: /^\d/.test(t) && (!m || seule) && !/^\d{1,2}\s*[hH:]/.test(t) };
   }
 
   // ---------- PDF -> lignes ----------
