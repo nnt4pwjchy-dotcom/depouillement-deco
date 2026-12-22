@@ -111,13 +111,12 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
 .tpasses > ul.pvers { padding: 0; color: var(--fg); }
 .tpasses .tdec { font-size: 17px; }
 .tpasses .days { padding: 0 14px 14px; }
-.tsd { margin: 0 0 16px; padding: 12px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); scroll-margin-top: calc(var(--headh, 160px) + 12px); }
+.tsd { margin: 0 0 16px; padding: 12px 18px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
 .tsd h2 { margin: 0 0 4px; color: var(--alert); }
 .tsd h2, .tvide h1, .tvide h2, .ph { font-family: var(--f-cond); font-weight: 800; font-size: 22px; letter-spacing: .02em; }
 .tsd ul { margin: 0; padding: 0; list-style: none; }
 .tsd li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; padding: 6px 0; }
 .tsd li + li { border-top: 1px solid var(--line); }
-tr#sans-date { scroll-margin-top: calc(var(--headh, 160px) + 12px); }
 .tournote { margin: 6px 0 0; color: var(--muted); font-size: 15px; }
 .tvide { display: flex; flex-direction: column; align-items: flex-start; gap: 12px; margin: 0 0 16px; padding: 24px; font-size: 16px; }
 .tvide h1, .tvide h2 { margin: 0; color: var(--fg); text-transform: uppercase; letter-spacing: .04em; }

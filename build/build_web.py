@@ -112,7 +112,7 @@ def rep_bloc(debut, fin, b):   # remplace tout ce qui va de « debut » à « fi
 # menu : 5 onglets, les mêmes sur ordinateur et téléphone ; « N propositions à valider » seulement quand il y en a (web.js : majOngletProp)
 def svg(d): return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + d + '</svg>'
 rep_bloc('    <nav class="tabs" id="tabs" aria-label="Vues">', '  </div>\n</header>', '    <nav class="tabs" id="tabs" aria-label="Vues">\n'
-    + '      <a href="#sequences" data-v="sequences" aria-label="Dépouillement">' + svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M8 4v16"/>') + '<span class="lg">Dépouillement</span><span class="sm">Tableau</span></a>\n'
+    + '      <a href="#sequences" data-v="sequences">' + svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M8 4v16"/>') + '<span class="lg">Dépouillement</span><span class="sm">Tableau</span></a>\n'
     + '      <a href="#decors" data-v="decors" aria-label="Décors">' + svg('<path d="M3 21V9l9-6 9 6v12z"/><path d="M9 21v-7h6v7"/>') + 'Décors</a>\n'
     + '      <a href="#questions" data-v="questions" aria-label="Questions">' + svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/>') + 'Questions</a>\n'
     + '      <a href="#fds" data-v="fds" id="tabFds" aria-label="Feuilles de service" hidden>' + svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M7 14h4M7 17h7"/>') + 'FDS</a>\n'
@@ -152,8 +152,8 @@ rep("\n    + days.map(day => `<a class=\"chip\" href=\"#fds-${day.key}\">${day.k
 rep("          ${s.ecart && s.ecart.length ? `<div class=\"ecartbox\" role=\"note\">", "          ${dates.length ? `<div class=\"bdates\"><span>Tournage :</span>${dates.join('')}</div>` : ''}\n          ${s.ecart && s.ecart.length ? `<div class=\"ecartbox\" role=\"note\">")
 rep_bloc("  if (s.decor) {\n    const info = infoFor(s);", "  return `<div class=\"sband frame\">", "")
 rep("        ${nav}</div>\n      ${foot}</div>`;", "        ${nav}</div></div>`;")
-rep("""<a class="btn small" href="#${prev.hash}" title="Séquence précédente">←""", """<a class="btn small" href="#${prev.hash}" title="Séquence précédente" aria-label="Séquence précédente : ${esc(prev.label)}">←""")
-rep("""<a class="btn small" href="#${next.hash}" title="Séquence suivante">""", """<a class="btn small" href="#${next.hash}" title="Séquence suivante" aria-label="Séquence suivante : ${esc(next.label)}">""")
+rep("""<a class="btn small" href="#${prev.hash}" title="Séquence précédente">←""", """<a class="btn small" href="#${prev.hash}" title="Séquence précédente" aria-label="Séq. ${esc(prev.label)}, séquence précédente">←""")
+rep("""<a class="btn small" href="#${next.hash}" title="Séquence suivante">""", """<a class="btn small" href="#${next.hash}" title="Séquence suivante" aria-label="Séq. ${esc(next.label)}, séquence suivante">""")
 rep("`<dl class=\"fields\">${ctx.join('')}${needs.length", "`<dl class=\"fields\">${ctx.length ? `<div class=\"ctxf\">${ctx.join('')}</div>` : ''}${needs.length")
 rep_bloc("  const foot = s.cells ? `<div class=\"pfoot\">", "  addRecent('Séq. ' + s.label, s.hash);",
     "  const autres = s.decor ? S.all.filter(x => x.dk === s.dk && x !== s) : [];\n"
@@ -243,6 +243,10 @@ rep("  if (F.status !== 'ready') return viewFDS();\n", "  if (!F.days) return vi
 rep("  const prev = F.days[i - 1], next = F.days[i + 1];\n", "  const prev = F.days[i - 1], next = F.days[i + 1]; itemsDu(day);\n")
 rep("<h2>Jour introuvable</h2><p>Cette FDS n’est plus dans le dossier.</p>", "<h1>Jour introuvable</h1><p>Cette FDS n’est plus dans le dossier.</p>")
 rep("<h1>${esc(day.jour || '')} · ${esc(dayLong(day))}</h1>", "<h1>${[day.jour, dayLong(day)].filter(Boolean).map(esc).join(' · ')}</h1>")
+# hauteur de l'en-tête : suivie par un observateur (web.js), plus mesurée à chaque dessin
+rep("  if (hd) document.documentElement.style.setProperty('--hdrh', hd.offsetHeight + 'px');\n", "")
+rep("  if (hd) document.documentElement.style.setProperty('--headh', (window.matchMedia('(max-width: 760px)').matches ? 0 : hd.offsetHeight) + 'px');\n", "")
+rep("  const hd = document.querySelector('header.top');\n", "")
 rep("(g.villes || '—') + ' villes · '", "(g.villes || '—') + (g.villes > 1 ? ' villes · ' : ' ville · ')")
 rep("    if (f.note && f.note.length) h += `<div class=\"fdsnote\"", "    if (day.plusieurs) h += `<div class=\"ecartbox\"><b>${F.days.filter(d => d.date === day.date && d.kind === 'fds').length} FDS pour ce jour</b><span>Leurs séquences sont réunies dans l’onglet Tournage. Si une FDS en remplace une autre, retire l’ancien PDF du dossier FDS.</span></div>`;\n    h += fdsAVerifier(day);\n    if (f.note && f.note.length) h += `<div class=\"fdsnote\"")
 

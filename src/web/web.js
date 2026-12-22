@@ -1767,6 +1767,13 @@
     const d = el.querySelector('details'); if (d) d.open = ouvert;
     if (tenu) tenu();
   };
+  // hauteur de l'en-tête, pour tout ce qui se cale dessous (--hdrh au téléphone, --headh sur ordinateur)
+  const barreHaut = document.querySelector('header.top'), petitEcran = matchMedia('(max-width: 760px)');
+  const direHauteur = () => {
+    const h = barreHaut.offsetHeight, st = document.documentElement.style;
+    st.setProperty('--hdrh', h + 'px'); st.setProperty('--headh', (petitEcran.matches ? 0 : h) + 'px');
+  };
+  if (window.ResizeObserver) new ResizeObserver(direHauteur).observe(barreHaut); else { direHauteur(); addEventListener('resize', direHauteur); }
   // le détail des versions se ferme comme un menu : clic ailleurs ou Échap
   document.addEventListener('click', e => { const d = document.querySelector('.hvd[open]'); if (d && !d.contains(e.target)) d.open = false; });
   document.addEventListener('keydown', e => { const d = e.key === 'Escape' && document.querySelector('.hvd[open]'); if (d) { d.open = false; d.querySelector('summary').focus(); } });

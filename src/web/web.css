@@ -435,6 +435,7 @@ table.dep, table.chtable, table.impraw, .hit { font-size: var(--t-tab); }
 /* contours des champs */
 .searchbox input, select.sel, select.epsel, .form input, .form textarea, .dform input, .dform textarea, .decq, .drop, .rmbody input, .rmbody textarea { border-color: var(--edge); }
 .modta:focus, .searchbox input:focus, .decq:focus-within { border-color: var(--ink); }
+.decq:focus-within { box-shadow: var(--glow); }
 
 /* numéros de séquence : 26 px de haut au moins */
 .seqlink, .seqchip, table.dtable .chipcell .seqlink { display: inline-flex; align-items: center; justify-content: center; min-width: 28px; min-height: 26px; padding: 0 6px; }
@@ -447,6 +448,15 @@ table.dep tr:hover .rowl, .rowl:focus-visible { text-decoration: underline; text
 table.mtable td.mc.on { padding: 0; }
 .mcb { display: block; width: 100%; min-height: 34px; padding: 6px 4px; border: 0; background: none; color: inherit; font: inherit; }
 .mcb:focus-visible { outline-offset: -3px; }
+/* liens dans un texte : 24 px de haut au moins à la souris, 44 au doigt (plus bas), sans déplacer le texte */
+.rowl, .tdec, .nw > a, .bdec a, .wn a, .jd > a { position: relative; }
+.rowl::after, a.tdec::after, .nw > a::after, .wn a::after { content: ""; position: absolute; inset: -4px -8px; }
+.dbody p > a { display: inline-flex; align-items: center; min-height: 26px; }
+.pjrs > summary { min-height: 26px; }
+/* au clavier, un élément atteint en remontant ne reste jamais sous une barre fixe */
+html { scroll-padding-top: calc(var(--headh, 160px) + 12px); }
+.tablewrap.big { scroll-padding-top: 52px; }
+section.ville { scroll-margin-top: 0; }
 /* titre de page ou fenêtre qui reçoit le focus sans action possible : pas de cadre */
 .wmodal:focus, h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus, h3[tabindex="-1"]:focus { outline: none; }
 a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-visible, .plusrow:focus-visible, .pjlien:focus-visible { outline-offset: -3px; }
@@ -481,6 +491,19 @@ a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-vis
   .chip { min-height: 0; }
   a.chip, button.chip, .chars .chip { min-height: 44px; }
   .seqlink, .seqchip, table.dtable .chipcell .seqlink { min-width: 44px; min-height: 44px; }
+  /* au doigt : 44 px partout */
+  .webpanel .row .btn, .jrow .btn, .pcard .btn { min-height: 44px; }
+  .tips button { min-width: 44px; min-height: 44px; }
+  .emdecl { min-height: 44px; }
+  .decq { height: 44px; }
+  .decq input { min-height: 42px; }
+  /* 16 px dans les champs : en dessous, l'iPhone agrandit la page dès qu'on y touche */
+  select.epsel, .decq input, .dform input, .dform textarea, .emrow select { font-size: 16px; }
+  select.epsel { letter-spacing: 0; }
+  .roletxt summary, .techcard > summary, .pjrs > summary, .avscenes > summary, .pimport details summary, #impNeuves summary, .pretour a, .dbody p > a { min-height: 44px; }
+  .pjrs > summary { padding-block: 12px; }
+  .bdec a::after, a.tdec::after, .nw > a::after, .wn a::after, .jd > a::after { content: ""; position: absolute; inset: -11px -8px; }
+  html { scroll-padding: calc(var(--hdrh, 64px) + 12px) 0 calc(96px + env(safe-area-inset-bottom, 0px)); }
   .fsheet .fl > span, .rmbody label > span, .where .wm { font-size: var(--t-min); }
   .where .wr, .where .nov { grid-template-columns: minmax(0, 1fr) auto; }
   .pips i { width: 22px; height: 22px; font-size: var(--t-min); }
@@ -493,5 +516,6 @@ a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-vis
 @media (max-width: 349px) {
   nav.tabs { left: 10px; right: 10px; padding: 5px 4px; }
   nav.tabs a { font-size: 12.5px; letter-spacing: 0; }
+  select.epsel { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .hvd > summary::after, .tpasses > summary::before { transition: none; } }
