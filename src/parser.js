@@ -63,14 +63,14 @@
     }
     return { brut: t.split(/\s{2,}/)[0].trim(), seule };
   }
-  // les numéros de cette case. Si elle contient aussi du texte (« 4 B BAR » sans colonnes séparées), seul le numéro du début compte,
-  // et J ou N y est l'effet (jour, nuit) : « 4 J BAR » est la séquence 4. aVoir : la case n'est pas un simple numéro, à signaler.
+  // les numéros de cette case. Si elle contient aussi du texte (« 4 B BAR », « 12/13 BAR » sans colonnes séparées), seuls les numéros du
+  // début comptent, et J ou N y est l'effet (jour, nuit) : « 4 J BAR » est la séquence 4. aVoir : la case n'est pas un simple numéro, à signaler.
   function numerosEnTete(ligne, xMax) {
     const { brut, seule } = premiereCase(ligne, xMax), t = brut.replace(MOT_NUM, '$1 ').trim();
-    const seuls = new RegExp('^(?:' + NUMERO + ')(?:(?:\\s*[,;/&+]\\s*|\\s+et\\s+|\\s+)(?:' + NUMERO + '))*$', 'i');
-    if (seuls.test(t)) return { brut, nums: numeros(t), aVoir: false };
-    const m = new RegExp('^' + NUMERO, 'i').exec(t);
-    return { brut, nums: m ? [m[0].replace(/^(\d+)\s[JN]$/i, '$1').trim()] : [], aVoir: /^\d/.test(t) && (!m || seule) && !/^\d{1,2}\s*[hH:]/.test(t) };
+    const entre = '\\s*[,;/&+]\\s*|\\s+et\\s+', liste = (sep, fin) => new RegExp('^(?:' + NUMERO + ')(?:(?:' + sep + ')(?:' + NUMERO + '))*' + fin, 'i');
+    if (liste(entre + '|\\s+', '$').test(t)) return { brut, nums: numeros(t), aVoir: false };
+    const m = liste(entre, '').exec(t);
+    return { brut, nums: m ? numeros(m[0].replace(/(\d)\s[JN]$/i, '$1')) : [], aVoir: /^\d/.test(t) && (!m || seule) && !/^\d{1,2}\s*[hH:]/.test(t) };
   }
 
   // ---------- PDF -> lignes ----------

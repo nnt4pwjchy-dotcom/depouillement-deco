@@ -151,7 +151,13 @@ async def propositions(g):
     await revenir(c); check('contributeur : le texte validé arrive chez lui', await attendre(c, '#main', 'jumelles'))
     await aller(p, 'journal'); b = p.locator('.jrow [data-act=webJAnnuler]').first; await b.click(); await b.click()
     check('Historique : annuler remet le texte d’avant', await g.google_devient("M.seq('202').ACCESSOIRES === 'Thermos.'"), await g.google("M.seq('202').ACCESSOIRES"))
-    # question posée par le contributeur, réponse proposée puis validée
+    # écrans déjà ouverts une fois : ce qui est arrivé depuis s'y trouve sans « Rafraîchir »
+    await aller(c, 'seq-203'); await c.locator('[data-act=webModOn]:visible').first.click(); await c.fill('#webModal textarea[aria-label=NOTES]', 'Prévoir deux badges.'); await c.click('#modSend')
+    await g.google_devient('M.onglets.SOUMISSIONS.objets().length === 2'); await revenir(p); await attendre(p, '#tabProp', '1 proposition à valider'); await aller(p, 'propositions')
+    check('Propositions rouvertes : la nouvelle proposition y est', await attendre(p, '#main', 'Prévoir deux badges'), await lire(p, '#main'))
+    await p.click('[data-act=webPValider]'); await g.google_devient("M.seq('203').NOTES === 'Prévoir deux badges.'"); await aller(p, 'journal')
+    check('Historique rouvert : la dernière écriture y est', await attendre(p, '#jList .jrow', 'Prévoir deux badges'), await lire(p, '#jList .jrow'))
+    # question posée par le contributeur
     await c.locator('#qPoser').click(); await c.fill('#qmTexte', 'Quel modèle de voiture ?'); await c.click('#qmSend')
     if await c.locator('#qmErr:visible').count(): await c.click('#qmDeco'); await c.click('#qmSend')
     check('question posée : écrite dans l’onglet QUESTIONS', await g.google_devient("!!M.onglets.QUESTIONS && M.onglets.QUESTIONS.objets().some(q => q.QUESTION === 'Quel modèle de voiture ?')"))
@@ -255,10 +261,25 @@ async def reseau(g):
     ok = await g.google_devient("appels.filter(a => a.action === 'proposerLot').length === 2")
     r = await g.google("({ cles: appels.filter(a => a.action === 'proposerLot').map(a => a.corps.cle), texte: M.seq('202').ACCESSOIRES, notes: M.onglets.JOURNAL.objets().length })")
     check('réponse perdue : la demande repart avec la même clé et n’est faite qu’une fois', ok and r['cles'][0] and r['cles'][0] == r['cles'][1] and r['texte'] == 'Thermos bleu.' and r['notes'] == 1, r)
+
+    # le réseau ne revient pas : la saisie reste dans la fenêtre, et l'envoi suivant ne fait la demande qu'une fois
+    await aller(p, 'seq-201'); await g.google("appels.length = 0; pannes.push({ action: 'proposerLot', quoi: 'avant', fois: 4 })")
+    await p.locator('[data-act=webModOn]:visible').first.click(); champ = p.locator('#webModal textarea[aria-label=NOTES]'); await champ.fill('Vitre à casser.'); await p.click('#modSend')
+    dit = await attendre(p, '#modErr', 'ne répond pas', 30000)
+    check('réseau coupé : message clair, saisie gardée', dit and await champ.input_value() == 'Vitre à casser.' and await g.google("M.seq('201').NOTES") == '')
+    await p.click('#modSend'); ok = await g.google_devient("M.seq('201').NOTES === 'Vitre à casser.'")
+    r = await g.google("({ cles: [...new Set(appels.filter(a => a.action === 'proposerLot').map(a => a.corps.cle))].length, notes: M.onglets.JOURNAL.objets().length })")
+    check('réseau revenu : « Écrire » aboutit, une seule fois', ok and r == {'cles': 1, 'notes': 2}, r)
+
     await g.google("pannes.push({ action: 'journal', quoi: 'html', fois: 2 })"); await aller(p, 'journal')
     check('page d’erreur de Google : dite en français', await attendre(p, '#main', 'Google a renvoyé une page d’erreur au lieu de répondre'), await lire(p, '#main'))
     await p.locator('#main [data-act=webJList]').first.click()
     check('… et « Réessayer » suffit', await attendre(p, '#jList', 'Thermos bleu'), await lire(p, '#main'))
+    await g.google("appels.length = 0; pannes.push({ action: 'personnes', quoi: 'html', fois: -1 })"); await aller(p, 'personnes')
+    dit = await attendre(p, '#main', 'Liste indisponible'); await p.wait_for_timeout(2500)
+    check('liste illisible : deux essais, pas de demande en boucle', dit and await g.google("appels.filter(a => a.action === 'personnes').length") == 2, await g.google('appels.map(a => a.action)'))
+    await g.google('pannes.length = 0'); await aller(p, 'projet'); await aller(p, 'personnes')
+    check('… et l’écran rouvert se lit à nouveau', await attendre(p, '#main', 'contrib@test.fr'), await lire(p, '#main'))
 
 
 # ---------- historique complet ----------

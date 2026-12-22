@@ -698,20 +698,25 @@
 
   // ---------- écran « Personnes » (administrateurs) ----------
   // La liste vient de l'onglet UTILISATEURS, lue et modifiée par le script ; chaque changement est noté dans JOURNAL.
-  const PERS = { liste: null, proprio: '', lu: 0, busy: false, err: '', ok: '', form: { email: '', nom: '', role: '' }, edits: {}, demandes: [], demRole: {}, demNom: {} };
+  // busy : un changement est en cours (tout est grisé) ; lit : la liste est relue en arrière-plan (rien n'est grisé)
+  const PERS = { liste: null, proprio: '', lu: 0, busy: false, lit: false, n: 0, err: '', ok: '', form: { email: '', nom: '', role: '' }, edits: {}, demandes: [], demRole: {}, demNom: {} };
   W.pers = PERS;
   const rerender = () => { const A = W.app; if (A && ['personnes', 'projet'].indexOf(A.view()) >= 0) A.render(); };
   async function chargerPersonnes(force) {
-    if (!W.peut('personnes') || PERS.busy || !W.jeton) return;
+    if (!W.peut('personnes') || PERS.busy || PERS.lit || !W.jeton) return;
     if (!force && PERS.liste && Date.now() - PERS.lu < 30000) return;
-    PERS.busy = true; PERS.err = ''; rerender();
-    try { const rep = await call('personnes'); PERS.liste = rep.personnes; PERS.demandes = rep.demandes || []; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); if (setWho(rep)) publish(); }
+    const n0 = PERS.n; PERS.lit = true; PERS.err = ''; rerender();
+    try {
+      const rep = await call('personnes');
+      if (PERS.n === n0) { PERS.liste = rep.personnes; PERS.demandes = rep.demandes || []; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); }   // sinon un changement, parti entre-temps, rapporte la liste
+      if (setWho(rep)) publish();
+    }
     catch (e) { if (!refusal(e)) { PERS.err = e.code === 'REFUSE' ? 'Réservé aux administrateurs.' : 'Liste illisible : ' + e.message; if (e.code === 'REFUSE') refresh(true); } }
-    finally { PERS.busy = false; rerender(); }
+    finally { PERS.lit = false; rerender(); }
   }
   async function changerPersonne(action, extra, okMsg) {
     if (PERS.busy) return;
-    PERS.busy = true; PERS.err = ''; PERS.ok = ''; rerender();
+    PERS.n++; PERS.busy = true; PERS.err = ''; PERS.ok = ''; rerender();
     try {
       const rep = await call(action, extra);
       PERS.liste = rep.personnes; PERS.demandes = rep.demandes || PERS.demandes; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); PERS.ok = okMsg;
@@ -728,7 +733,7 @@
   W.personnesHTML = function () {
     const head = '<div class="view-title"><h1>Personnes</h1><span class="vtbtns"><a class="btn small" href="#projet">‹ Projet</a></span></div>';
     if (!W.peut('personnes')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2><p>Seul un administrateur peut ajouter des personnes ou changer les rôles. Demande à un administrateur si ton rôle doit changer.</p></div>';
-    if (!PERS.liste) { setTimeout(() => chargerPersonnes(false), 0); return head + `<div class="empty"><h2>${PERS.err ? 'Liste indisponible' : 'Lecture de la liste…'}</h2><p>${esc(PERS.err || 'Onglet UTILISATEURS du dépouillement.')}</p>${PERS.err ? '<div class="tips"><button class="btn" type="button" data-act="webPReload">Réessayer</button></div>' : ''}</div>`; }
+    if (!PERS.liste) { if (!PERS.err) setTimeout(() => chargerPersonnes(false), 0); return head + `<div class="empty"><h2>${PERS.err ? 'Liste indisponible' : 'Lecture de la liste…'}</h2><p>${esc(PERS.err || 'Onglet UTILISATEURS du dépouillement.')}</p>${PERS.err ? '<div class="tips"><button class="btn" type="button" data-act="webPReload">Réessayer</button></div>' : ''}</div>`; }
     const L = PERS.liste, F = PERS.form, dis = PERS.busy ? ' disabled' : '';
     const n = r => L.filter(p => p.role === r).length;
     const rows = L.map(p => {
@@ -753,7 +758,7 @@
       <section class="panel webpanel"><h2>Liste · ${L.length} personne${L.length > 1 ? 's' : ''}</h2>
         <p class="hint" style="margin:0 0 10px">${n('administrateur')} administrateur${n('administrateur') > 1 ? 's' : ''} · ${n('contributeur')} contributeur${n('contributeur') > 1 ? 's' : ''}</p>
         <div class="list" id="pList">${rows}</div>
-        <div class="row">${rafraichir('webPReload', PERS.busy)}</div>
+        <div class="row">${rafraichir('webPReload', PERS.busy || PERS.lit)}</div>
         <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du dépouillement ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne.</p></section>
       <section class="panel webpanel"><h2>Rôles</h2><div class="form ro">
         <div class="f"><span class="label">Contributeur</span><span class="val">Consulte tout, pose des questions, complète les fiches décors, propose des modifications (cellules déco, contexte, ajout ou suppression de séquence, import d’un tableau) et des réponses aux questions.</span></div>
@@ -787,7 +792,7 @@
   // Contributeur : propose (validé par un administrateur), répond directement dans les colonnes QUESTIONS.
   // Administrateur : écrit directement (ou met en file d'attente), valide / refuse / corrige, annule depuis le journal.
   // Le script vérifie tout (droits, conflits, limite) ; l'app n'affiche que ce qui est permis.
-  const PROP = { open: null, text: '', motif: '', avant: '', vals: {}, busy: false, err: '', ok: '', okSeq: '', liste: null, limite: null, lu: 0, lerr: '',
+  const PROP = { open: null, text: '', motif: '', avant: '', vals: {}, busy: false, err: '', ok: '', okSeq: '', liste: null, limite: null, lu: 0, lerr: '', neuves: '',
     edits: {}, lots: {}, comments: {}, conflits: {}, armed: {}, msg: {}, enCours: {},
     journal: null, imports: null, jsuite: false, jancien: 0, jImpTous: false, jerr: '', jpanne: '', jlu: 0, jconf: {}, jarmed: {}, jmsg: '', jEnCours: {} };
   W.prop = PROP;
@@ -855,7 +860,7 @@
   W.rev = 0; W.ecritures = 0; W.nEcritures = 0; W.relireApres = false;
   let chaine = Promise.resolve();
   function enchainer(f) {
-    W.ecritures++; W.nEcritures++; majEcritures();
+    W.ecritures++; W.nEcritures++; PROP.lu = PROP.jlu = 0; majEcritures();
     const p = chaine.then(f, f);
     chaine = p.catch(() => {}).then(() => {
       if (--W.ecritures === 0) { majEcritures(); if (W.relireApres) { W.relireApres = false; refresh(true); } }
@@ -985,9 +990,15 @@
     if (!W.peut('journal') || PROP.lbusy || !W.jeton) return;
     if (!force && PROP.liste && Date.now() - PROP.lu < 20000) return;
     PROP.lbusy = true; PROP.lerr = '';
-    try { await chaine; const rep = await call('propositions'); PROP.liste = rep.propositions; PROP.limite = rep.limite; PROP.lu = Date.now(); if (setWho(rep)) publish(); majAttente(); }
+    let depassee = false;
+    try {
+      await chaine; const n0 = W.nEcritures, rep = await call('propositions');
+      depassee = W.nEcritures !== n0;   // quelque chose a été écrit pendant la lecture : elle est refaite
+      if (!depassee) { PROP.liste = rep.propositions; PROP.limite = rep.limite; PROP.lu = Date.now(); majAttente(); }
+      if (setWho(rep)) publish();
+    }
     catch (e) { if (!refusal(e)) PROP.lerr = e.message; }
-    finally { PROP.lbusy = false; rerenderSeq(); }
+    finally { PROP.lbusy = false; if (depassee) chargerPropositions(true); else quandLibre(rerenderSeq); }
   }
   function majAttente() {
     if (!W.payload || !PROP.liste) return;
@@ -1116,14 +1127,18 @@
   W.propositionsHTML = function () {
     const head = `<div class="view-title"><h1 class="hprop">Propositions</h1><span class="vtbtns">${W.peut('journal') ? `${rafraichir('webPList', PROP.lbusy)}<a class="btn small" href="#journal" id="pHistLink">Historique ›</a>` : ''}</span></div>`;
     if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2><p>Les propositions sont validées par un administrateur.</p></div>';
-    if (!PROP.liste) { setTimeout(() => chargerPropositions(false), 0); return head + `<div class="empty"><h2>${PROP.lerr ? 'Liste indisponible' : 'Lecture des propositions…'}</h2><p>${esc(PROP.lerr || 'Onglet SOUMISSIONS du dépouillement.')}</p>${PROP.lerr ? '<div class="tips"><button class="btn" type="button" data-act="webPList">Réessayer</button></div>' : ''}</div>`; }
+    if (!PROP.liste) { if (!PROP.lerr) setTimeout(() => chargerPropositions(false), 0); return head + `<div class="empty"><h2>${PROP.lerr ? 'Liste indisponible' : 'Lecture des propositions…'}</h2><p>${esc(PROP.lerr || 'Onglet SOUMISSIONS du dépouillement.')}</p>${PROP.lerr ? '<div class="tips"><button class="btn" type="button" data-act="webPList">Réessayer</button></div>' : ''}</div>`; }
     // retours du 07/12 : plus de liste « Décidées récemment » ; une proposition décidée ici reste visible avec son résultat
     // jusqu'au prochain « Rafraîchir »
     const L = PROP.liste, nAtt = L.filter(p => p.statut === 'en attente').length, att = L.filter(p => p.statut === 'en attente' || PROP.msg[p.id]);
     const admin = estAdmin();
+    // une proposition arrivée depuis la dernière lecture (l'onglet la compte déjà) : la liste est relue
+    const neuves = ((W.payload && W.payload.attente) || []).map(a => a.id).filter(id => id && !L.some(p => p.id === id)).join();
+    if (neuves && neuves !== PROP.neuves) { PROP.neuves = neuves; setTimeout(() => chargerPropositions(true), 0); }
     return head + `<div class="grid2" style="grid-template-columns:1fr">
       <section class="panel webpanel"><h2>${admin ? 'À valider' : 'En attente'} · ${nAtt}</h2>
         ${PROP.lotMsg ? `<p class="log${/^⚠/.test(PROP.lotMsg) ? ' err' : ''}" id="pLotMsg" style="margin:0 0 10px">${esc(PROP.lotMsg)}</p>` : ''}
+        ${PROP.lerr ? `<p class="log err" id="pPanne" style="margin:0 0 10px">La liste n’a pas pu être relue : ${esc(PROP.lerr)}</p>` : ''}
         ${att.length ? `<div class="plist" id="pAtt">${groupes(att).map(g => g.imp ? groupeImport(g) : carte(g.p)).join('')}</div>` : '<p class="hint" style="margin:0">Aucune proposition en attente.</p>'}
       </section></div>`;
   };
@@ -1145,9 +1160,10 @@
     if (!W.peut('journal') || PROP.jbusy || !W.jeton) return;
     if (!force && PROP.journal && Date.now() - PROP.jlu < 20000) return;
     PROP.jbusy = true; PROP.jerr = ''; PROP.jpanne = '';
-    try { await chaine; journalRecu(await call('journal')); }
+    let depassee = false;
+    try { await chaine; const n0 = W.nEcritures, rep = await call('journal'); depassee = W.nEcritures !== n0; if (!depassee) journalRecu(rep); }
     catch (e) { if (!refusal(e)) { PROP.jerr = e.message; if (PROP.journal) PROP.jpanne = e.message; } }
-    finally { PROP.jbusy = false; rerenderSeq(); }
+    finally { PROP.jbusy = false; if (depassee) chargerJournal(true); else rerenderSeq(); }
   }
   async function journalAncien() {
     if (PROP.jbusy || !PROP.jsuite) return;
@@ -1709,7 +1725,12 @@
     if (document.activeElement) document.activeElement.blur();
     DESSIN.attente = () => { const x = document.getElementById(id); if (!x) return false; viserTitre(x); return true; };
   }
+  const pageOuverte = () => location.hash || '#sequences';
+  // Propositions, Historique et Personnes gardent leur liste ; à l'ouverture de l'écran, elle est relue si elle a plus de quelques
+  // secondes ou si quelque chose a été écrit depuis, et une panne d'avant est oubliée
+  const LISTES = { '#propositions': [PROP, 'liste', 'lerr', chargerPropositions], '#journal': [PROP, 'journal', 'jerr', chargerJournal], '#personnes': [PERS, 'liste', 'err', chargerPersonnes] };
   W.avantRendu = function () {
+    const L = pageOuverte() !== DESSIN.page && LISTES[pageOuverte()]; if (L && !L[0][L[1]]) L[0][L[2]] = '';
     const main = document.getElementById('main'), D = DESSIN, a = document.activeElement, dedans = !!a && a !== main && main.contains(a);
     D.tenu = dedans ? tenir(main) : !a || a === document.body ? D.attente : null; D.attente = null;
     D.vues = dedans && !!a.closest('.tvues');
@@ -1721,8 +1742,8 @@
     D.filtre = filtreDe(main); D.cmp = c ? c.innerHTML : '';
   };
   W.apresRendu = function () {
-    const main = document.getElementById('main'), D = DESSIN, page = location.hash || '#sequences', meme = page === D.page, ouverture = D.page === null;
-    D.page = page; majBarre(); renderMsg();
+    const main = document.getElementById('main'), D = DESSIN, page = pageOuverte(), meme = page === D.page, ouverture = D.page === null, L = !meme && LISTES[page];
+    D.page = page; majBarre(); renderMsg(); if (L && L[0][L[1]]) setTimeout(() => L[3](false), 0);
     const cmp = document.getElementById('cmp'); if (meme && cmp && D.cmp) cmp.innerHTML = D.cmp;
     const plis = plisDe(main), defauts = {};
     Object.keys(plis).forEach(k => { const d = plis[k]; defauts[k] = d.open; if (meme && k in D.plis && D.defauts[k] === d.open) d.open = D.plis[k]; });
@@ -2882,7 +2903,7 @@
     if (!W.payload || !W.payload.dep) return head + '<div class="empty"><h2>Aucune donnée</h2><p>Connecte-toi pour lire le dépouillement.</p></div>';
     const peutImp = W.peut('proposerCellule'), dis = XL.busy || IMP.busy ? ' disabled' : '';
     if (estAdmin() && !IMP.memo) setTimeout(impChargerMemo, 0);
-    if (estAdmin() && !PERS.liste && W.peut('personnes')) setTimeout(() => chargerPersonnes(false), 0);
+    if (estAdmin() && !PERS.liste && !PERS.err && W.peut('personnes')) setTimeout(() => chargerPersonnes(false), 0);
     let h = head + `<div class="grid2" style="grid-template-columns:1fr"><section class="panel webpanel"><h2>Télécharger le dépouillement</h2>
       <p class="hint" style="margin:0">L’onglet DEPOUILLEMENT, avec ses couleurs, en fichier Excel (.xlsx) · lu le ${esc(luLabel())}.</p>
       <div class="row"><button class="btn primary" type="button" data-act="webXlDown" id="xlDown">Télécharger (.xlsx)</button></div></section>`;

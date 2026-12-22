@@ -52,6 +52,9 @@ async function fds() {
   const b = F.parseFDS({ lines: lignes });
   test('FDS en colonnes : chaque numéro est lu en entier, sans doublon', ['4B', '311BIS', '853BIS', '431ABC', '12-13', '12', '13', '7'].every(n => b.sequences.includes(n)) && b.sequences.filter(n => n === '7').length === 1, b.sequences);
   test('FDS en colonnes : « 360 Vid » est signalé (lu 360), une heure ne devient pas une séquence', b.aVerifier.some(x => x.ecrit === '360 Vid' && x.lu === '360') && !b.sequences.includes('8') && !b.sequences.includes('8H30'), [b.aVerifier, b.sequences]);
+  const simples = ['12/13 BAR INT JOUR', '20 et 21 A BAR EXT NUIT', '4 J BAR', '5 B BAR', '311 BIS HOTEL'].map((x, i) => ligne(760 - i * 15, [60, x]));
+  const c = F.parseFDS({ lines: [lignes[0], ligne(780, [60, 'N°SÉQ EFFET DÉCOR']), ...simples, ligne(600, [60, 'TOTAL 7'])] });
+  test('FDS sans colonnes séparées : tous les numéros du début de ligne (« 12/13 BAR »), sans l’effet (« 4 J BAR »)', egal(c.sequences, ['12', '13', '20', '21A', '4', '5B', '311BIS']), c.sequences);
   test('FDS : besoins par séquence dans les blocs déco, numéros en entier', b.depts.length === 1 && egal(b.depts[0].items[0].seqs, ['4B', '311BIS', '7']), b.depts);
 }
 
