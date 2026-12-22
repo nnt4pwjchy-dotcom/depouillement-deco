@@ -6,7 +6,7 @@ import json, shutil, sys
 from pathlib import Path
 root = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(root / 'build'))
-from assemble import assemble
+from assemble import assemble, check_js
 src = assemble(str(root) + '/')
 V = json.load(open(root / 'version.json', encoding='utf-8'))
 out_dir = Path(sys.argv[1]) if len(sys.argv) > 1 else root / 'docs'
@@ -25,17 +25,10 @@ rep('<title>Dépouillement déco</title>', '<title>Dépouillement déco</title>\
 # retours du 07/12/2026 : plus de « Tous les épisodes · Calculés sur… » en haut de Chiffres (seulement les filtres choisis)
 rep("<span class=\"hint\">${scope ? scope + ' · ' : ''}Calculés sur la version publiée</span>", "<span class=\"hint\">${scope}</span><span class=\"vtbtns\"><a class=\"btn small\" href=\"#projet\">‹ Projet</a></span>")
 rep("const scope = [S.ep !== '' ? epName(+S.ep) : multiEp() ? 'Tous les épisodes' : '', S.chRegion", "const scope = [S.ep !== '' ? epName(+S.ep) : '', S.chRegion")
-rep("'Impossible de charger la version publiée ('", "'Impossible de lire le dépouillement ('")
 rep("Séquence absente du scénario publié.", "Séquence absente du scénario (PDF du dossier SCENARIOS).")
 rep("Aucun scénario publié pour l’instant.", "Aucun scénario dans le dossier SCENARIOS pour l’instant.")
 rep("'Pas encore de scénario importé pour l’'", "'Pas encore de PDF dans le dossier SCENARIOS pour l’'")
-rep("<h2>Aucune version publiée</h2>", "<h2>Aucune donnée</h2>")
-rep("'Le dépouillement n’a pas encore été publié. Il apparaîtra ici automatiquement.'", "'Connecte-toi pour lire le dépouillement.'")
 rep("'<span class=\"hint\">À remplir depuis la page équipe.</span>'", "'<span class=\"hint\">À remplir dans l’onglet DECORS du dépouillement.</span>'")
-rep("  if (S.current && S.current.createdAt) bits.push('màj ' + new Date(S.current.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }));",
-    "  if (S.current && S.current.createdAt) bits.push('Dépouillement lu le ' + new Date(S.current.createdAt).toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' à ' + new Date(S.current.createdAt).toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }));")
-rep("$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée publiée' : '');",
-    "$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée' : '');")
 # jalon 2 : écran Personnes (#personnes, administrateurs ; rangé sous Projet / Plus)
 rep("'fds', 'projet', 'plus'].includes(h) ? h : 'recherche');", "'fds', 'projet', 'plus', 'personnes', 'propositions', 'journal', 'excel'].includes(h) ? h : 'sequences');")
 rep("function go(v) {", "// app web : accès de src/web/web.js à la vue affichée, au rendu et aux séquences\nwindow.__web.app = { view: () => S.view, render: () => render(), seqs: () => S.all || [], seqsEp: () => S.seqs || [], loadFDS: () => loadFDS(), seq: () => (S.view === 'seq' && S.byId ? S.byId[S.seqHash] || null : null) };\nfunction go(v) {")
@@ -52,15 +45,10 @@ rep("      if (skip.has(c.key) || ctxKeys.includes(c.key)) continue;\n      if (
 # jalon 4 : écran Questions (onglet QUESTIONS du Sheet, filtres état / pour qui)
 rep("  else if (S.view === 'questions') m.innerHTML = viewQuestions();", "  else if (S.view === 'questions') m.innerHTML = window.__web.questionsHTML(viewQuestions);")
 # jalon 4 : FDS lues dans le dossier FDS du Drive par le script ; dépôt par un administrateur
-rep('data-act="fdsReload" style="margin-left:8px">Actualiser</button></span></div>`;', 'data-act="fdsReload" style="margin-left:8px">Actualiser</button>${window.__web.fdsBtns()}</span></div>${window.__web.fdsInfo()}`;')
-rep("'Accès refusé par le script Google : réexporte le fichier équipe depuis ton outil, puis remplace-le sur le Drive.'", "'Accès refusé par le script Google : reconnecte-toi (Projet › Connexion).'")
-rep("'Le script Google ne trouve pas le dossier des FDS : vérifie FDS_FOLDER_ID dans Code.gs, puis redéploie une nouvelle version ('", "'Le script Google ne trouve pas le dossier des FDS : crée un dossier FDS à côté du dépouillement, ou indique son lien dans PARAMETRES › DOSSIER FDS ('")
 # jalon 4 : fiche décor écrite dans l'onglet DECORS (nom du décor et lieu passés au script, signée par le compte Google)
 rep('<div class="dform" id="decorForm" data-key="${esc(ficheKey(d.name, d.ville))}"', "<div class=\"dform\" id=\"decorForm\" data-key=\"${esc(ficheKey(d.name, d.ville))}\" data-decor=\"${esc(d.name)}\" data-ville=\"${esc(d.ville || '')}\"")
 rep("${k === 'notes' || k === 'acces' ? `<textarea id=\"df-${k}\">", "${k === 'notes' || k === 'acces' ? `<textarea id=\"df-${k}\"${k === 'notes' && !window.__web.peut('noteFiche') ? ' readonly title=\"Notes : contributeurs et administrateurs\"' : ''}>")
-rep('<label><span class="label">Ton prénom (pour l’historique)</span><input id="df-author" value="${esc(me)}" autocomplete="given-name"></label>', '<input id="df-author" type="hidden" value="${esc(window.__web.email || me)}"><p class="hint" style="margin:0">Écrit dans l’onglet DECORS du dépouillement, à ton nom, noté dans le journal.</p>')
-rep("  const author = document.getElementById('df-author').value.trim();", "  const author = document.getElementById('df-author').value.trim();\n  fields._decor = f.dataset.decor; fields._ville = f.dataset.ville || '';")
-rep("S.decorMsg = 'Enregistré. Toute l’équipe voit la fiche à jour.';", "S.decorMsg = 'Écrit dans le dépouillement (onglet DECORS). Toute l’équipe voit la fiche à jour.';")
+rep('<label><span class="label">Ton prénom (pour l’historique)</span><input id="df-author" value="${esc(me)}" autocomplete="given-name"></label>', '<p class="hint" style="margin:0">Écrit dans l’onglet DECORS du dépouillement, à ton nom, noté dans l’historique.</p>')
 # jalon 4 : remarques écrites dans l'onglet REMARQUES du Sheet
 rep("Ton message s’ajoute au Doc « Remarques équipe » sur le Drive.", "Ton message s’ajoute à l’onglet REMARQUES du dépouillement, avec ton adresse Google.")
 # retours du 07/12/2026 : bulle « Envoyer une remarque » retirée de l'app web (les questions font le même travail)
@@ -138,10 +126,6 @@ rep_bloc("  // sur téléphone, Questions, Projet et FDS sont rangés sous « Pl
 rep("if (a.dataset.v === active || (a.dataset.v === 'plus' && inPlus))", "if (a.dataset.v === active)")
 # revenir aux résultats : un clic dans la barre de recherche encore remplie
 rep("  $('#qclear').addEventListener('click',", "  q.addEventListener('focus', () => { if (q.value.trim() && S.view !== 'recherche') { S.q = q.value.trim(); go('recherche'); } });\n  $('#qclear').addEventListener('click',")
-# en-tête : titre et date de lecture ; le détail (réalisation, épisodes, séquences) reste au survol
-rep('<span class="kicker"><span class="rec" aria-hidden="true"></span>Dossier déco</span>', '')
-rep("$('#projSub').textContent = bits.join(' · ') || (S.status === 'empty' ? 'Aucune donnée' : '');",
-    "$('#projSub').title = bits.join(' · ');\n  $('#projSub').textContent = S.current && S.current.createdAt ? bits[bits.length - 1].replace('Dépouillement lu', 'Lu') : S.status === 'empty' ? 'Aucune donnée' : '';")
 
 # tableau : bouton « Écrans et animations » (remplace l'onglet Écrans) : séquences où TELEPHONES ou ANIMATIONS est rempli, cellules telles quelles
 rep("  const tgs = r.tournage ? tourGroups() : [];\n  if (S.tourFilter === '_none')", "  const ec = ecrCols(), aEcr = !!(ec.tel || ec.anim), ecrOn = aEcr && !!S.ecrOn, ecrKeys = [ec.anim, ec.tel].filter(Boolean);\n  if (ecrOn) rows = rows.filter(s => s.cells && ecrKeys.some(k => String(s.cells[k] || '').trim()));\n  const tgs = r.tournage ? tourGroups() : [];\n  if (S.tourFilter === '_none')")
@@ -192,6 +176,90 @@ function versionsHTML() {
 rep_bloc("// ---------- Plus (téléphone) :", '// ---------- import (propriétaire) ----------', "")
 rep("  else if (S.view === 'plus') m.innerHTML = viewPlus();\n", "")
 
+# ---------- version 18 : onglet Tournage, versions en haut, lisibilité et accessibilité ----------
+# Les fonctions entières qui changent sont dans src/web/ecrans.js et src/web/tournage.js, placés dans le script de l'app ;
+# les originales sont retirées ici. Le reste : remplacements exacts, comme plus haut.
+rep_bloc("function renderHeader() {", "function render() {", "")
+rep_bloc("async function saveDecorForm() {", "// ---------- feuilles de service ----------", "")
+rep_bloc("async function compareVersion(id) {", "// ---------- import (propriétaire) ----------", "")
+rep_bloc("function tourGroups() {", "function depCols()", "")
+rep_bloc("async function loadFDS() {", "function seqChip(it) {", "")
+rep_bloc("function viewFDS() {", "function isDecoDept(name)", "")
+rep("// ---------- import (propriétaire) ----------", open(root / 'src' / 'web' / 'ecrans.js', encoding='utf-8').read() + '\n' + open(root / 'src' / 'web' / 'tournage.js', encoding='utf-8').read() + '\n// ---------- import (propriétaire) ----------')
+
+# menu : l'onglet FDS devient Tournage (par jour, par décor, FDS) ; « Tournage » reste l'onglet actif sur ses autres écrans
+rep('<a href="#fds" data-v="fds" id="tabFds" aria-label="Feuilles de service" hidden>', '<a href="#tournage" data-v="tournage" aria-label="Tournage">')
+rep("</svg>FDS</a>", "</svg>Tournage</a>")
+rep("    $('#tabFds').hidden = false;\n", "")
+rep("'questions', 'fds', 'projet', 'plus', 'personnes'", "'questions', 'tournage', 'tournage-decor', 'fds', 'pdt', 'projet', 'plus', 'personnes'")
+rep("S.view === 'fdsday' ? 'fds' : S.view === 'decor'", "['tournage-decor', 'fds', 'fdsday', 'pdt'].includes(S.view) ? 'tournage' : S.view === 'decor'")
+rep("  else if (S.view === 'fds') m.innerHTML = viewFDS();", "  else if (S.view === 'tournage') m.innerHTML = viewTournage();\n  else if (S.view === 'tournage-decor') m.innerHTML = viewTournageDecor();\n  else if (S.view === 'pdt') m.innerHTML = viewPdt();\n  else if (S.view === 'fds') m.innerHTML = viewFDS();")
+
+# en-tête (ordinateur) : titre, puis un encadré par document avec sa version (web.js : W.entete)
+rep_bloc('<div class="brand">', '<button class="btn primary small" id="btnImport"', '<div class="brand"><span class="proj" id="projTitle">Dépouillement</span></div><div class="hvers" id="hVers"></div>\n      ')
+
+# un nouveau dessin de la page garde la place, le focus et la saisie (web.js : avantRendu, apresRendu) ; la page n'est plus
+# remplacée par « Chargement » pendant une relecture ; vide, lecture et panne : mêmes messages partout (web.js : videHTML)
+rep("function render() { render0(); if (window.__web && window.__web.apresRendu) window.__web.apresRendu(); }", "function render() { window.__web.avantRendu(); render0(); window.__web.apresRendu(); }")
+rep("    S.current = cur; S.status = 'loading'; render();", "    S.current = cur; if (!S.all.length) { S.status = 'loading'; render(); }")
+rep_bloc("  if (S.status === 'nodb') {", "  if (S.view === 'seq') m.innerHTML = viewSeq();", "  if (S.status !== 'ready') { m.innerHTML = window.__web.videHTML(S.status === 'error' ? S.error : ''); return; }\n")
+rep("loadFDS: () => loadFDS(), seq:", "loadFDS: () => loadFDS(), oublier: toutOublier, seq:")
+rep("function go(v) {", "// déconnexion : plus rien du dépouillement n'est gardé dans la page\nfunction toutOublier() {\n  Object.keys(snapCache).forEach(k => delete snapCache[k]);\n  Object.assign(S, { current: null, snap: null, all: [], seqs: [], byId: {}, project: null, versions: [], fds: null, decorInfo: null, editDecor: false, decorMsg: '', q: '', status: 'empty' });\n  $('#q').value = ''; $('#qclear').hidden = true; applyEp(); renderHeader();\n}\nfunction go(v) {")
+
+# couleurs du Sheet : noir ou blanc, celui qui se lit le mieux (.198 = luminance où les deux se valent) ; le fond ne change pas
+rep("  return L > .28 ? '#15171C' : '#FFFFFF';", "  return L > .198 ? '#15171C' : '#FFFFFF';")
+# adresse d'une séquence : « 12.5 » et « 125 » ne se confondent plus
+rep("const hashId = id => 'seq-' + id.replace(/~/g, '-v').replace(/[^A-Za-z0-9-]/g, '');", "const hashId = id => 'seq-' + id.replace(/~/g, '-v').replace(/[^A-Za-z0-9-]/g, c => '_' + c.charCodeAt(0).toString(16));")
+
+# dates de tournage : FDS, sinon PDT, sinon prévision de la FDS, sinon colonne DATE TOURNAGE (tournage.js), partout la même
+rep("  const tour = s.tour ? `<span class=\"chip tour\" title=\"Date de tournage (dépouillement)\">Tournage ${esc(tourLabel(s))}</span>` : '';", "  const quand = tourCourt(s), tour = quand ? `<span class=\"chip tour\">Tournage ${esc(quand)}</span>` : '';")
+rep("  const tgs = r.tournage ? tourGroups() : [];\n  if (S.tourFilter === '_none') rows = rows.filter(s => !s.tour);\n  else if (S.tourFilter) rows = rows.filter(s => s.tour && (s.tourKey || ('~' + P.fold(s.tour))) === S.tourFilter);",
+    "  const tgs = tourGroups();\n  if (S.tourFilter === '_none') rows = rows.filter(s => !tourCles(s).length);\n  else if (S.tourFilter) rows = rows.filter(s => tourCles(s).includes(S.tourFilter));")
+rep("  const tgs = r.tournage ? tourGroups() : [];\n  const nTour = S.seqs.filter(s => s.tour).length;", "  const tgs = tourGroups();\n  const nTour = S.seqs.filter(s => tourCles(s).length).length;")
+rep("<h2>Plan de tournage · d’après la colonne ${esc((depCols().find(c => c.key === r.tournage) || {}).name || 'DATE TOURNAGE')}</h2>", "<h2>Plan de tournage</h2>")
+# page séquence : contexte = lieu, région, tournage, action ; champs et titres construits pour un lecteur d'écran, même affichage
+rep_bloc("  const days = S.fds && S.fds.bySeq ?", "  const chips = (s.chars.length", "")
+rep_bloc("  const dates = (s.tour ? [", "  const nav = `<div class=\"bnav\">", "")
+rep("          ${dates.length ? `<div class=\"bdates\"><span>Tournage :</span>${dates.join('')}</div>` : ''}\n", "")
+rep("  const ctx = [], needs = [], emptyCols = [];\n", "  const ctx = [], needs = [], emptyCols = [], dates = tournageSeqHTML(s), tourDD = dates && !enMod ? `<dt>Tournage</dt><dd class=\"tourdd\">${dates}</dd>` : '';\n")
+rep("for (const key of ctxKeys) { const c = cols.find(x => x.key === key); if (!c) continue; if", "for (const key of ctxKeys) { const c = cols.find(x => x.key === key); if (key === r.action) ctx.push(tourDD); if (!c) continue; if")
+rep("  const body = !s.cells ? '<p class=\"hint\">Cette séquence n’a pas de ligne dans le dépouillement.</p>'", "  if (!ctx.includes(tourDD)) ctx.push(tourDD);\n  const contexte = ctx.join('') ? `<dl class=\"fields ctxf\">${ctx.join('')}</dl>` : '';\n  const body = !s.cells ? contexte + '<p class=\"hint\">Cette séquence n’a pas de ligne dans le dépouillement.</p>'")
+rep("    : !ctx.length && !needs.length ? '<p class=\"hint\">Ligne présente, aucune colonne remplie.</p>'\n", "    : !ctx.join('') && !needs.length ? '<p class=\"hint\">Ligne présente, aucune colonne remplie.</p>'\n")
+rep("    : `<dl class=\"fields\">${ctx.length ? `<div class=\"ctxf\">${ctx.join('')}</div>` : ''}${needs.length ? `<div class=\"fsep\"><i></i>Besoins déco</div>${needs.join('')}` : ''}</dl>`;", "    : contexte + (needs.length ? `<h2 class=\"fsep\"><i></i>Besoins déco</h2><dl class=\"fields\">${needs.join('')}</dl>` : '');")
+rep("<h2>Séquence introuvable</h2><p>Elle n’existe pas dans la version actuelle. Elle a peut-être été renumérotée.</p>", "<h1>Séquence introuvable</h1><p>Elle n’est plus dans le dépouillement : supprimée, ou renumérotée.</p>")
+rep("S.error = 'Impossible de charger la version publiée (' + (e.message || e) + ').';", "S.error = (e && e.message) || String(e);")
+# page décor : jours de tournage avec leur source ; une fiche en erreur garde la saisie et dit pourquoi
+rep_bloc("  const days = S.fds && S.fds.days ? S.fds.days.filter(", "  const srow = s =>", "  const anyTour = d.seqs.some(tourCourt);\n")
+rep("${s.tour ? esc(tourLabel(s)) : ''}</span>` : ''}</div>`;", "${esc(tourCourt(s))}</span>` : ''}</div>`;")
+rep_bloc("      ${days.length ? `<h2 style=\"margin-top:16px\">Jours de tournage</h2>", "    </section>\n    ${decorNeeds(d)}", "      ${tournageDecorHTML(d)}\n")
+rep("    let me = ''; try { me = localStorage.getItem('depouillement-prenom') || ''; } catch (e) {}\n    infoHTML", "    infoHTML")
+rep(" data-base=\"${esc(info.updatedAt || '')}\">", ">")
+rep("      ${S.decorMsg ? `<p class=\"log err\" style=\"margin:0\">${esc(S.decorMsg)}</p>` : ''}\n      <div style", "      ${S.decorMsg ? `<p class=\"log${S.decorErr ? ' err' : ''}\" id=\"dfMsg\" style=\"margin:0\">${esc(S.decorMsg)}</p>` : ''}\n      <div style")
+rep("act === 'editDecor') { S.editDecor = true; S.decorMsg = ''; render();", "act === 'editDecor') { S.editDecor = true; S.decorMsg = ''; S.decorErr = false; render();")
+# FDS : toutes celles d'un même jour ; numéros non reconnus listés ; le jour reste affiché pendant une relecture
+rep("<span class=\"seqchips\">${day.items.map(seqChip).join('')}</span>", "<span class=\"seqchips\">${itemsDu(day).map(seqChip).join('')}</span>")
+rep("${addr ? `<span class=\"m\">${esc(addr)}</span>` : ''}\n", "${addr ? `<span class=\"m\">${esc(addr)}</span>` : ''}${day.plusieurs ? `<span class=\"m\">${esc(day.file.name)}</span>` : ''}\n")
+rep("  if (F.status !== 'ready') return viewFDS();\n", "  if (!F.days) return viewFDS();\n")
+rep("  const prev = F.days[i - 1], next = F.days[i + 1];\n", "  const prev = F.days[i - 1], next = F.days[i + 1]; itemsDu(day);\n")
+rep("<h2>Jour introuvable</h2><p>Cette FDS n’est plus dans le dossier.</p>", "<h1>Jour introuvable</h1><p>Cette FDS n’est plus dans le dossier.</p>")
+rep("<h1>${esc(day.jour || '')} · ${esc(dayLong(day))}</h1>", "<h1>${[day.jour, dayLong(day)].filter(Boolean).map(esc).join(' · ')}</h1>")
+rep("    if (f.note && f.note.length) h += `<div class=\"fdsnote\"", "    if (day.plusieurs) h += `<div class=\"ecartbox\"><b>${F.days.filter(d => d.date === day.date && d.kind === 'fds').length} FDS pour ce jour</b><span>Leurs séquences sont réunies dans l’onglet Tournage. Si une FDS en remplace une autre, retire l’ancien PDF du dossier FDS.</span></div>`;\n    h += fdsAVerifier(day);\n    if (f.note && f.note.length) h += `<div class=\"fdsnote\"")
+
+# clavier et lecteur d'écran : numéro de séquence = vrai lien, épisodes et nombres = vrais boutons ; à la souris, toute la ligne reste cliquable
+rep("    else if (act === 'row') { go(b.dataset.h); }", "    else if (act === 'row') { if (!e.target.closest('a')) go(b.dataset.h); }")
+rep("><span class=\"sw\"></span>${esc(s.label)}</td>${shown.map(c => {", "><span class=\"sw\"></span><a class=\"rowl\" href=\"#${s.hash}\">${esc(s.label)}</a></td>${shown.map(c => {")
+rep("<span class=\"epgo\">Afficher seulement cet épisode →</span>", "<button class=\"epgo\" type=\"button\" data-act=\"ep\" data-val=\"${curEp}\">Afficher seulement cet épisode →</button>")
+rep("<td class=\"first\"><span class=\"car\" aria-hidden=\"true\">${open ? '▾' : '▸'}</span>${esc(epName(e))}</td>", "<td class=\"first\"><button class=\"chtog\" type=\"button\" data-act=\"chOpen\" data-val=\"${e}\" aria-expanded=\"${open}\"><span class=\"car\" aria-hidden=\"true\">${open ? '▾' : '▸'}</span>${esc(epName(e))}</button></td>")
+rep("<button type=\"button\" class=\"chcard${open ? ' open' : ''}\" data-act=\"chOpen\" data-val=\"${e}\">", "<button type=\"button\" class=\"chcard${open ? ' open' : ''}\" data-act=\"chOpen\" data-val=\"${e}\" aria-expanded=\"${open}\">")
+rep("return `<td class=\"mc${n ? ' on' : ''}${String(e) === String(S.ep) ? ' sel' : ''}\"${n ? ` data-act=\"mcell\" data-ep=\"${e}\" data-dk=\"${esc(dk)}\" data-sk=\"${esc(sk)}\" title=\"${esc(l.filter(s => s.ep === e).map(s => s.label).join(', '))}\"` : ''}>${n || '·'}</td>`;",
+    "return `<td class=\"mc${n ? ' on' : ''}${String(e) === String(S.ep) ? ' sel' : ''}\">${n ? `<button class=\"mcb\" type=\"button\" data-act=\"mcell\" data-ep=\"${e}\" data-dk=\"${esc(dk)}\" data-sk=\"${esc(sk)}\" title=\"${esc(l.filter(s => s.ep === e).map(s => s.label).join(', '))}\" aria-label=\"${n} séquence${n > 1 ? 's' : ''}, ${esc([l[0].decor || 'sans décor', sk !== '*' && l[0].sous, epName(e)].filter(Boolean).join(', '))}\">${n}</button>` : '·'}</td>`;")
+# effets : dits aussi en texte (lecteur d'écran), pas seulement par une couleur
+rep(" : ${d.eff[k]}\"></i>`).join('')}</span></span>", " : ${d.eff[k]}\"></i>`).join('')}<span class=\"sr\">${effs.map(k => FX4.find(x => x[0] === k)[1] + ' : ' + d.eff[k]).join(', ')}</span></span></span>")
+rep("      <b class=\"dc num\">${d.seqs.length}</b>\n", "      <b class=\"dc num\">${d.seqs.length}<span class=\"sr\"> séquence${d.seqs.length > 1 ? 's' : ''}</span></b>\n")
+rep("<span class=\"deps\">${eps.map(", "<span class=\"deps\"><span class=\"sr\">Épisodes </span>${eps.map(")
+rep("<span class=\"pips\" aria-label=", "<span class=\"pips\" role=\"img\" aria-label=")
+rep("<a class=\"seqlink ${k}\" tabindex=\"-1\">12</a>", "<span class=\"seqlink ${k}\" aria-hidden=\"true\">12</span>")
+
 # polices intégrées (comme les autres builds)
 import base64, glob, os
 def font_blocks():
@@ -205,11 +273,14 @@ rep('<!--FONTS-->\n', font_blocks())
 
 parser = open(root / 'src' / 'parser.js', encoding='utf-8').read()
 fdsjs = open(root / 'src' / 'fds.js', encoding='utf-8').read()
+pdtjs = open(root / 'src' / 'pdt.js', encoding='utf-8').read()
 web = open(root / 'src' / 'web' / 'web.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
 css = open(root / 'src' / 'web' / 'web.css', encoding='utf-8').read()
-for n, js in [('parser', parser), ('fds', fdsjs), ('web', web)]: assert '</script' not in js.lower(), n
+for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('web', web), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
+    assert '</script' not in js.lower(), n
+    check_js(js)
 rep('<script src="parser.js"></script>\n<script src="numbers-colors.js"></script>\n<script src="fds.js"></script>',
-    '<script src="config.js?v=%s"></script>\n<script>\n%s\n</script>\n<script>\n%s\n</script>\n<script>\n%s\n</script>' % (V['n'], parser, fdsjs, web))
+    '<script src="config.js?v=%s"></script>\n' % V['n'] + '\n'.join('<script>\n' + js + '\n</script>' for js in [parser, fdsjs, pdtjs, web]))
 rep('</style>\n', '</style>\n<style>\n' + css + '</style>\n')
 
 head = '<!doctype html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n'

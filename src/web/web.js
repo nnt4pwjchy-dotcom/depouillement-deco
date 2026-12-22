@@ -705,7 +705,7 @@
   const dep = () => lastSnap && lastSnap.dep;
   const seqColName = () => { const d = dep(); const c = d && d.columns.find(x => x.key === d.roles.seq); return c ? c.name : 'SEQUENCE'; };
   const seqText = s => { const d = dep(); return d && s.cells ? String(s.cells[d.roles.seq] || '').trim() : ''; };
-  // nature d'une colonne : contexte (rôle connu), date de tournage (jamais modifiable : elle vient des FDS), cellule déco
+  // nature d'une colonne : contexte (rôle connu), date de tournage (jamais modifiable : elle vient des FDS et du PDT), cellule déco
   // (colonnes QUESTIONS comprises) ; le numéro de séquence ne se modifie pas
   function champ(c) {
     const d = dep(); if (!d || c.key === d.roles.seq) return null;
@@ -748,7 +748,7 @@
     const envoi = lab1 => `<div class="row"><button class="btn primary" type="button" data-act="webPropSend" id="propSend"${dis}>${lab1}</button><button class="btn" type="button" data-act="webPropClose"${dis}>Annuler</button>${PROP.busy ? '<span class="hint">Envoi au dépouillement…</span>' : ''}</div>`;
     if (o.mode === 'ajout') {
       h += `<div class="propform"><h3>${estAdmin() ? 'Ajouter' : 'Proposer'} une séquence après la séq. ${esc(seq || s.label)}</h3>
-        <p class="hint" style="margin:0">Remplis ce qui est connu ; le reste se complète ensuite. La ligne est insérée sans couleur de fond (à colorer dans le dépouillement). La date de tournage vient des FDS.</p>
+        <p class="hint" style="margin:0">Remplis ce qui est connu ; le reste se complète ensuite. La ligne est insérée sans couleur de fond (à colorer dans le dépouillement). La date de tournage vient des FDS et du PDT.</p>
         <div class="pgrid">${d.columns.filter(c => c.role !== 'tournage').map(c => `<label class="pl"><span class="label">${esc(c.name)}${c.key === d.roles.seq ? ' (obligatoire)' : ''}</span>${estSugg(c) ? `<input data-pv="${esc(c.key)}" list="sg-${esc(c.key)}" value="${esc(PROP.vals[c.key] || '')}" autocomplete="off"${dis}>${datalist(c)}${alerteHTML(c, PROP.vals[c.key] || '', `data-pvwarn="${esc(c.key)}"`)}` : `<textarea rows="1" data-pv="${esc(c.key)}"${c.key === d.roles.seq ? ' required' + (PROP.err ? ' aria-invalid="true" aria-describedby="propErr"' : '') : ''}${dis}>${esc(PROP.vals[c.key] || '')}</textarea>`}</label>`).join('')}</div>
         ${motif}${err}${estAdmin() ? envoi('Ajouter dans le dépouillement') : envoi('Envoyer la proposition')}</div>`;
     } else {
@@ -1320,7 +1320,7 @@
     const k = champ(c), d = dep();
     const ro = (txt, note) => `<dt>${esc(c.name)}${note ? ` <span class="modnote">· ${note}</span>` : ''}</dt><dd class="modro">${txt ? esc(txt) : '<span class="hint">(vide)</span>'}</dd>`;
     if (!k) return ro(s.cells[c.key], 'non modifiable ici');
-    if (k === 'tournage') return ro(s.cells[c.key], 'vient des FDS');
+    if (k === 'tournage') return ro(s.cells[c.key], 'vient des FDS et du PDT');
     if (!peutCol(c)) return ro(s.cells[c.key], 'réservé aux administrateurs');
     const v = MOD.vals[c.key] != null ? MOD.vals[c.key] : String(s.cells[c.key] || ''), av = MOD.avant[c.key] || '';
     const ch = nettoyer(v) !== nettoyer(av), conf = MOD.conflits[c.key];
@@ -1475,7 +1475,7 @@
   const fenOuverte = () => !fen.hidden;
   const fenTete = (titre, sous, act) => `<div class="wmhead"><div><b id="wmTitre">${titre}</b><span class="hint" id="wmSous">${sous}</span></div><button class="wmx" type="button" data-act="${act}" aria-label="Fermer">×</button></div>`;
   // retient l'élément actif d'une zone avant un nouveau dessin. La fonction rendue le retrouve (identifiant, sinon balise, action et
-  // rang) et lui redonne le focus, curseur compris ; elle rend false s'il n'existe plus ou s'il est grisé.
+  // rang) et lui redonne le focus, curseur compris ; elle rend false s'il n'existe plus, null s'il est grisé (envoi en cours).
   function tenir(dans) {
     const a = document.activeElement;
     if (!a || a === document.body || !dans.contains(a)) return null;
@@ -1485,7 +1485,8 @@
     const rang = [...dans.querySelectorAll(sel)].indexOf(a);
     return () => {
       const el = id ? document.getElementById(id) : dans.querySelectorAll(sel)[rang] || dans.querySelector(sel) || (act ? dans.querySelector(`[data-act="${CSS.escape(act)}"]`) : null);
-      if (!el || el.disabled) return false;
+      if (!el) return false;
+      if (el.disabled) return null;
       if (titre) el.tabIndex = -1;
       el.focus({ preventScroll: true });
       if (deb != null && el.value === val) try { el.setSelectionRange(deb, fin); } catch (e) {}
@@ -1594,6 +1595,89 @@
       dessinerModal();
     }
   }
+  // ---------- nouveau dessin de la page sans perdre sa place (version 18) ----------
+  // render() refait toute la page : après un filtre, un envoi, une relecture du dépouillement. Ce que la personne avait sous la main est
+  // noté avant et remis après : élément actif et curseur, texte tapé dans une fiche décor, parties ouvertes ou fermées à la main,
+  // défilement des tableaux, comparaison affichée. Page changée : rien n'est repris, le focus va au titre, que le lecteur d'écran annonce.
+  const DESSIN = { page: null, tenu: null, attente: null, vues: false, plis: {}, defauts: {}, saisie: null, defile: [], filtre: '', cmp: '', resume: '' };
+  const DEFILENT = '.tablewrap, .xllist, .emdeclist';
+  // parties repliables, par identifiant, sinon par classe, titre (sans ses nombres) et rang
+  function plisDe(main) {
+    const n = {}, out = {};
+    main.querySelectorAll('details').forEach(d => {
+      const k = d.id || d.className + '|' + (d.querySelector('summary') || d).textContent.replace(/\d+/g, '').trim().slice(0, 80);
+      n[k] = (n[k] || 0) + 1; out[k + '#' + n[k]] = d;
+    });
+    return out;
+  }
+  const filtreDe = main => { const f = main.querySelector('.activef'); return (f ? f.textContent.replace(/\d+/g, '') : '') + '|' + document.getElementById('epSel').value; };
+  function viserTitre(h) { if (!h) return; h.tabIndex = -1; h.focus({ preventScroll: true }); }
+  W.avantRendu = function () {
+    const main = document.getElementById('main'), D = DESSIN, a = document.activeElement, dedans = !!a && a !== main && main.contains(a);
+    D.tenu = dedans ? tenir(main) : !a || a === document.body ? D.attente : null; D.attente = null;
+    D.vues = dedans && !!a.closest('.tvues');
+    const plis = plisDe(main); D.plis = {};
+    Object.keys(plis).forEach(k => { if (k in D.defauts && plis[k].open !== D.defauts[k]) D.plis[k] = plis[k].open; });
+    const f = document.getElementById('decorForm'), c = document.getElementById('cmp');
+    D.saisie = f ? { cle: f.dataset.key, champs: [...f.querySelectorAll('input[id], textarea[id]')].filter(x => x.value !== x.defaultValue).map(x => [x.id, x.value]) } : null;
+    D.defile = [...main.querySelectorAll(DEFILENT)].map(x => [x.scrollLeft, x.scrollTop]);
+    D.filtre = filtreDe(main); D.cmp = c ? c.innerHTML : '';
+  };
+  W.apresRendu = function () {
+    const main = document.getElementById('main'), D = DESSIN, page = location.hash || '#sequences', meme = page === D.page, ouverture = D.page === null;
+    D.page = page; majBarre(); renderMsg();
+    const cmp = document.getElementById('cmp'); if (meme && cmp && D.cmp) cmp.innerHTML = D.cmp;
+    const plis = plisDe(main), defauts = {};
+    Object.keys(plis).forEach(k => { const d = plis[k]; defauts[k] = d.open; if (meme && k in D.plis && D.defauts[k] === d.open) d.open = D.plis[k]; });
+    D.defauts = defauts;
+    const f = document.getElementById('decorForm');
+    if (meme && f && D.saisie && D.saisie.cle === f.dataset.key) D.saisie.champs.forEach(([id, v]) => { const x = document.getElementById(id); if (x) x.value = v; });
+    if (meme && D.filtre === filtreDe(main)) { const L = main.querySelectorAll(DEFILENT); D.defile.forEach(([x, y], i) => { if (L[i] && (x || y)) { L[i].scrollLeft = x; L[i].scrollTop = y; } }); }
+    const h = main.querySelector('h1'), s = W.app && W.app.seq(), titre = params().title || 'Dépouillement déco';
+    const nom = s ? ['Séq. ' + s.label, s.decor].filter(Boolean).join(' · ') : h ? h.textContent.replace(/\s+/g, ' ').trim() : '';
+    document.title = nom ? nom + ' · ' + titre : titre;
+    const a = document.activeElement, perdu = !a || a === document.body;
+    if (!ouverture && !fenOuverte() && (meme || D.vues) && D.tenu) { const repris = D.tenu(); if (repris === null) D.attente = D.tenu; else if (!repris) viserTitre(h); }
+    else if (!ouverture && !fenOuverte() && !meme) { if (perdu) viserTitre(h); else if (a.id !== 'q') annoncer(nom); }
+    const r = main.querySelector('.summary'), t = r ? r.textContent.replace(/\s+/g, ' ').trim() : '';
+    if (t && t !== D.resume && document.activeElement && document.activeElement.id === 'q') annoncer(t);
+    D.resume = t; direMessages();
+  };
+
+  // ---------- en-tête (ordinateur) : titre du projet, puis un encadré par document avec sa version (version 18) ----------
+  // Scénario et PDT : version lue dans le nom du fichier, ou tapée au dépôt. Dépouillement : PARAMETRES › VERSION DEPOUILLEMENT, notée à
+  // l'import d'un tableau. Rien n'est deviné : « V? » quand elle n'est écrite nulle part. Encadré blanc : il s'ouvre ; gris : il informe.
+  const jourHeure = iso => { const d = new Date(iso); return isNaN(d) ? '?' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' à ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); };
+  const V = v => (v ? 'V' + esc(v) : 'V?');
+  const ordreV = (a, b) => a.localeCompare(b, 'fr', { numeric: true });
+  function versionsScen() {
+    const sc = lastSnap && lastSnap.scen, F = sc ? sc.parts : ((W.payload.scenarios && W.payload.scenarios.fichiers) || []).map(x => ({ ep: epDuNom(x.nom), name: x.nom }));
+    return F.map(x => ({ ep: x.ep, v: versionDuNom(x.name) })).sort((a, b) => a.ep - b.ep);
+  }
+  function versionsHTML() {
+    const p = W.payload; if (!p) return '';
+    const boite = (nom, val, aide) => `<span class="hv"${aide ? ` title="${esc(aide)}"` : ''}><span>${nom}</span> <b>${val}</b></span>`;
+    const L = versionsScen(), vs = [...new Set(L.map(x => x.v))], connues = vs.filter(Boolean).sort(ordreV), der = connues[connues.length - 1];
+    const scen = !L.length ? boite('Scénario', 'aucun') : vs.length === 1 ? boite('Scénario', V(vs[0]), vs[0] ? '' : 'La version n’est pas dans le nom du PDF')
+      : `<details class="hvd"><summary class="hv"><span>Scénario</span> <b>${V(connues[0])}${connues.length > 1 ? ' à ' + V(der) : ''}</b></summary><ul>${L.map(x => `<li><span>${x.ep ? 'Épisode ' + x.ep : 'Sans épisode'}</span><b>${V(x.v)}</b></li>`).join('')}</ul></details>`;
+    const vd = versionTapee(params().versionDep), pdt = p.pdt;
+    return scen + boite('PDT', pdt ? V(pdt.version) : 'aucun', pdt ? pdt.fichier : '') + boite('Dépouillement', V(vd), vd ? '' : 'La version sera notée au prochain import d’un tableau, ou dans PARAMETRES, ligne VERSION DEPOUILLEMENT')
+      + `<span class="hvmaj">${p.maj ? boite('Dernière MAJ', jourHeure(p.maj), 'Dernière modification du dépouillement') : boite('Lu le', jourHeure(p.lu))}</span>`;
+  }
+  let entete0 = null;
+  W.entete = function (titre) {
+    const t = document.getElementById('projTitle'), el = document.getElementById('hVers'), html = versionsHTML();
+    t.innerHTML = esc(titre || 'Dépouillement').replace(/\./g, '<span class="dot">.</span>');
+    if (html === entete0) return;
+    const ouvert = !!el.querySelector('details[open]'), tenu = tenir(el);
+    el.innerHTML = entete0 = html;
+    const d = el.querySelector('details'); if (d) d.open = ouvert;
+    if (tenu) tenu();
+  };
+  // le détail des versions se ferme comme un menu : clic ailleurs ou Échap
+  document.addEventListener('click', e => { const d = document.querySelector('.hvd[open]'); if (d && !d.contains(e.target)) d.open = false; });
+  document.addEventListener('keydown', e => { const d = e.key === 'Escape' && document.querySelector('.hvd[open]'); if (d) { d.open = false; d.querySelector('summary').focus(); } });
+
   const rerenderQ = () => { const A = W.app; if (A && ['seq', 'questions'].indexOf(A.view()) >= 0) quandLibre(() => A.render()); };
 
   // ---------- onglet Projet : carte « Informations du projet » modifiable par un administrateur ----------
@@ -1611,7 +1695,7 @@
         <div class="infohead"><span class="label">Intitulé</span><span class="label">Valeur</span></div>
         <div id="infoLignes">${INFO.lignes.map((l, i) => `<div class="inforow"><input data-il="${i}" value="${esc(l.label)}" aria-label="Intitulé"${dis}><input data-iv="${i}" value="${esc(l.value)}" aria-label="Valeur de ${esc(l.label)}"${dis}><button class="btn small" type="button" data-act="webInfoDel" data-i="${i}" aria-label="Retirer la ligne"${dis}>×</button></div>`).join('')}</div>
         <button class="btn small" type="button" data-act="webInfoAdd"${dis}>+ Ajouter une ligne</button>
-        <p class="hint" style="margin:10px 0 0">Écrit dans l’onglet PARAMETRES du dépouillement (colonnes A et B), noté dans le journal. Les réglages techniques (EPISODES, FILIGRANE, LIMITE ENVOIS…) ne sont pas dans cette carte.</p>
+        <p class="hint" style="margin:10px 0 0">Écrit dans l’onglet PARAMETRES du dépouillement (colonnes A et B), noté dans l’historique. Les réglages techniques (EPISODES, FILIGRANE, LIMITE ENVOIS…) ne sont pas dans cette carte.</p>
         ${INFO.err ? `<p class="log err" id="infoErr" style="margin:8px 0 0">${esc(INFO.err)}</p>` : ''}
         <div class="row"><span class="hint" id="infoBilan">${esc(bilan || 'Rien de modifié')}</span><span style="flex:1"></span><button class="btn" type="button" data-act="webInfoCancel"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webInfoSave" id="infoSave"${dis}>${INFO.busy ? 'Enregistrement…' : 'Enregistrer'}</button></div></section>`;
     }
@@ -1712,26 +1796,29 @@
   }
   W.fdsBtns = function () {
     if (!W.peut('deposerFds')) return '';
-    return `<label class="btn small primary fdsdep" style="margin-left:8px"><input type="file" id="fdsFile" accept="application/pdf,.pdf" multiple hidden>+ Déposer une FDS</label>${FDS.depot ? `<span class="hint" id="fdsDepot" style="margin-left:8px">${esc(FDS.depot)}</span>` : ''}`;
+    return `<button class="btn primary fdsdep" type="button" data-act="webFdsDepot">Déposer une FDS</button><input type="file" id="fdsFile" accept="application/pdf,.pdf" multiple hidden aria-label="PDF des feuilles de service">`;
   };
   W.fdsInfo = function () {
-    return `<p class="hint" style="margin:0 0 12px">Dossier ${esc(FDS.nom || 'FDS')} du Drive${FDS.dossier === false ? ' : introuvable à côté du dépouillement (créé au premier dépôt)' : ''}. Les PDF déposés dans ce dossier apparaissent ici tout seuls, rangés par date.</p>`;
+    return `${FDS.depot ? `<p class="log${FDS.depotKo ? ' err' : ''}" id="fdsDepot">${esc(FDS.depot)}</p>` : ''}<p class="hint tinfo">Dossier ${esc(FDS.nom || 'FDS')} du Drive${FDS.dossier === false ? ' : introuvable à côté du dépouillement (créé au premier dépôt)' : ''}. Les PDF déposés dans ce dossier apparaissent ici tout seuls, rangés par date.</p>`;
   };
   async function deposerFds(files) {
+    const refus = []; FDS.depotKo = false;
     for (const f of files) {
-      if (!/\.pdf$/i.test(f.name)) { FDS.depot = f.name + ' : seul un PDF peut être déposé.'; continue; }
+      if (!/\.pdf$/i.test(f.name)) { refus.push(f.name + ' : seul un PDF peut être déposé.'); continue; }
       FDS.depot = 'Envoi de ' + f.name + '…'; rerenderFds();
       try {
         const base64 = enBase64(await f.arrayBuffer());
         await enchainer(() => call('deposerFds', { nom: f.name, base64 }));
         FDS.depot = f.name + ' déposée dans le dossier FDS.';
         toast('✓ <b>FDS déposée</b> · ' + esc(f.name));
-      } catch (e) { if (!refusal(e)) FDS.depot = f.name + ' : ' + e.message; }
+      } catch (e) { if (refusal(e)) return; refus.push(f.name + ' : ' + e.message); }
     }
+    if (refus.length) { FDS.depotKo = true; FDS.depot = refus.join(' '); }   // plusieurs PDF : aucun refus n'est caché par le suivant
     FDS.force = true; fdsLance = 0; chargerFds(); rerenderFds();
   }
   const rerenderFds = () => { const A = W.app; if (A && A.view() === 'fds') A.render(); };
-  document.addEventListener('change', e => { if (e.target.id === 'fdsFile' && e.target.files.length) deposerFds([...e.target.files]); });
+  document.addEventListener('click', e => { if (e.target.closest('[data-act=webFdsDepot]')) document.getElementById('fdsFile').click(); });
+  document.addEventListener('change', e => { if (e.target.id === 'fdsFile' && e.target.files.length) { const L = [...e.target.files]; e.target.value = ''; deposerFds(L); } });
 
   // ---------- événements du jalon 4 ----------
   document.addEventListener('input', e => {
@@ -1902,7 +1989,7 @@
       <label class="pl"><span class="label">Colonne</span><select id="crCol"${lie(!!s && !c)}${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
       ${c && s ? `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>
       <label class="pl"><span class="label">Nouveau texte</span>${saisie}</label>${alerteHTML(c, CM.texte, 'id="crWarn"')}` : ''}
-      <p class="hint">${admin ? 'Tu es administrateur : le changement est effectif immédiatement.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS : elle ne se modifie pas.'}</p>
+      <p class="hint">${admin ? 'Tu es administrateur : le changement est effectif immédiatement.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS et du PDT : elle ne se modifie pas.'}</p>
       ${CM.err ? `<p class="log err" id="crErr">${esc(CM.err)}</p>` : ''}
       <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`, s ? '#crCol' : '#crSeq');
   }
@@ -2264,13 +2351,13 @@
         communes.forEach(k => {
           const a = ntx(rO[cO[k]]), b = ntx(rF[cF[k]]);
           if (a === b) return;
-          if (estTourn(k)) { ignores.push('Séq. ' + s + ' · ' + nomCol(O[hO][cO[k]]) + ' : la date de tournage vient des FDS, changement ignoré.'); return; }
+          if (estTourn(k)) { ignores.push('Séq. ' + s + ' · ' + nomCol(O[hO][cO[k]]) + ' : la date de tournage vient des FDS et du PDT, changement ignoré.'); return; }
           const c = colDep(k);
           ch.push({ type: 'cellule', seq: s, colonne: nomCol(O[hO][cO[k]]), champ: c && c.role ? 'contexte' : 'cellule', avant: a, texte: b });
         });
       } else {
         const valeurs = {};
-        communes.forEach(k => { const v = ntx(rF[cF[k]]); if (!v) return; if (estTourn(k)) { ignores.push('Séq. ' + s + ' (ajoutée) · ' + nomCol(O[hO][cO[k]]) + ' : la date de tournage vient des FDS, ignorée.'); return; } valeurs[nomCol(O[hO][cO[k]])] = v; });
+        communes.forEach(k => { const v = ntx(rF[cF[k]]); if (!v) return; if (estTourn(k)) { ignores.push('Séq. ' + s + ' (ajoutée) · ' + nomCol(O[hO][cO[k]]) + ' : la date de tournage vient des FDS et du PDT, ignorée.'); return; } valeurs[nomCol(O[hO][cO[k]])] = v; });
         let apres = ''; for (let j = idx - 1; j >= 0; j--) if (!doublesF.has(ordreF[j])) { apres = ordreF[j]; break; }
         ch.push({ type: 'ajout', seq: s, apres, valeurs });
       }
@@ -2410,7 +2497,7 @@
     } catch (e) { if (!refusal(e)) IMP.err = e.code === 'ACTION_INCONNUE' ? 'Le script Google n’est pas encore à jour (version 14).' : e.message; }
     finally { IMP.busy = false; rerenderXl(); }
   }
-  // colonnes du dépouillement (titres de l'onglet DEPOUILLEMENT) ; DATE TOURNAGE exclue (elle vient des FDS)
+  // colonnes du dépouillement (titres de l'onglet DEPOUILLEMENT) ; DATE TOURNAGE exclue (elle vient des FDS et du PDT)
   function colonnesDep() {
     const g = grille(), sc = seqColName(), h = g ? ligneTete(g, sc) : -1, d = dep();
     if (h < 0) return { h, cols: [] };
