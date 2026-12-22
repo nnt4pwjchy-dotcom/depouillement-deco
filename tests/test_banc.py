@@ -1,0 +1,336 @@
+# Tests de bout en bout (version 18) : l'app construite depuis src/ et le vrai script/Code.gs, dans un faux Google (tests/banc/).
+#   python3 tests/test_banc.py        (Node ; PW_CHROMIUM=/chemin/chrome si besoin)
+# tests/test_web.py répond à la place du script ; ici chaque écriture passe par le script et se relit dans le faux Sheet.
+# Données inventées (tests/fixtures), aucune sortie réseau.
+import asyncio, io, json, os, re, subprocess, sys, tempfile, time, traceback
+import openpyxl
+from pathlib import Path
+from playwright.async_api import async_playwright, TimeoutError as Delai
+
+ROOT = Path(__file__).resolve().parents[1]
+FIX = ROOT / 'tests' / 'fixtures'
+ADMIN, CONTRIB = 'admin@test.fr', 'contrib@test.fr'
+ORDI = {'viewport': {'width': 1360, 'height': 900}}
+TEL = {'viewport': {'width': 390, 'height': 844}, 'has_touch': True, 'is_mobile': True,
+       'user_agent': 'Mozilla/5.0 (iPhone; CPU iPhone OS 18_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.1 Mobile/15E148 Safari/604.1'}
+results = []
+def check(name, ok, detail=''):
+    results.append((bool(ok), name, detail))
+    print(('OK     ' if ok else 'ÉCHEC  ') + name + (('  · ' + str(detail)[:400]) if detail and not ok else ''))
+
+
+class Banc:
+    """L'app et le faux Google, servis par Node (tests/banc/serveur.js)."""
+    def __init__(self, navigateur, app):
+        self.navigateur, self.app, self.erreurs = navigateur, app, []
+
+    async def demarrer(self):
+        self.node = await asyncio.create_subprocess_exec('node', str(ROOT / 'tests' / 'banc' / 'serveur.js'), str(self.app),
+            stdin=asyncio.subprocess.PIPE, stdout=asyncio.subprocess.PIPE, limit=2 ** 24)
+        self.url = (await self.node.stdout.readline()).decode().strip()
+
+    async def google(self, code):
+        """JavaScript exécuté du côté de Google : M est le monde en cours (M.onglets, M.seq('202'), M.appel(email, action, corps)…)."""
+        self.node.stdin.write((json.dumps(code) + '\n').encode()); await self.node.stdin.drain()
+        r = json.loads(await self.node.stdout.readline())
+        if 'erreur' in r: raise RuntimeError(r['erreur'])
+        return r['v']
+
+    async def google_devient(self, code, delai=8):
+        """vrai dès que l'expression l'est, sinon faux après le délai (en secondes)"""
+        fin = time.time() + delai
+        while time.time() < fin:
+            if await self.google(code): return True
+            await asyncio.sleep(.1)
+        return False
+
+    async def ouvrir(self, email, taille=ORDI):
+        ctx = await self.navigateur.new_context(**taille, locale='fr-FR', timezone_id='Europe/Paris', service_workers='block')
+        await ctx.route(lambda u: not u.startswith(self.url), lambda r: r.fulfill(status=200, content_type='text/html', body=''))
+        pg = await ctx.new_page(); pg.set_default_timeout(8000)
+        pg.on('pageerror', lambda e: self.erreurs.append(str(e)))
+        pg.on('console', lambda m: self.erreurs.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
+        await pg.goto(self.url); await pg.wait_for_selector('#wlRedir')
+        await pg.evaluate('j => window.__web.setJeton(j, "test")', await self.google(f'M.jeton({json.dumps(email)})'))
+        await pg.wait_for_function('() => { const W = window.__web; return W.app && W.app.seqs().length > 0 && Object.keys(W.scen).length === 3 && !W.fetching; }')
+        return pg
+
+
+async def aller(pg, h):
+    await pg.evaluate('h => { location.hash = h; }', h); await pg.wait_for_timeout(250)
+
+async def attendre(pg, sel, motif, delai=8000):
+    """vrai dès que le texte affiché par sel contient le motif (majuscules ou non)"""
+    try: await pg.wait_for_function("([s, m]) => { const e = document.querySelector(s); return !!e && new RegExp(m, 'i').test(e.innerText); }", arg=[sel, motif], timeout=delai)
+    except Delai: return False
+    return True
+
+async def lire(pg, sel):
+    """texte affiché, sur une ligne et en minuscules (le style met certains titres en capitales)"""
+    return re.sub(r'\s+', ' ', await pg.inner_text(sel)).strip().lower()
+
+async def revenir(pg):
+    """l'onglet redevient visible après plus d'une minute : l'app relit le Sheet"""
+    await pg.evaluate("() => { window.__web.lastFetch = 0; document.dispatchEvent(new Event('visibilitychange')); }")
+
+def pdf(nom, fixture): return {'name': nom, 'mimeType': 'application/pdf', 'buffer': (FIX / fixture).read_bytes()}
+
+def xlsx(nom, lignes):
+    wb = openpyxl.Workbook(); f = io.BytesIO()
+    for l in lignes: wb.active.append([None if x == '' else x for x in l])
+    wb.save(f)
+    return {'name': nom, 'mimeType': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'buffer': f.getvalue()}
+
+
+# ---------- plan de travail et onglet Tournage ----------
+async def plan_de_travail(g):
+    p = await g.ouvrir(ADMIN)
+    v = await lire(p, '#hVers')
+    check('en-tête : un encadré par document, « V? » tant que la version n’est pas connue', re.match(r'scénario v2 pdt aucun dépouillement v\? dernière maj ', v), v)
+    await aller(p, 'tournage')
+    check('Tournage sans PDT : l’écran dit quoi faire', 'aucun pdt importé' in await lire(p, '#main'), await lire(p, '#main'))
+
+    # la version n'est pas dans le nom du fichier : elle est demandée
+    await p.set_input_files('#pdtFile', pdf('PLAN strips.pdf', 'pdt-3.0.pdf')); await p.wait_for_selector('#pdtVersion')
+    await p.fill('#pdtVersion', 'V 3,0'); await p.press('#pdtVersion', 'Enter'); await p.wait_for_selector('.pvers')
+    check('PDT déposé : version demandée, puis relecture avant d’appliquer', await lire(p, 'h1') == 'pdt v3.0' and not await g.google('(M.onglets.PDT ? M.onglets.PDT.dernR() : 0) > 1'), await lire(p, 'h1'))
+    points = p.locator('.pver'); inconnu = points.filter(has_text='12pel'); choix = await p.locator('.pver select').evaluate_all('l => l.map(s => s.value)')
+    check('PDT : les numéros absents du dépouillement sont à relier, sans choix par défaut', choix == ['', '', ''], choix)
+    t = await lire(p, '.pvers')
+    check('PDT : ce qui manque dans le PDF est signalé', 'commence au jour 3' in t and 'jours 7 à 8 manquent' in t and 'il manque peut-être une séquence' in t and '1 séquence sans date' in t, t)
+    await inconnu.locator('select').select_option(label='Autre séquence…')
+    await p.keyboard.type('302 Z'); await p.keyboard.press('Enter')
+    check('PDT : relier à un numéro qui n’existe pas est refusé', await inconnu.locator('.err').count() == 1)
+    await inconnu.locator('input').fill('302'); await p.keyboard.press('Enter'); await p.wait_for_timeout(150)
+    for n in ('307A', '307C'): await points.filter(has_text=n).locator('select').select_option('307')
+    await p.locator('[data-act=pdtAppliquer]').first.click()
+    ok = await g.google_devient('!!M.onglets.PDT && M.onglets.PDT.dernR() === 15')
+    liens = await g.google("Object.fromEntries(M.onglets.PDT.txt().slice(1).map(l => [l.find(x => /^(12pel|307A|307C|4 B)$/.test(x)), l]).filter(x => x[0]))")
+    check('PDT appliqué : 14 lignes dans l’onglet PDT, avec les séquences choisies', ok and '302' in liens['12pel'] and '307' in liens['307A'] and '307' in liens['307C'], liens)
+    check('en-tête : version du PDT', await attendre(p, '#hVers', r'PDT\s*V3\.0'))
+
+    # onglet Tournage, page séquence ; la FDS passe avant le PDT
+    await aller(p, 'tournage')
+    await p.wait_for_function("() => /14 janv/.test(document.querySelector('table.tj').innerText) && document.querySelector('.src-b.fds')")
+    jours = p.locator('table.tj tbody'); j15, j14 = await jours.filter(has_text='15 janv').inner_text(), await jours.filter(has_text='14 janv').inner_text()
+    check('Tournage par jour : décor, ville et séquences du 15 janvier', re.search(r'J4', j15) and 'GRENOBLE' in j15 and 'RUE' in j15 and re.search(r'\b3\b', j15), j15)
+    check('Tournage par jour : la FDS remplace le PDT (201 et 4 B passent au 14 janvier)', re.search(r'\b201\b', j14) and '4 B' in j14 and 'FDS' in j14 and '201' not in j15, (j14, j15))
+    await aller(p, 'tournage-decor'); garage = await p.locator('table.tj tr', has_text='GARAGE').inner_text()
+    check('Tournage par décor : premier jour du GARAGE', '14 janv' in garage and 'GRENOBLE' in garage, garage)
+    await aller(p, 'seq-3'); t = await lire(p, '.deppanel .ctxf')
+    check('page séquence : ville de tournage, jour et source', 'grenoble · ven. 15 janv. · j4 pdt' in t, t)
+    await aller(p, 'seq-201'); t = await lire(p, '.deppanel .ctxf')
+    check('page séquence : date de la FDS, et ce que le PDT prévoyait', 'jeu. 14 janv.' in t and 'fds' in t and 'le pdt v3.0 la prévoyait ven. 15 janv.' in t, t)
+
+    # nouveau PDT : ce qui a bougé, puis il remplace le précédent
+    await g.google('M.avancer(120000)'); await aller(p, 'tournage')
+    await p.set_input_files('#pdtFile', pdf('PDT 3.1 Strips.pdf', 'pdt-3.1.pdf')); await p.wait_for_selector('table.tb')
+    bouge = await p.locator('table.tb tbody tr').all_inner_texts(); appart = [l for l in bouge if 'APPARTEMENT LEA' in l and '18 janv' in l]
+    check('nouveau PDT : dates d’avant et d’après', len(appart) == 1 and '20 janv' in appart[0], bouge)
+    check('nouveau PDT : les liens choisis pour le précédent sont repris', await p.locator('.pver select:visible').count() == 0 and '3 numéros reliés comme dans le pdt v3.0' in await lire(p, '#main'), await lire(p, '#main'))
+    await p.click('[data-act=pdtGarder]'); await p.wait_for_timeout(300); await aller(p, 'tournage')
+    check('nouveau PDT mis de côté : le précédent reste, plus d’annonce', await p.locator('.tavis').count() == 0 and await attendre(p, '#hVers', r'PDT\s*V3\.0', 1000), await lire(p, '#main'))
+    await p.set_input_files('#pdtFile', pdf('PDT 3.1 Strips.pdf', 'pdt-3.1.pdf')); await p.wait_for_selector('table.tb'); await p.locator('[data-act=pdtAppliquer]').first.click()
+    check('nouveau PDT appliqué : version et dates à jour', await attendre(p, '#hVers', r'PDT\s*V3\.1') and await g.google("M.onglets.PDT.txt().some(l => l.includes('20/01/2027'))"))
+
+    c = await g.ouvrir(CONTRIB, TEL); await aller(c, 'tournage'); await c.wait_for_selector('table.tj')
+    check('Tournage d’un contributeur : il consulte, sans déposer', await c.locator('#pdtFile').count() == 0 and '20 janv' in await lire(c, '#main'))
+
+
+# ---------- proposition d'un contributeur, validation, annulation ----------
+async def propositions(g):
+    c = await g.ouvrir(CONTRIB, TEL); await aller(c, 'seq-202')
+    await c.locator('[data-act=webModOn]:visible').first.click(); await c.fill('#webModal textarea[aria-label=ACCESSOIRES]', 'Thermos, carte routière.'); await c.click('#modSend')
+    ok = await g.google_devient('!!M.onglets.SOUMISSIONS && M.onglets.SOUMISSIONS.objets().length === 1')
+    check('contributeur : une proposition part, le Sheet ne change pas', ok and await g.google("M.seq('202').ACCESSOIRES") == 'Thermos.')
+    p = await g.ouvrir(ADMIN)
+    check('administrateur : l’onglet des propositions apparaît', await p.locator('#tabProp').is_visible() and '1 proposition à valider' in await lire(p, '#tabProp'), await lire(p, '#tabs'))
+    await aller(p, 'propositions'); await p.wait_for_selector('.pcard'); await p.locator('.pcard textarea').first.fill('Thermos, carte routière, jumelles.'); await p.click('[data-act=webPValider]')
+    ok = await g.google_devient("M.seq('202').ACCESSOIRES === 'Thermos, carte routière, jumelles.'")
+    check('administrateur : valider avec une correction écrit le texte corrigé', ok and await attendre(p, '.pcard', 'validée avec ta correction'), await lire(p, '#main'))
+    await revenir(c); check('contributeur : le texte validé arrive chez lui', await attendre(c, '#main', 'jumelles'))
+    await aller(p, 'journal'); b = p.locator('.jrow [data-act=webJAnnuler]').first; await b.click(); await b.click()
+    check('Historique : annuler remet le texte d’avant', await g.google_devient("M.seq('202').ACCESSOIRES === 'Thermos.'"), await g.google("M.seq('202').ACCESSOIRES"))
+    # question posée par le contributeur, réponse proposée puis validée
+    await c.locator('#qPoser').click(); await c.fill('#qmTexte', 'Quel modèle de voiture ?'); await c.click('#qmSend')
+    if await c.locator('#qmErr:visible').count(): await c.click('#qmDeco'); await c.click('#qmSend')
+    check('question posée : écrite dans l’onglet QUESTIONS', await g.google_devient("!!M.onglets.QUESTIONS && M.onglets.QUESTIONS.objets().some(q => q.QUESTION === 'Quel modèle de voiture ?')"))
+
+
+# ---------- import d'un tableau ----------
+TABLEAU = [['Séq.', 'Décor', 'Meublage', 'Accessoires à fabriquer', 'Notes'],
+           ['1', 'GARAGE', 'Établi neuf', 'Plaque de moto', ''], ['4b', 'APPARTEMENT LEA', '', 'Cadre photo de Léa', ''],
+           ['12', 'CAFE', 'Zinc', 'Ardoise du menu', '14 JUILLET'], ['205', 'QUAI', '', '', '']]
+NUMEROS = "M.onglets.DEPOUILLEMENT.objets().map(l => l.SEQUENCE).join(' ')"
+ETAT = 'JSON.stringify(M.onglets.DEPOUILLEMENT.txt())'
+
+async def deposer_tableau(p):
+    await aller(p, 'excel'); await p.set_input_files('#xlFile', xlsx('Tableau déco V3.2.xlsx', TABLEAU)); await p.wait_for_selector('#impMap')
+
+async def voir_apercu(p):
+    await p.select_option('[data-impcol="0"]', 'SEQUENCE'); await p.select_option('[data-impcol="3"]', label='Créer cette colonne')
+    await p.click('#impApercu'); await p.wait_for_selector('#impGo')
+
+async def import_tableau(g):
+    avant = await g.google(ETAT); p = await g.ouvrir(ADMIN)
+    await deposer_tableau(p)
+    creer = await p.evaluate("[...document.querySelectorAll('[data-impcol]')].map(s => !!s.querySelector('[data-creer]'))")
+    check('import : « Créer cette colonne » seulement pour les colonnes absentes du dépouillement', creer == [True, False, False, True, False], creer)
+    await voir_apercu(p)
+    check('import : rien n’est écrit avant l’accord, version lue dans le nom du fichier', await g.google(ETAT) == avant and await p.input_value('#impVersion') == '3.2')
+    await p.locator('.impli', has_text=re.compile(r'Séq\. 1 · MEUBLAGE', re.I)).locator('input[value=remplacer]').check()
+    await p.click('#impGo'); await p.wait_for_selector('#impRes')
+    t = await g.google("({ titres: M.onglets.DEPOUILLEMENT.txt()[0], numeros: " + NUMEROS + ", un: M.seq('1'), quatreB: M.seq('4 B'), douze: M.seq('12') })")
+    check('import : colonne créée à la fin, avec ses textes', t['titres'][-1] == 'Accessoires à fabriquer' and t['un'][t['titres'][-1]] == 'Plaque de moto' and t['quatreB'][t['titres'][-1]] == 'Cadre photo de Léa', t)
+    check('import : séquences ajoutées à la place de leur numéro', t['numeros'] == '1 2 3 4 4 B 12 201 202 203 204 205 301 302 307 311 BIS', t['numeros'])
+    check('import : les textes restent tels qu’écrits (« 14 JUILLET » n’est pas une date)', t['douze']['NOTES'] == '14 JUILLET' and t['un']['MEUBLAGE'] == 'Établi neuf', t['douze'])
+    check('import : version du dépouillement en haut', await attendre(p, '#hVers', r'Dépouillement\s*V3\.2'))
+    await p.click('#impUndo'); await p.click('#impUndo'); ok = await attendre(p, '#impOk', 'annulé')
+    check('import annulé : tout revient, la colonne créée est retirée', ok and await g.google(ETAT) == avant, await g.google(NUMEROS))
+    check('import annulé : version d’avant', await attendre(p, '#hVers', r'Dépouillement\s*V\?'))
+
+async def import_coupe(g):
+    """le script s'arrête avant la fin : ce qui est écrit est gardé et noté, le reste s'importe ensuite"""
+    await g.google("nouveau({ couts: { 'sheet.ecrire': { fixe: 300 }, 'sheet.inserer': { fixe: 300 }, 'sheet.supprimer': { fixe: 300 } } })")
+    avant = await g.google(ETAT); p = await g.ouvrir(ADMIN)
+    await deposer_tableau(p); await voir_apercu(p); await p.click('[data-v=remplacer]')
+    await g.google('M.forcer = { PAQUET_CASES: 1, PAQUET_LIGNES: 1, TEMPS_IMPORT_MS: 2500 }')
+    await p.click('#impGo'); await p.wait_for_selector('[data-act=webImpReste]')
+    r = await g.google("(({ ecrits, restees }) => ({ ecrits, restees }))(appels.filter(a => a.action === 'importerTableau').pop().reponse)")
+    check('import en deux fois : l’app dit ce qui reste', r['ecrits'] > 0 and r['restees'] > 0, r)
+    await g.google('M.forcer = null'); await p.click('[data-act=webImpReste]'); await p.wait_for_selector('#impGo'); await p.click('#impGo')
+    ok = await g.google_devient("M.seq('205') && M.seq('1').MEUBLAGE === 'Établi neuf' && M.seq('1')['Accessoires à fabriquer'] === 'Plaque de moto'")
+    n = await g.google(NUMEROS)
+    check('import en deux fois : tout est écrit, une seule fois', ok and n == '1 2 3 4 4 B 12 201 202 203 204 205 301 302 307 311 BIS', n)
+    await p.wait_for_selector('#impRes'); await aller(p, 'journal')
+    for _ in range(2):
+        b = p.locator('[data-act=webJImport]').first
+        await b.click(); await b.click(); await attendre(p, '#jMsg', 'annulé'); await p.wait_for_timeout(300)
+    check('import en deux fois : les deux parties s’annulent depuis l’Historique', await g.google_devient(f'{ETAT} === {json.dumps(avant)}'), await g.google(NUMEROS))
+
+
+# ---------- carte « À vérifier » ----------
+async def a_verifier(g):
+    await g.google("""{ const D = M.onglets.DEPOUILLEMENT, H = D.txt()[0], n = D.dernR() + 1;
+      D.ecrire(n, 1, '4B'); D.ecrire(n, H.indexOf('DECOR') + 1, 'RUE');
+      D.ecrire(3, H.length + 2, 'Texte perdu'); D.ecrire(5, H.length + 2, 'Autre texte perdu');
+      for (const l of D.objets()) if (l.DECOR === 'GARAGE') D.ecrire(l._ligne, H.indexOf('DECOR') + 1, 'ATELIER MOTO');
+      M.appel('admin@test.fr', 'poserQuestion', { seq: '398', question: 'Le canapé reste-t-il ?', pour: ['DECO'] }); }""")
+    p = await g.ouvrir(ADMIN); await aller(p, 'projet'); await p.wait_for_selector('#aVerifier'); t = await lire(p, '#aVerifier')
+    check('À vérifier : numéro en double et textes sans titre de colonne', re.search(r'4 ?b et 4 ?b', t) and '2 textes dans une colonne sans titre' in t, t)
+    fiche = p.locator('.pver', has_text='GARAGE'); check('À vérifier : pas de choix par défaut pour une fiche décor détachée', await fiche.locator('button').is_disabled())
+    await fiche.locator('select').select_option(label=next(o for o in await fiche.locator('option').all_text_contents() if 'ATELIER MOTO' in o)); await fiche.locator('button').click()
+    check('À vérifier : la fiche décor suit le décor choisi', await g.google_devient("M.onglets.DECORS.txt().some(l => l[1] === 'ATELIER MOTO' && l[2] === '1 rue Inventée, 69000 Lyon')"))
+    q = p.locator('.pver', has_text='Le canapé'); await q.locator('select').select_option('302'); await q.locator('button').click()
+    check('À vérifier : la question suit la séquence choisie', await g.google_devient("M.onglets.QUESTIONS.txt().some(l => l.includes('302'))"))
+    c = await g.ouvrir(CONTRIB); await aller(c, 'projet')
+    check('À vérifier : réservé aux administrateurs', await c.locator('#aVerifier').count() == 0)
+
+
+# ---------- rien de tapé ne se perd ----------
+async def saisie_gardee(g):
+    p = await g.ouvrir(ADMIN); await aller(p, 'decor-lyon-garage')
+    await p.locator('[data-act=editDecor]').first.click(); await p.fill('#df-notes', 'Note en cours')
+    await g.google("M.onglets.DEPOUILLEMENT.ecrire(2, 7, 'Action changée dans le Sheet'); appels.length = 0"); await revenir(p)
+    ok = await g.google_devient("appels.some(a => a.action === 'projet' && a.reponse)"); await p.wait_for_timeout(400)
+    check('fiche décor en cours de saisie : gardée quand le Sheet est relu', ok and await p.input_value('#df-notes') == 'Note en cours')
+    await p.click('[data-act=saveDecor]'); ok = await g.google_devient("M.onglets.DECORS.txt()[1][7] === 'Note en cours'")
+    check('fiche décor : seul le champ modifié est envoyé', ok and await g.google("Object.keys(appels.filter(a => a.action === 'ficheDecor').pop().corps.champs)") == ['notes'])
+    await aller(p, 'seq-1'); check('le texte changé dans le Sheet est affiché ensuite', await attendre(p, '#main', 'Action changée dans le Sheet'))
+
+    # fenêtre Modifier : Retour, Échap et clic à côté demandent avant de perdre le texte
+    await p.locator('[data-act=webModOn]:visible').first.click(); champ = p.locator('#webModal textarea').first; await champ.fill('Un texte tapé')
+    for geste, faire in (('Échap', lambda: p.keyboard.press('Escape')), ('clic à côté', lambda: p.mouse.click(5, 450)), ('bouton Retour', lambda: p.evaluate('() => history.back()'))):
+        await faire(); demande = await attendre(p, '#webModal', 'Abandonner la saisie', 3000); await p.keyboard.press('Escape'); await p.wait_for_timeout(150)
+        check(f'fenêtre Modifier, {geste} : une question avant de perdre le texte', demande and await champ.input_value() == 'Un texte tapé')
+    await p.keyboard.press('Escape'); await p.click('[data-act=webFenAbandon]')
+    check('fenêtre Modifier abandonnée : rien n’est écrit', await p.locator('#webModal').is_hidden() and await g.google("!appels.some(a => a.action === 'proposerLot')"))
+
+
+# ---------- réseau : réponse perdue, page d'erreur de Google ----------
+async def reseau(g):
+    p = await g.ouvrir(ADMIN); await aller(p, 'seq-202')
+    await g.google("appels.length = 0; pannes.push({ action: 'proposerLot', quoi: 'apres', fois: 1 })")
+    await p.locator('[data-act=webModOn]:visible').first.click(); await p.fill('#webModal textarea[aria-label=ACCESSOIRES]', 'Thermos bleu.'); await p.click('#modSend')
+    ok = await g.google_devient("appels.filter(a => a.action === 'proposerLot').length === 2")
+    r = await g.google("({ cles: appels.filter(a => a.action === 'proposerLot').map(a => a.corps.cle), texte: M.seq('202').ACCESSOIRES, notes: M.onglets.JOURNAL.objets().length })")
+    check('réponse perdue : la demande repart avec la même clé et n’est faite qu’une fois', ok and r['cles'][0] and r['cles'][0] == r['cles'][1] and r['texte'] == 'Thermos bleu.' and r['notes'] == 1, r)
+    await g.google("pannes.push({ action: 'journal', quoi: 'html', fois: 2 })"); await aller(p, 'journal')
+    check('page d’erreur de Google : dite en français', await attendre(p, '#main', 'Google a renvoyé une page d’erreur au lieu de répondre'), await lire(p, '#main'))
+    await p.locator('#main [data-act=webJList]').first.click()
+    check('… et « Réessayer » suffit', await attendre(p, '#jList', 'Thermos bleu'), await lire(p, '#main'))
+
+
+# ---------- historique complet ----------
+async def historique(g):
+    await g.google("""for (let i = 0, avant = 'Thermos.'; i < 320; i++) { const texte = 'Thermos n° ' + (i + 1) + '.';
+      M.appel('admin@test.fr', 'proposer', { type: 'cellule', seqColonne: 'SEQUENCE', seq: '202', colonne: 'ACCESSOIRES', avant, texte }); avant = texte; }""")
+    p = await g.ouvrir(ADMIN); await aller(p, 'journal'); await p.wait_for_selector('#jList .jrow'); n = await p.locator('#jList .jrow').count()
+    await p.click('[data-act=webJSuite]'); await p.wait_for_function('n => document.querySelectorAll("#jList .jrow").length > n', arg=n)
+    premiere = p.locator('#jList .jrow').last
+    check('Historique : les écritures les plus anciennes se chargent à la demande', await p.locator('#jList .jrow').count() == 320 and 'Thermos n° 1.' in await premiere.inner_text(), (n, await premiere.inner_text()))
+
+
+# ---------- téléphone ----------
+VUES = ['recherche', 'sequences', 'seq-202', 'decors', 'decor-lyon-garage', 'questions', 'tournage', 'tournage-decor', 'fds', 'projet', 'chiffres', 'journal']
+# textes trop petits, commandes trop basses pour le doigt et largeur qui dépasse, dans l'écran affiché
+MESURE = """([mini, doigt]) => {
+  const visible = e => { const b = e.getBoundingClientRect(), c = getComputedStyle(e); return b.width > 2 && b.height > 2 && c.visibility !== 'hidden'; }, petits = new Set(), bas = new Set();
+  const w = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+  while (w.nextNode()) {
+    const e = w.currentNode.parentElement, t = w.currentNode.textContent.trim();
+    if (t && !e.closest('script, style, option, .sr, .appver') && visible(e) && parseFloat(getComputedStyle(e).fontSize) < mini) petits.add(t.slice(0, 40));
+  }
+  if (doigt) for (const e of document.querySelectorAll('button, a.btn, select, textarea, input:not([type=checkbox]):not([type=radio]):not([type=file])')) {
+    const h = (e.closest('label') || e).getBoundingClientRect().height;   // toucher l'étiquette d'un champ l'ouvre aussi
+    if (visible(e) && !e.disabled && h < 43.5) bas.add((e.innerText || e.getAttribute('aria-label') || e.id).trim().slice(0, 40) + ' ' + Math.round(h));
+  }
+  return { petits: [...petits], bas: [...bas], depasse: document.documentElement.scrollWidth - innerWidth };
+}"""
+
+async def lisibilite(g):
+    for nom, taille, email in (('ordinateur', ORDI, ADMIN), ('téléphone', TEL, ADMIN), ('téléphone, contributeur', TEL, CONTRIB)):
+        p = await g.ouvrir(email, taille); petits, bas, larges = {}, {}, []
+        for v in VUES:
+            await aller(p, v); await p.evaluate("() => document.querySelectorAll('#main details').forEach(d => { d.open = true; })"); await p.wait_for_timeout(100)
+            m = await p.evaluate(MESURE, [12.5, taille is TEL])
+            if m['petits']: petits[v] = m['petits']
+            if m['bas']: bas[v] = m['bas']
+            if m['depasse'] > 0: larges.append(v)
+        check(f'{nom} : aucun texte sous 12,5 px', not petits, petits)
+        check(f'{nom} : aucun écran ne dépasse en largeur', not larges, larges)
+        if taille is TEL: check(f'{nom} : boutons et champs d’au moins 44 px', not bas, bas)
+
+
+# ---------- déconnexion ----------
+COPIE = """async () => { let t = JSON.stringify(localStorage);
+  for (const b of await indexedDB.databases()) { const db = await new Promise(f => { const r = indexedDB.open(b.name); r.onsuccess = () => f(r.result); });
+    for (const s of db.objectStoreNames) t += JSON.stringify(await new Promise(f => { const r = db.transaction(s).objectStore(s).getAll(); r.onsuccess = () => f(r.result); }));
+    db.close(); }
+  return t; }"""
+
+async def deconnexion(g):
+    p = await g.ouvrir(CONTRIB); await p.wait_for_timeout(500)
+    avant = await p.evaluate(COPIE); await aller(p, 'projet'); await p.click('[data-act=webLogout]'); await p.wait_for_selector('#wlRedir'); await p.wait_for_timeout(300)
+    apres = await p.evaluate(COPIE)
+    check('déconnexion : la copie du projet quitte l’appareil et l’écran', 'Thermos' in avant and 'Thermos' not in apres and 'GARAGE' not in apres and 'garage' not in (await p.inner_text('body')).lower(), (len(avant), apres[:300]))
+
+
+async def main():
+    with tempfile.TemporaryDirectory() as dossier:
+        subprocess.run([sys.executable, str(ROOT / 'build' / 'build_web.py'), dossier], check=True, capture_output=True)
+        async with async_playwright() as pw:
+            nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
+            g = Banc(nav, dossier); await g.demarrer()
+            for essai in (plan_de_travail, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
+                await g.google('nouveau()'); g.erreurs.clear()
+                try: await essai(g)
+                except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])
+                check(essai.__name__ + ' : aucune erreur JavaScript', not g.erreurs, g.erreurs[:3])
+                for c in nav.contexts: await c.close()
+            g.node.stdin.close(); await g.node.wait(); await nav.close()
+    bad = [r for r in results if not r[0]]
+    print(f"\n{len(results) - len(bad)} / {len(results)} tests réussis (app et script ensemble)")
+    sys.exit(1 if bad else 0)
+
+if __name__ == '__main__': asyncio.run(main())

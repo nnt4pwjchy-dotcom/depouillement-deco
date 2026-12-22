@@ -1134,7 +1134,12 @@
   const cleJ = e => e.id || String(e.n);
   function journalRecu(rep) {   // les pages plus anciennes déjà affichées sont relues au clic suivant sur « Voir plus ancien »
     if (!rep.journal) { PROP.journal = null; return; }
-    PROP.journal = rep.journal; PROP.jlu = Date.now(); PROP.jsuite = !!rep.suite; PROP.jancien = rep.plusAncien || 0; PROP.imports = rep.imports || null;
+    PROP.journal = rep.journal; PROP.jlu = Date.now(); PROP.imports = rep.imports || null; suiteJournal(rep);
+  }
+  // reste-t-il des écritures plus anciennes, et avant quelle ligne du JOURNAL les demander
+  function suiteJournal(rep) {
+    const der = rep.journal[rep.journal.length - 1];
+    PROP.jsuite = !!rep.plusAncien && !!der; if (der) PROP.jancien = der.n;
   }
   async function chargerJournal(force) {
     if (!W.peut('journal') || PROP.jbusy || !W.jeton) return;
@@ -1145,13 +1150,12 @@
     finally { PROP.jbusy = false; rerenderSeq(); }
   }
   async function journalAncien() {
-    if (PROP.jbusy || !PROP.jsuite || !PROP.jancien) return;
+    if (PROP.jbusy || !PROP.jsuite) return;
     PROP.jbusy = true; PROP.jpanne = ''; rerenderSeq();
     const n0 = PROP.journal.length;
     try {
       const rep = await call('journal', { avantLigne: PROP.jancien }), vues = new Set(PROP.journal.map(cleJ));
-      PROP.journal = PROP.journal.concat((rep.journal || []).filter(e => !vues.has(cleJ(e))));
-      PROP.jsuite = !!rep.suite; PROP.jancien = rep.plusAncien || 0;
+      PROP.journal = PROP.journal.concat(rep.journal.filter(e => !vues.has(cleJ(e)))); suiteJournal(rep);
     } catch (e) { if (!refusal(e)) PROP.jpanne = e.message; }
     finally {
       PROP.jbusy = false; rerenderSeq();

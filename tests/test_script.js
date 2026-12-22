@@ -1176,7 +1176,7 @@ test('v14 · import direct : refusé à un contributeur', !r.ok && r.code === 'R
   const vieux = adm({ action: 'journal' }).journal[0];
   for (let k = 0; k < 320; k++) S.JOURNAL.push([new Date(), 'admin@test.fr', 'remarque', 'REMARQUES', '', '', '', 'Remplissage ' + k]);
   let p1 = adm({ action: 'journal' }), p2j = adm({ action: 'journal', avantLigne: p1.journal[p1.journal.length - 1].n });
-  test('v18 · historique : 300 écritures, puis « Voir plus ancien »', p1.journal.length === 300 && p1.plusAncien && !p1.suite && p2j.suite && p2j.journal[0].n === p1.journal[299].n - 1 && p2j.journal.some(x => x.id === vieux.id));
+  test('v18 · historique : 300 écritures, puis « Voir plus ancien »', p1.journal.length === 300 && p1.plusAncien && !p2j.plusAncien && p2j.journal[0].n === p1.journal[299].n - 1 && p2j.journal.some(x => x.id === vieux.id));
   S.JOURNAL.splice(5, 1);
   b = adm({ action: 'annuler', id: vieux.id });
   test('v18 · une écriture plus ancienne que la page s’annule, même si des lignes du JOURNAL ont été retirées', b.ok && txt('203', 'NOTES') === 'Bureau en désordre.' && jrn()[jrn().length - 1].SOUMISSION === vieux.id);

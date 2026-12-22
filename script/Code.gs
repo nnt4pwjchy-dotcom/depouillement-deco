@@ -1251,7 +1251,7 @@ function lireJournal_(corps) {
   var j = table_(ONGLETS.journal, JOURNAL_COLS), annulees = annulations_(j), out = [];
   var debut = Number(corps && corps.avantLigne) || 0, k = (debut > 1 ? Math.min(debut - 1, j.aff.length) : j.aff.length) - 1;
   for (; k >= 1 && out.length < PAGE_JOURNAL; k--) { var e = entree_(j, k, annulees); if (e) out.push(e); }
-  return { journal: out, plusAncien: k >= 1, suite: debut > 1, imports: importsDuJournal_(j, annulees) };
+  return { journal: out, plusAncien: k >= 1, imports: importsDuJournal_(j, annulees) };
 }
 /** Toutes les écritures faites depuis une date (récap), les plus récentes d'abord. */
 function journalDepuis_(t) {

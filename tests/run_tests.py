@@ -1,8 +1,9 @@
 # Tests automatiques : à lancer avant chaque livraison.
 #   python3 tests/run_tests.py
-# Construit les deux pages (et, depuis le jalon 1, lance tests/test_script.js et tests/test_web.py), importe le jeu de test inventé (tests/fixtures, recréé par make_fixtures.py),
+# Construit les deux pages, importe le jeu de test inventé (tests/fixtures, recréé par make_fixtures.py),
 # ouvre chaque onglet sur ordinateur et sur téléphone, contrôle les chiffres clés, exporte la page équipe,
-# la passe au nettoyage de Google (google_strip.py) et la rouvre. Sortie : liste OK / ÉCHEC, code 1 si un test échoue.
+# la passe au nettoyage de Google (google_strip.py) et la rouvre. Lance ensuite les suites de l'app web : test_script.js, test_lecteurs.js,
+# test_web.py et test_banc.py. Sortie : liste OK / ÉCHEC, code 1 si un test échoue.
 import asyncio, json, os, subprocess, sys, tempfile, re
 from pathlib import Path
 from playwright.async_api import async_playwright
@@ -26,6 +27,7 @@ async def views_ok(pg, label, errs):
         check(f'{label} · onglet {v} s’affiche', len(txt.strip()) > 20 and not re.search(r'\bundefined\b|\bNaN\b', txt), txt[:80])
 
 async def main():
+    (ROOT / 'dist').mkdir(exist_ok=True)   # hors du dépôt : pages construites
     subprocess.run([sys.executable, str(ROOT / 'build' / 'build_team.py'), str(ROOT / 'dist' / 'team-template.html')], check=True, capture_output=True)
     subprocess.run([sys.executable, str(ROOT / 'build' / 'build_offline.py'), str(OFF)], check=True, capture_output=True)
     check('construction des deux pages', OFF.exists())
@@ -262,9 +264,14 @@ async def main():
     # jalon 1 : script Google (services simulés) et app web (Sheet simulé, comparée à la v4)
     r = subprocess.run(['node', str(ROOT / 'tests' / 'test_script.js')], capture_output=True, text=True)
     check('script Google (tests/test_script.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
-    r = subprocess.run([sys.executable, str(ROOT / 'tests' / 'test_web.py')], capture_output=True, text=True)
-    print(''.join(l + '\n' for l in r.stdout.splitlines() if l.startswith('ÉCHEC')), end='')
-    check('app web (tests/test_web.py) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-800:] + r.stderr[-300:])
+    # version 18 : lecteurs de PDF et de tableaux
+    r = subprocess.run(['node', str(ROOT / 'tests' / 'test_lecteurs.js')], capture_output=True, text=True)
+    check('lecteurs (tests/test_lecteurs.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
+    # test_web.py : app avec un script simulé ; test_banc.py (version 18) : app et vrai script, dans un faux Google
+    for nom, fichier in (('app web', 'test_web.py'), ('app et script ensemble', 'test_banc.py')):
+        r = subprocess.run([sys.executable, str(ROOT / 'tests' / fichier)], capture_output=True, text=True)
+        print(''.join(l + '\n' for l in r.stdout.splitlines() if l.startswith('ÉCHEC')), end='')
+        check(f'{nom} (tests/{fichier}) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-800:] + r.stderr[-300:])
     bad = [r for r in results if not r[0]]
     print(f"\n{len(results) - len(bad)} / {len(results)} tests réussis")
     sys.exit(1 if bad else 0)

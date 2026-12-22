@@ -573,6 +573,7 @@ async def view_text(pg, base, h):
     return t.strip()
 
 async def v4_texts(b, hashes_out):
+    (ROOT / 'dist').mkdir(exist_ok=True)
     subprocess.run([sys.executable, str(ROOT / 'build' / 'build_team.py'), str(ROOT / 'dist' / 'team-template.html')], check=True, capture_output=True)
     off = ROOT / 'dist' / 'Depouillement-hors-ligne.html'
     subprocess.run([sys.executable, str(ROOT / 'build' / 'build_offline.py'), str(off)], check=True, capture_output=True)
