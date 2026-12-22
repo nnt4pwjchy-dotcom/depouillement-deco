@@ -1442,7 +1442,7 @@
     if (!s || !W.payload) return '';
     const L = qDe(s).concat(colQs([s])), ouv = L.filter(q => !q.reponse).length;
     if (!L.length && !W.peut('poserQuestion')) return '';
-    return `<div class="qblock" id="qBlock"><div class="qhead"><h3>Questions${L.length ? ` · ${ouv} ouverte${ouv > 1 ? 's' : ''}${L.length > ouv ? ` · ${L.length - ouv} répondue${L.length - ouv > 1 ? 's' : ''}` : ''}` : ''}</h3>
+    return `<div class="qblock" id="qBlock"><div class="qhead"><h2>Questions${L.length ? ` · ${ouv} ouverte${ouv > 1 ? 's' : ''}${L.length > ouv ? ` · ${L.length - ouv} répondue${L.length - ouv > 1 ? 's' : ''}` : ''}` : ''}</h2>
       ${W.peut('poserQuestion') ? '<button class="btn small" type="button" data-act="webQPoser" id="qPoser" aria-label="Ajouter une question">+ Ajouter</button>' : ''}</div>
       ${L.length ? L.map(q => qItemTout(q, false)).join('') : '<p class="hint" style="margin:0">Aucune question sur cette séquence.</p>'}</div>`;
   };

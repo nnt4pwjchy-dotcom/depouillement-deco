@@ -223,7 +223,7 @@ function decorsDuJour(items) {
   for (const x of items) {
     const s = x.s, k = (s ? s.dk || '-' : '?' + normKey(x.decor)) + ' | ' + normKey(x.ville);
     let g = m.get(k); if (!g) m.set(k, g = { s, decor: x.decor, ville: x.ville, sous: [], items: [] });
-    if (s && s.sous && !g.sous.some(t => normKey(t) === s.sk)) g.sous.push(s.sous);
+    if (s && s.sous && s.sk !== normKey(s.decor) && !g.sous.some(t => normKey(t) === s.sk)) g.sous.push(s.sous);
     g.items.push(x);
   }
   return [...m.values()];
@@ -259,7 +259,7 @@ const nonReliees = () => { const p = pdtEnPlace(); return p ? p.lignes.filter(l 
 function tableauJours(T, jours) {
   const auj = todayISO(), avecVille = T.pdt;
   const tete = ['Jour', 'Décor', 'Lieu'].concat(avecVille ? 'Ville de tournage' : [], 'Séquences');
-  return `<div class="tablewrap"><table class="tj${avecVille ? '' : ' sansv'}" role="table" aria-label="Jours de tournage"><thead role="rowgroup"><tr role="row">${tete.map(t => `<th scope="col" role="columnheader">${t}</th>`).join('')}</tr></thead>${jours.map(J => {
+  return `<div class="tablewrap tjw"><table class="tj${avecVille ? '' : ' sansv'}" role="table" aria-label="Jours de tournage"><thead role="rowgroup"><tr role="row">${tete.map(t => `<th scope="col" role="columnheader">${t}</th>`).join('')}</tr></thead>${jours.map(J => {
     const G = decorsDuJour(J.items.filter(duFiltre));
     const h = adresseJour(J), quand = esc(jourCourt(J.iso)), autres = J.fds.slice(1);
     const jourHTML = `<span class="jd">${h ? `<a href="#${h}">${quand}</a>` : quand}</span><span class="jb">${J.jour ? `<b>${esc(J.jour)}</b>` : ''}${J.src === 'fds' && J.fds.length > 1 ? J.fds.map(d => badge('fds', 'fds-' + d.key)).join('') : badge(J.src)}${J.iso === auj ? '<span class="chip ink">Aujourd’hui</span>' : ''}</span>${autres.length ? `<span class="hint">${pluriel(J.fds.length, 'FDS', 'FDS')} pour ce jour</span>` : ''}`;
@@ -313,15 +313,15 @@ function viewTournageDecor() {
   const premierSans = suite.find(x => x.nu);
   const lignes = suite.map(x => {
     const c = roles().decor ? (x.d.seqs.find(s => s.colors && s.colors[roles().decor]) || { colors: {} }).colors[roles().decor] : null, manque = x.nu ? `<span class="sansd">${x.isos.length ? pluriel(x.nu, 'séquence') + ' sans date' : 'Sans date'}</span>` : '';
-    return `<tr role="row"${x === premierSans ? ' id="sans-date" tabindex="-1"' : ''}><th scope="row" role="rowheader" class="cd"${c ? ` style="--dc:${esc(c)}"` : ''}><a class="tdec" href="#${decorHash(x.d)}">${esc(x.d.name)}</a></th>
+    return `<tr role="row"${x === premierSans ? ' id="sans-date" tabindex="-1"' : ''}${c ? ` style="--dc:${esc(c)}"` : ''}><th scope="row" role="rowheader" class="cd"><a class="tdec" href="#${decorHash(x.d)}">${esc(x.d.name)}</a></th>
       <td role="cell" class="cl">${x.d.ville ? `<span class="smonly">Lieu : </span>${esc(x.d.ville)}` : ''}</td>${T.pdt ? `<td role="cell" class="cv">${villeHTML(x.villes.join(' / '), true)}</td>` : ''}
       <td role="cell" class="cp">${x.isos.length ? `<span class="smonly">Premier jour : </span><b>${quand(x, x.isos[0])}</b>` : manque}</td>
-      <td role="cell" class="ca">${x.isos.length > 1 ? '<span class="smonly">Autres jours : </span>' : ''}${x.isos.slice(1).map(i => quand(x, i)).join(' ')}${x.isos.length ? ' ' + manque : ''}</td>
+      <td role="cell" class="ca">${(x.isos.length > 1 ? '<span class="smonly">Autres jours : </span>' : '') + x.isos.slice(1).map(i => quand(x, i)).join(' ') + (x.isos.length && manque ? ' ' + manque : '')}</td>
       <td role="cell" class="cs"><span class="pils">${x.d.seqs.map(s => pilule({ s, ecrit: s.label })).join('')}</span></td></tr>`;
   }).join('');
   const tete = ['Décor', 'Lieu'].concat(T.pdt ? 'Ville de tournage' : [], 'Premier jour', 'Autres jours', 'Séquences');
   return teteTournage('tournage-decor', sans.length) + (T.pdt || D.length ? '' : attenteFds()) + aucunPdt(T)
-    + (suite.length ? `<div class="tablewrap"><table class="tj td" role="table" aria-label="Décors à tourner"><thead role="rowgroup"><tr role="row">${tete.map(t => `<th scope="col" role="columnheader">${t}</th>`).join('')}</tr></thead><tbody role="rowgroup">${lignes}</tbody></table></div>` : '')
+    + (suite.length ? `<div class="tablewrap tjw"><table class="tj td" role="table" aria-label="Décors à tourner"><thead role="rowgroup"><tr role="row">${tete.map(t => `<th scope="col" role="columnheader">${t}</th>`).join('')}</tr></thead><tbody role="rowgroup">${lignes}</tbody></table></div>` : '')
     + (passes.length ? `<details class="tpasses"${suite.length ? '' : ' open'}><summary>${pluriel(passes.length, 'décor')} déjà tourné${passes.length > 1 ? 's' : ''}</summary><ul>${passes.map(x => `<li><a href="#${decorHash(x.d)}">${esc(x.d.name)}</a> : ${x.isos.map(i => esc(jourCourt(i))).join(', ')}</li>`).join('')}</ul></details>` : '');
 }
 
@@ -448,7 +448,7 @@ function alertesPdt() {
   for (const a of (PLAN.lu && PLAN.lu.alertes) || []) {
     if (a.type === 'pages') out.push([`${quand(a)} : ${a.moins ? 'il manque peut-être une séquence' : 'les pages ne tombent pas juste'}`, `${esc(a.annonce)} pages annoncées, ${esc(a.lu)} lues.`]);
     else if (a.type === 'saut') out.push([a.de === a.a ? `Le jour ${a.de} manque dans ce PDF` : `Les jours ${a.de} à ${a.a} manquent dans ce PDF`, 'Leurs séquences sont sans date si aucune FDS ne les donne.']);
-    else if (a.type === 'debut') out.push([`Ce PDT commence au jour ${a.n}`, `Les jours 1 à ${a.n - 1} ne viennent plus que des FDS.`]);
+    else if (a.type === 'debut') out.push([`Ce PDT commence au jour ${a.n}`, a.n === 2 ? 'Le jour 1 ne vient plus que des FDS.' : `Les jours 1 à ${a.n - 1} ne viennent plus que des FDS.`]);
     else if (a.type === 'date') out.push([`${esc(a.jour)} : la date n’est pas lisible`, esc(a.texte)]);
     else if (a.type === 'semaine') out.push([`${esc(a.jour)} : le jour de la semaine ne va pas avec la date`, esc(a.texte)]);
     else if (a.type === 'sansDate') out.push([`${pluriel(a.n, 'séquence')} sans date dans ce PDT`, PLAN.lu.lignes.filter(l => !l.date).slice(0, 40).map(l => esc(l.numero)).join(', ')]);
@@ -506,9 +506,9 @@ function relecturePdt(p, cote) {
   const B = quiBouge(), G = new Map();
   B.forEach(x => { const k = x.s.dk + '|' + x.a.join() + '|' + x.b.join(); if (!G.has(k)) G.set(k, { s: x.s, a: x.a, b: x.b, l: [] }); G.get(k).l.push(x.s); });
   const ligne = l => l.map(esc).join('<br>');
-  return h + `<h2 class="ph">Ce qui a bougé${B.length ? ' · ' + pluriel(B.length, 'séquence') : ''}</h2>${B.length ? `<div class="tablewrap"><table class="tj td tb" role="table" aria-label="Séquences dont la date ou la ville change"><thead role="rowgroup"><tr role="row">${['Décor', 'Séquences', 'Avant', 'Après'].map(t => `<th scope="col" role="columnheader">${t}</th>`).join('')}</tr></thead><tbody role="rowgroup">${[...G.values()].map(g => {
+  return h + `<h2 class="ph">Ce qui a bougé${B.length ? ' · ' + pluriel(B.length, 'séquence') : ''}</h2>${B.length ? `<div class="tablewrap tjw"><table class="tj td tb" role="table" aria-label="Séquences dont la date ou la ville change"><thead role="rowgroup"><tr role="row">${['Décor', 'Séquences', 'Avant', 'Après'].map(t => `<th scope="col" role="columnheader">${t}</th>`).join('')}</tr></thead><tbody role="rowgroup">${[...G.values()].map(g => {
     const c = g.s.colors && roles().decor ? g.s.colors[roles().decor] : null;
-    return `<tr role="row"><th scope="row" role="rowheader" class="cd"${c ? ` style="--dc:${esc(c)}"` : ''}>${lienDecor(g.s)}</th><td role="cell" class="cs"><span class="pils">${g.l.map(s => pilule({ s, ecrit: s.label })).join('')}</span></td><td role="cell" class="cav"><span class="smonly">Avant : </span>${ligne(g.a)}</td><td role="cell" class="cap"><span class="smonly">Après : </span><b>${ligne(g.b)}</b></td></tr>`;
+    return `<tr role="row"${c ? ` style="--dc:${esc(c)}"` : ''}><th scope="row" role="rowheader" class="cd">${lienDecor(g.s)}</th><td role="cell" class="cs"><span class="pils">${g.l.map(s => pilule({ s, ecrit: s.label })).join('')}</span></td><td role="cell" class="cav"><span class="smonly">Avant : </span>${ligne(g.a)}</td><td role="cell" class="cap"><span class="smonly">Après : </span><b>${ligne(g.b)}</b></td></tr>`;
   }).join('')}</tbody></table></div>` : '<p class="pfich">Aucune date et aucune ville ne changent.</p>'}`;
 }
 async function appliquerPdt() {

@@ -68,14 +68,15 @@
   function parsePDT(parsed) {
     const rangs = [], suite = [];
     for (const l of parsed.lines || []) {
-      const t = fold(l.text), b = BANDE.exec(t);
-      if (b) {
-        const reste = l.text.slice(b.index + b[0].length), iso = lireDate(reste), p = /((?:\d+\s+)?\d+\/8|\d+)\s*(?:p|pgs?|pages?)\.?\s*[-–—=]*\s*$/i.exec(reste);
+      const cases = casesDe(l), i = cases.findIndex((c, k) => k > 0 && k < 4 && IE.test(fold(c.s))), num = /^\d/.test(cases[0].s);
+      const b = BANDE.exec(fold(l.text)), reste = b ? l.text.slice(b.index + b[0].length) : '', iso = lireDate(reste);
+      // « 307C EXT JOUR RUE Poursuite, fin J6 » est une séquence, pas une bande
+      if (b && !(num && (i > 0 || !iso))) {
+        const p = /((?:\d+\s+)?\d+\/8|\d+)\s*(?:p|pgs?|pages?)\.?\s*[-–—=]*\s*$/i.exec(reste);
         suite.push({ bande: true, jour: 'J' + +b[1], n: +b[1], date: iso, texte: l.text, annonce: p ? huitiemes(p[1]) : null, page: l.page });
         continue;
       }
-      const cases = casesDe(l), i = cases.findIndex((c, k) => k > 0 && k < 4 && IE.test(fold(c.s)));
-      const r = { cases, h: l.h, page: l.page, ie: i, num: /^\d/.test(cases[0].s) };
+      const r = { cases, h: l.h, page: l.page, ie: i, num };
       suite.push(r);
       if (r.num && i > 0) rangs.push(r);
     }
@@ -123,8 +124,12 @@
       const l = { numero: r.cases.slice(0, debut).map(c => c.s.trim()).join(' ').replace(/\s+/g, ' ').trim(), effet: '', decor: '', pages: '', ville: '', note: '', date: '', jour: '' };
       l.effet = ((r.ie > 0 ? r.cases[r.ie].s.trim() : '') + ' ' + (iEffet >= 0 ? texte(r, iEffet, iEffet) : '')).trim();
       if (iDecor != null) l.decor = texte(r, iDecor, iDecor);
-      if (iPages != null) l.pages = texte(r, iPages, iPages);
-      if (iPages != null) l.note = texte(r, iPages + 1, iVille >= 0 ? iVille - 1 : cols.length);
+      if (iPages != null) {
+        // une note seule de son espèce n'a pas de colonne à elle : elle suit le nombre de pages dans la même case
+        const m = /^((?:\d+\s+)?\d+\/8|\d{1,2})(?:\s+(.*))?$/.exec(texte(r, iPages, iPages));
+        l.pages = m ? m[1] : '';
+        l.note = [m ? m[2] : texte(r, iPages, iPages), texte(r, iPages + 1, iVille >= 0 ? iVille - 1 : cols.length)].filter(Boolean).join(' ');
+      }
       if (iVille >= 0) l.ville = texte(r, iVille, cols.length);
       groupe.push({ l, page: r.page });
     }

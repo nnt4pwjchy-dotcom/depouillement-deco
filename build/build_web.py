@@ -225,7 +225,7 @@ rep("  const ctx = [], needs = [], emptyCols = [];\n", "  const ctx = [], needs 
 rep("for (const key of ctxKeys) { const c = cols.find(x => x.key === key); if (!c) continue; if", "for (const key of ctxKeys) { const c = cols.find(x => x.key === key); if (key === r.action) ctx.push(tourDD); if (!c) continue; if")
 rep("  const body = !s.cells ? '<p class=\"hint\">Cette séquence n’a pas de ligne dans le dépouillement.</p>'", "  if (!ctx.includes(tourDD)) ctx.push(tourDD);\n  const contexte = ctx.join('') ? `<dl class=\"fields ctxf\">${ctx.join('')}</dl>` : '';\n  const body = !s.cells ? contexte + '<p class=\"hint\">Cette séquence n’a pas de ligne dans le dépouillement.</p>'")
 rep("    : !ctx.length && !needs.length ? '<p class=\"hint\">Ligne présente, aucune colonne remplie.</p>'\n", "    : !ctx.join('') && !needs.length ? '<p class=\"hint\">Ligne présente, aucune colonne remplie.</p>'\n")
-rep("    : `<dl class=\"fields\">${ctx.length ? `<div class=\"ctxf\">${ctx.join('')}</div>` : ''}${needs.length ? `<div class=\"fsep\"><i></i>Besoins déco</div>${needs.join('')}` : ''}</dl>`;", "    : contexte + (needs.length ? `<h2 class=\"fsep\"><i></i>Besoins déco</h2><dl class=\"fields\">${needs.join('')}</dl>` : '');")
+rep("    : `<dl class=\"fields\">${ctx.length ? `<div class=\"ctxf\">${ctx.join('')}</div>` : ''}${needs.length ? `<div class=\"fsep\"><i></i>Besoins déco</div>${needs.join('')}` : ''}</dl>`;", "    : contexte + (needs.length ? `<h2 class=\"fsep\">Besoins déco</h2><dl class=\"fields\">${needs.join('')}</dl>` : '');")
 rep("<h2>Séquence introuvable</h2><p>Elle n’existe pas dans la version actuelle. Elle a peut-être été renumérotée.</p>", "<h1>Séquence introuvable</h1><p>Elle n’est plus dans le dépouillement : supprimée, ou renumérotée.</p>")
 rep("S.error = 'Impossible de charger la version publiée (' + (e.message || e) + ').';", "S.error = (e && e.message) || String(e);")
 # page décor : jours de tournage avec leur source ; une fiche en erreur garde la saisie et dit pourquoi
@@ -260,6 +260,11 @@ rep("<span class=\"deps\">${eps.map(", "<span class=\"deps\"><span class=\"sr\">
 rep("<span class=\"pips\" aria-label=", "<span class=\"pips\" role=\"img\" aria-label=")
 rep("<a class=\"seqlink ${k}\" tabindex=\"-1\">12</a>", "<span class=\"seqlink ${k}\" aria-hidden=\"true\">12</span>")
 
+# tailles de texte : la règle « 12 px » du téléphone laisse la place à celles de web.css (12,5 px au moins, aides à 13,5)
+rep('''  /* texte : 12 px minimum */
+  .hint, .strip .meta, .dm, .label, dl.fields dt, .panel h2, .bmeta, .dsrow .e, .ecr .where, .need h3, .nsub, .epcard .num, .vhead .num, .rhead > .num { font-size: 12px !important; }
+''', '')
+
 # polices intégrées (comme les autres builds)
 import base64, glob, os
 def font_blocks():
@@ -275,7 +280,7 @@ parser = open(root / 'src' / 'parser.js', encoding='utf-8').read()
 fdsjs = open(root / 'src' / 'fds.js', encoding='utf-8').read()
 pdtjs = open(root / 'src' / 'pdt.js', encoding='utf-8').read()
 web = open(root / 'src' / 'web' / 'web.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
-css = open(root / 'src' / 'web' / 'web.css', encoding='utf-8').read()
+css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css'])
 for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('web', web), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
     assert '</script' not in js.lower(), n
     check_js(js)
