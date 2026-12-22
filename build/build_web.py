@@ -243,6 +243,7 @@ rep("  if (F.status !== 'ready') return viewFDS();\n", "  if (!F.days) return vi
 rep("  const prev = F.days[i - 1], next = F.days[i + 1];\n", "  const prev = F.days[i - 1], next = F.days[i + 1]; itemsDu(day);\n")
 rep("<h2>Jour introuvable</h2><p>Cette FDS n’est plus dans le dossier.</p>", "<h1>Jour introuvable</h1><p>Cette FDS n’est plus dans le dossier.</p>")
 rep("<h1>${esc(day.jour || '')} · ${esc(dayLong(day))}</h1>", "<h1>${[day.jour, dayLong(day)].filter(Boolean).map(esc).join(' · ')}</h1>")
+rep("(g.villes || '—') + ' villes · '", "(g.villes || '—') + (g.villes > 1 ? ' villes · ' : ' ville · ')")
 rep("    if (f.note && f.note.length) h += `<div class=\"fdsnote\"", "    if (day.plusieurs) h += `<div class=\"ecartbox\"><b>${F.days.filter(d => d.date === day.date && d.kind === 'fds').length} FDS pour ce jour</b><span>Leurs séquences sont réunies dans l’onglet Tournage. Si une FDS en remplace une autre, retire l’ancien PDF du dossier FDS.</span></div>`;\n    h += fdsAVerifier(day);\n    if (f.note && f.note.length) h += `<div class=\"fdsnote\"")
 
 # clavier et lecteur d'écran : numéro de séquence = vrai lien, épisodes et nombres = vrais boutons ; à la souris, toute la ligne reste cliquable
