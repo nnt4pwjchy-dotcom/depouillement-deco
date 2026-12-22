@@ -281,6 +281,9 @@ table.impraw th { background: var(--sunk); }
 .impch { display: inline-flex; gap: 6px; align-items: center; min-height: 40px; cursor: pointer; font-weight: 600; }
 .impch input { width: 20px; height: 20px; }
 .impstep .ecartbox { margin: 0; }
+#impNeuves p, #impNeuves summary { margin: 0; padding: 4px 0; }
+#impNeuves summary { cursor: pointer; }
+#cmp h3 { margin: 14px 0 6px; font-size: 16px; }
 
 /* Mes e-mails : heure du récap, décors suivis */
 .emheure { max-width: 220px; margin: 4px 0 8px; }

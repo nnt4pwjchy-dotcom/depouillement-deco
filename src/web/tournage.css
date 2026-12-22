@@ -139,6 +139,13 @@ tr#sans-date { scroll-margin-top: calc(var(--headh, 160px) + 12px); }
 .pver > div { flex: 1 1 380px; min-width: 0; overflow-wrap: anywhere; }
 .pver > div > b { display: block; font-weight: 600; }
 .pver > div > span { display: block; color: var(--muted); font-size: 15px; }
+.pver > .plien { flex: 0 1 auto; }
+.pver > .log { flex: 1 1 100%; margin: 0; }
+.seqs { display: flex; flex-wrap: wrap; gap: 4px; margin: 0; }
+.pver > div > span.seqs { display: flex; margin-top: 6px; }
+.avscenes { flex: 1 1 100%; }
+.avscenes > summary { display: flex; align-items: center; min-height: 32px; width: fit-content; color: var(--ink); cursor: pointer; }
+.avscenes > .seqs { padding: 6px 0 4px; }
 .plien, .pversion { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-size: 15px; }
 .plien select, .plien input, .pversion input { min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r); background-color: var(--surface); color: var(--fg); font: inherit; font-size: 16px; }
 .plien select { max-width: min(340px, 100%); }
