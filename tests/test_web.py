@@ -1407,6 +1407,8 @@ async def main():
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
         check('v14 · barre du haut (Dépouillement) : recherche, crayon, Excel et Drive', await pg.locator('header.top .searchbar #q').count() == 1 and await pg.locator('header.top #webHBtns #crOpen').is_visible()
               and await pg.locator('header.top #webHBtns #xlLien').is_visible() and await pg.locator('header.top #driveBtn').is_visible() and not await pg.locator('.view-title .vtbtns').first.is_visible())
+        cr = await pg.evaluate("(() => { const s = getComputedStyle(document.getElementById('crOpen')); return [s.backgroundColor, s.color]; })()")
+        check('v17 · crayon de la barre du haut : carré bleu, comme les autres boutons Modifier', cr == ['rgb(31, 79, 216)', 'rgb(255, 255, 255)'], cr)
         await pg.evaluate('window.scrollTo(0, 1500)'); await pg.wait_for_timeout(200)
         top = await pg.evaluate("[document.querySelector('header.top').getBoundingClientRect().top, document.getElementById('crOpen').getBoundingClientRect().top, window.scrollY]")
         check('v14 · au défilement, recherche et Modifier restent en haut', top[2] > 60 and abs(top[0]) < 2 and 0 <= top[1] < 140, top)
