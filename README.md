@@ -4,6 +4,16 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Version 17 (22 décembre 2026, script inchangé v15-1) : simplification
+
+Maquettes annotées par Corentin le 22/12/2026 (menu, page séquence, page Projet). Tout est dans `build_web.py` (bloc « version 17 »), `web.js` et `web.css` ; `src/app/` (v4) n'est pas touché.
+- **Menu : 5 onglets** sur ordinateur et téléphone : Dépouillement, Décors, Questions, FDS, Projet. La recherche est le champ du haut (l'onglet a disparu ; taper ouvre les résultats). « N propositions à valider » (`#tabProp`, administrateurs) n'apparaît que s'il y en a (ou quand l'écran est ouvert) ; sur téléphone : point rouge sur Projet et ligne en haut de Projet. Anciennes adresses gardées : `#ecrans` ouvre le tableau filtré, `#plus` ouvre Projet.
+- **Écrans et animations = un filtre du tableau** (`#fEcr`, `S.ecrOn`) : lignes dont TELEPHONES ou ANIMATIONS est rempli, colonnes réduites, cellules recopiées telles quelles.
+- **En-tête** : titre et « Lu le … » ; réalisation, nombre d'épisodes et de séquences dans l'infobulle de `#projSub`.
+- **Page séquence** : contexte en haut de la carte (demande de Corentin), puis besoins déco, Modifier, questions, et repliés : champs vides, autres séquences du décor. Dates de tournage avec leur source (« Tableau », « FDS »). Flèches précédente / suivante dans le bandeau, aussi sur téléphone ; barre du bas de page retirée.
+- **Page Projet** (`projetPage`) : liens Chiffres, Personnes, Historique ; cartes Informations et « Mon compte et mes e-mails » (récap et alertes en listes, `#emHeure` vide = pas de récap) ; « Réglages techniques » repliés (`#techCard` : source, scénarios, photos et comparaison, e-mails de l'équipe, appareil, version). Un scénario à vérifier se signale même replié.
+- Téléphone : « Affichage compact » et le bouton Excel ne sont plus affichés (Excel reste sur ordinateur).
+
 ## Version 16 (21 décembre 2026, script inchangé v15-1) : du scénario vers le tableau
 
 - **Page séquence : un passage du scénario va dans une case du tableau** (section « version 16 » de web.js). On sélectionne un passage du scénario ; sur ordinateur, clic droit (ou ctrl + clic) sur la sélection ; sur téléphone, bouton « ＋ Ajouter au tableau » sous la sélection. Un menu (volet en bas sur téléphone) liste les colonnes modifiables (`modCols`, sans DATE TOURNAGE ni numéro de séquence).

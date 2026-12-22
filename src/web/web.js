@@ -433,28 +433,32 @@
   function majOngletProp() {
     const a = document.getElementById('tabProp'); if (!a) return;
     const admin = W.peut('valider'), n = admin && W.payload && W.payload.attente ? W.payload.attente.length : 0;
-    a.hidden = !admin;
-    const lab = a.querySelector('.plab'); if (lab) lab.textContent = 'Propositions' + (n ? ' (' + n + ')' : '');
+    // version 17 : visible seulement s'il y a quelque chose à valider (ou si l'écran est ouvert)
+    a.hidden = !admin || (!n && !(W.app && W.app.view() === 'propositions'));
+    const lab = a.querySelector('.plab'); if (lab) lab.textContent = n ? n + ' proposition' + (n > 1 ? 's' : '') + ' à valider' : 'Propositions';
+    const pj = document.querySelector('#tabs a[data-v=projet]'); if (pj) { pj.classList.toggle('avalider', !!n); pj.setAttribute('aria-label', 'Projet' + (n ? ', ' + n + ' proposition' + (n > 1 ? 's' : '') + ' à valider' : '')); }
   }
   W.majOngletProp = majOngletProp;
 
   // ---------- onglet Projet : connexion, source, scénarios, appareil ----------
-  W.projetHTML = function () {
+  // version 17 : trois cartes. Informations ; Mon compte et mes e-mails ; Réglages techniques (repliés, ouverts d'un clic).
+  // Chiffres, Personnes et Historique s'ouvrent depuis le haut de la page.
+  let techOuvert = false;
+  document.addEventListener('toggle', e => { if (e.target.id === 'techCard') techOuvert = e.target.open; else if (e.target.id === 'emDecors') EM.decOuvert = e.target.open; }, true);
+  W.projetPage = function (versions, versionLab) {
+    const n = W.nAttente();
+    const lien = (h, t, d, cls) => `<a class="pjlien${cls ? ' ' + cls : ''}" href="#${h}"><span><b>${t}</b><span class="hint">${d}</span></span><span aria-hidden="true">›</span></a>`;
+    return `<div class="view-title"><h1>Projet</h1><span class="vtbtns">${rafraichir('webReload', W.fetching, 'webReloadBtn')}</span></div>
+      <nav class="pjliens" aria-label="Autres écrans">${n ? lien('propositions', n + ' proposition' + (n > 1 ? 's' : '') + ' à valider', 'Valider, corriger ou refuser', 'smonly pjprop') : ''}${lien('chiffres', 'Chiffres', 'Séquences, décors, plan de tournage')}${W.peut('personnes') ? lien('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle, demandes d’accès') : ''}${W.peut('journal') ? lien('journal', 'Historique', 'Ce qui a été écrit, et annuler') : ''}</nav>
+      <div class="pjcartes">${W.infoHTML()}${compteHTML()}</div>${techHTML(versions, versionLab)}`;
+  };
+  function techHTML(versions, versionLab) {
     const p = W.payload || {}, pr = params(), sc = p.scenarios || { fichiers: [] };
-    const roleLab = ROLE_LAB[W.role] || '';
     const rule = /^FILM/i.test(pr.episodes || '') ? 'FILM : un seul épisode' : /^COL/i.test(pr.episodes || '') ? 'COLONNE : épisode écrit dans la colonne ÉPISODE' : 'CENTAINES : 1 à 199 = ép. 1, 200 à 299 = ép. 2…' + (pr.episodes ? '' : ' (par défaut)');
-    let h = `<section class="panel webpanel"><h2>Connexion</h2><p style="margin:0">${W.email ? `<b>${esc(W.email)}</b>${roleLab ? ` · <span class="chip ink">${esc(roleLab)}</span>` : ''}` : 'Non connecté'}</p>
-      ${W.role ? `<p class="hint" style="margin:8px 0 0" id="webRoleTxt">${esc(ROLE_TXT[W.role] || '')}</p>` : ''}
-      ${W.peut('personnes') ? `<div class="row">${W.peut('personnes') ? '<a class="btn small primary" href="#personnes" id="webPersLink">Personnes et rôles ›</a>' : ''}</div>` : ''}
-      <div class="row">${rafraichir('webReload', W.fetching, 'webReloadBtn')}${W.email ? '<button class="btn small" type="button" data-act="webLogout">Se déconnecter</button>' : '<button class="btn small primary" type="button" data-act="webLogin">Se connecter</button>'}</div></section>`;
-    h += emailsHTML();
-    h += `<section class="panel webpanel"><h2>Source : Google Sheets</h2><div class="form ro">
+    let h = `<section class="webpanel"><h3>Source : Google Sheets</h3><div class="form ro">
       <div class="f"><span class="label">Dépouillement</span><span class="val">${esc((p.sheet && p.sheet.nom) || '?')}</span></div>
-      <div class="f"><span class="label">Lu le</span><span class="val">${esc(luLabel())}</span></div>
       <div class="f"><span class="label">Épisodes</span><span class="val">${esc(rule)}${pr.nbEpisodes ? ' · ' + esc(pr.nbEpisodes) + ' épisodes' : ''}</span></div>
-      ${pr.filigrane ? '<div class="f"><span class="label">Filigrane</span><span class="val">retiré des PDF à la lecture</span></div>' : ''}</div>
-      <p class="hint" style="margin:6px 0 0">Photos du dépouillement : ${(p.photos || []).length ? (p.photos || []).length + ' dans le dossier VERSIONS du Drive (section « Version lue et photos du dépouillement » plus haut, bouton Comparer).' : 'aucune pour l’instant (une par nuit quand le dépouillement change).'}</p>
-      ${W.peut('valider') ? '<div class="row"><button class="btn small" type="button" data-act="webPhoto" id="webPhotoBtn">Prendre une photo maintenant</button><span class="hint" id="webPhotoMsg"></span></div>' : ''}</section>`;
+      ${pr.filigrane ? '<div class="f"><span class="label">Filigrane</span><span class="val">retiré des PDF à la lecture</span></div>' : ''}</div></section>`;
     const rows = sc.fichiers.map(f => {
       const s = W.scen[f.id], err = W.scenErr[f.id];
       const st = s ? (s.scenes.length ? `${s.scenes.length} séquences · ${s.numPages} pages${s.removed ? ' · filigrane retiré ' + s.removed + ' fois' : ''}` : (s.vide ? 'aucun texte lisible (scan ?)' : 'aucun intitulé de séquence reconnu')) : err ? 'erreur : ' + err : 'pas encore lu';
@@ -465,12 +469,19 @@
       return `<div class="li"><span class="label">${s && s.scenes.length ? esc(epName(s)) : '—'}</span><span><b>${esc(f.nom)}</b><br><span class="hint">${esc(st)}</span>${epTxt || decTxt ? `<br><span class="hint scdec">${esc(epTxt + decTxt)}</span>` : ''}${dupe ? `<br><span class="chip warn">Ignoré : même épisode que ${esc(dupe.garde)}</span>` : ''}${s && s.diag ? `<details><summary class="hint">Diagnostic de lecture (texte masqué)</summary><pre class="log" style="max-height:200px;overflow:auto;font-size:11px">${esc(s.diag.join('\n'))}</pre></details>` : ''}</span></div>`;
     }).join('');
     const avertEp = W.epColonneManque ? '<p class="hint warnline" id="epColManque" style="margin:0 0 8px">⚠ PARAMETRES › EPISODES vaut COLONNE, mais le dépouillement n’a pas de colonne ÉPISODE. Si tes numéros suivent la règle des centaines (201 = ép. 2), écris CENTAINES dans PARAMETRES › EPISODES.</p>' : '';
-    h += `<section class="panel webpanel"><h2>Scénarios (PDF)</h2>${avertEp}${!sc.dossier ? '<p class="hint" style="margin:0">Dossier SCENARIOS introuvable à côté du dépouillement (ou dossier indiqué dans PARAMETRES).</p>' : rows ? `<div class="list">${rows}</div>` : '<p class="hint" style="margin:0">Aucun PDF dans le dossier ' + esc(sc.nom || 'SCENARIOS') + '.</p>'}
+    const souci = !sc.dossier || !rows || (W.dupes || []).length || sc.fichiers.some(f => W.scenErr[f.id] || (W.scen[f.id] && !W.scen[f.id].scenes.length));
+    h += `<section class="webpanel"><h3>Scénarios (PDF)</h3>${!sc.dossier ? '<p class="hint" style="margin:0">Dossier SCENARIOS introuvable à côté du dépouillement (ou dossier indiqué dans PARAMETRES).</p>' : rows ? `<div class="list">${rows}</div>` : '<p class="hint" style="margin:0">Aucun PDF dans le dossier ' + esc(sc.nom || 'SCENARIOS') + '.</p>'}
       <p class="hint" style="margin:10px 0 0">Un PDF par épisode dans le dossier SCENARIOS, avec le numéro d’épisode dans son nom (ex. « EPISODE7 »). Chaque PDF est lu une fois${W.role === 'administrateur' ? ' ; ta lecture est gardée sur le Drive pour toute l’équipe' : ''}.</p></section>`;
-    h += `<section class="panel webpanel"><h2>Sur cet appareil</h2><p class="hint" style="margin:0 0 10px">Une copie du dépouillement est gardée sur cet appareil pour s’afficher tout de suite. Elle est effacée si ton adresse est retirée de la liste.</p>
-      <div class="row"><button class="btn small" type="button" data-act="webWipe">Effacer la copie de cet appareil</button><button class="btn small" type="button" data-act="webDiag">Copier le diagnostic</button><span class="hint" id="webDiagMsg"></span></div></section>`;
-    return h;
-  };
+    h += `<section class="webpanel"><h3>Version lue et photos du dépouillement</h3>${versions}
+      <p class="hint" style="margin:6px 0 0">Une photo par nuit quand le dépouillement change${(p.photos || []).length ? ', gardée dans le dossier VERSIONS du Drive' : ' ; aucune pour l’instant'}.</p>
+      ${W.peut('valider') ? '<div class="row"><button class="btn small" type="button" data-act="webPhoto" id="webPhotoBtn">Prendre une photo maintenant</button><span class="hint" id="webPhotoMsg"></span></div>' : ''}</section>`;
+    if (W.peut('personnes')) h += `<section class="webpanel" id="emAutres"><h3>E-mails de l’équipe</h3><p class="hint" style="margin:0">Pour changer les choix de quelqu’un d’autre : colonnes RECAP (OUI / NON), ALERTES (TOUTES / ME CONCERNE / AUCUNE), HEURE RECAP et DECORS SUIVIS (un par ligne) de l’onglet UTILISATEURS du dépouillement ; case vide = choix par défaut du rôle.${EM.quota != null ? ` Quota Gmail : encore ${EM.quota} e-mail${EM.quota > 1 ? 's' : ''} possible${EM.quota > 1 ? 's' : ''} aujourd’hui.` : ''}</p></section>`;
+    h += `<section class="webpanel"><h3>Sur cet appareil</h3><p class="hint" style="margin:0 0 10px">Une copie du dépouillement est gardée sur cet appareil pour s’afficher tout de suite. Elle est effacée si ton adresse est retirée de la liste.</p>
+      <div class="row"><button class="btn small" type="button" data-act="webWipe">Effacer la copie de cet appareil</button><button class="btn small" type="button" data-act="webDiag">Copier le diagnostic</button><span class="hint" id="webDiagMsg"></span></div></section>
+      <section class="webpanel" id="verCard"><h3>Version de l’outil</h3><p style="margin:0"><b class="num">${esc(versionLab)}</b></p></section>`;
+    // ce qui demande une action reste visible, même replié
+    return `${avertEp}<details class="panel techcard" id="techCard"${techOuvert ? ' open' : ''}><summary><b>Réglages techniques</b>${souci && W.payload ? ' <span class="chip warn">⚠ Scénarios à vérifier</span>' : ''}</summary>${h}</details>`;
+  }
   const ROLE_TXT = {
     contributeur: 'Contributeur : tu consultes tout, tu poses des questions, tu complètes les fiches décors et tu proposes des modifications (cellules déco, contexte, ajout ou suppression de séquence, import d’un tableau) et des réponses aux questions.',
     administrateur: 'Administrateur : tout, plus : tu modifies et réponds directement, tu valides, corriges ou refuses les propositions, tu annules depuis l’historique, tu déposes les FDS, tu gères les informations du projet, les personnes et les rôles.'
@@ -480,7 +491,7 @@
   // La liste vient de l'onglet UTILISATEURS, lue et modifiée par le script ; chaque changement est noté dans JOURNAL.
   const PERS = { liste: null, proprio: '', lu: 0, busy: false, err: '', ok: '', form: { email: '', nom: '', role: '' }, edits: {}, demandes: [], demRole: {}, demNom: {} };
   W.pers = PERS;
-  const rerender = () => { const A = W.app; if (A && ['personnes', 'projet', 'plus'].indexOf(A.view()) >= 0) A.render(); };
+  const rerender = () => { const A = W.app; if (A && ['personnes', 'projet'].indexOf(A.view()) >= 0) A.render(); };
   async function chargerPersonnes(force) {
     if (!W.peut('personnes') || PERS.busy || !W.jeton) return;
     if (!force && PERS.liste && Date.now() - PERS.lu < 30000) return;
@@ -506,7 +517,7 @@
   }
   const roleSelect = (id, val, attrs) => `<select id="${id}" ${attrs || ''}><option value=""${val ? '' : ' selected'} disabled>Choisir un rôle…</option>${['contributeur', 'administrateur'].map(r => `<option value="${r}"${val === r ? ' selected' : ''}>${ROLE_LAB[r]}</option>`).join('')}</select>`;
   W.personnesHTML = function () {
-    const head = '<div class="view-title"><h1>Personnes</h1></div>';
+    const head = '<div class="view-title"><h1>Personnes</h1><span class="vtbtns"><a class="btn small" href="#projet">‹ Projet</a></span></div>';
     if (!W.peut('personnes')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2><p>Seul un administrateur peut ajouter des personnes ou changer les rôles. Demande à un administrateur si ton rôle doit changer.</p></div>';
     if (!PERS.liste) { setTimeout(() => chargerPersonnes(false), 0); return head + `<div class="empty"><h2>${PERS.err ? 'Liste indisponible' : 'Lecture de la liste…'}</h2><p>${esc(PERS.err || 'Onglet UTILISATEURS du dépouillement.')}</p>${PERS.err ? '<div class="tips"><button class="btn" type="button" data-act="webPReload">Réessayer</button></div>' : ''}</div>`; }
     const L = PERS.liste, F = PERS.form, dis = PERS.busy ? ' disabled' : '';
@@ -931,7 +942,7 @@
   }
   const court = t => t.length > 160 ? t.slice(0, 160) + '…' : t;
   W.journalHTML = function () {
-    const head = `<div class="view-title"><h1>Historique</h1><span class="vtbtns">${W.peut('journal') ? rafraichir('webJList', PROP.jbusy) : ''}<a class="btn small" href="#propositions">‹ Propositions</a></span></div>`;
+    const head = `<div class="view-title"><h1>Historique</h1><span class="vtbtns">${W.peut('journal') ? rafraichir('webJList', PROP.jbusy) : ''}<a class="btn small" href="#projet">‹ Projet</a></span></div>`;
     if (!W.peut('journal')) return head + '<div class="empty"><h2>Réservé aux administrateurs</h2></div>';
     if (!PROP.journal) { setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Historique indisponible' : 'Lecture de l’historique…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du dépouillement.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
     const rows = PROP.journal.map(e => {
@@ -1223,8 +1234,8 @@
     if (!s || !W.payload) return '';
     const L = qDe(s).concat(colQs([s])), ouv = L.filter(q => !q.reponse).length;
     if (!L.length && !W.peut('poserQuestion')) return '';
-    return `<div class="qblock" id="qBlock"><div class="qhead"><h3>Questions${L.length ? ` · ${ouv} ouverte${ouv > 1 ? 's' : ''} · ${L.length - ouv} répondue${L.length - ouv > 1 ? 's' : ''}` : ''}</h3>
-      ${W.peut('poserQuestion') ? '<button class="btn small" type="button" data-act="webQPoser" id="qPoser">+ Ajouter une question</button>' : ''}</div>
+    return `<div class="qblock" id="qBlock"><div class="qhead"><h3>Questions${L.length ? ` · ${ouv} ouverte${ouv > 1 ? 's' : ''}${L.length > ouv ? ` · ${L.length - ouv} répondue${L.length - ouv > 1 ? 's' : ''}` : ''}` : ''}</h3>
+      ${W.peut('poserQuestion') ? '<button class="btn small" type="button" data-act="webQPoser" id="qPoser" aria-label="Ajouter une question">+ Ajouter</button>' : ''}</div>
       ${L.length ? L.map(q => qItemTout(q, false)).join('') : '<p class="hint" style="margin:0">Aucune question sur cette séquence.</p>'}</div>`;
   };
   // écran Questions : questions de l'onglet QUESTIONS (filtres), puis les colonnes QUESTIONS du dépouillement telles qu'écrites
@@ -1243,7 +1254,7 @@
     let h = `<div class="view-title"><h1>Questions</h1><span class="hint num">${n(q => !q.reponse)} ouverte${n(q => !q.reponse) > 1 ? 's' : ''} · ${n(q => !!q.reponse)} répondue${n(q => !!q.reponse) > 1 ? 's' : ''}</span></div>
       <div class="filters"><div class="seg" role="group" aria-label="État">${b('etat', 'toutes', 'Toutes · ' + all.length)}${b('etat', 'ouvertes', 'Ouvertes · ' + n(q => !q.reponse))}${b('etat', 'repondues', 'Répondues · ' + n(q => !!q.reponse))}</div>
       <div class="seg" role="group" aria-label="Pour">${b('pour', '', 'Tout le monde')}${b('pour', 'MES', 'Pour la MES · ' + n(q => pourDe(q).indexOf('MES') >= 0))}${b('pour', 'DECO', 'Pour la DÉCO · ' + n(q => pourDe(q).indexOf('DECO') >= 0))}</div></div>`;
-    h += L.length ? `<div class="qlist" id="qList">${L.map(q => qItemTout(q, true)).join('')}</div>` : `<div class="empty"><h2>Aucune question ${QF.etat === 'repondues' ? 'répondue' : QF.etat === 'ouvertes' ? 'ouverte' : ''}</h2><p>${W.peut('poserQuestion') ? 'Pour poser une question : ouvre une séquence, « + Ajouter une question ».' : 'Les questions sont posées depuis la page d’une séquence.'}</p></div>`;
+    h += L.length ? `<div class="qlist" id="qList">${L.map(q => qItemTout(q, true)).join('')}</div>` : `<div class="empty"><h2>Aucune question ${QF.etat === 'repondues' ? 'répondue' : QF.etat === 'ouvertes' ? 'ouverte' : ''}</h2><p>${W.peut('poserQuestion') ? 'Pour poser une question : ouvre une séquence, bouton « + Ajouter » du bloc Questions.' : 'Les questions sont posées depuis la page d’une séquence.'}</p></div>`;
     return h;
   };
 
@@ -1504,7 +1515,6 @@
   // retours du 07/12/2026 : questions ouvertes = onglet QUESTIONS sans réponse + colonnes QUESTIONS remplies (même niveau)
   const qOuvertesDe = L => { const set = new Set((L || []).map(s => normSeq(seqText(s) || s.label))); return questions().filter(q => !q.reponse && set.has(normSeq(q.seq))).concat(colQs(L || [])); };
   W.qOuvertes = L => qOuvertesDe(L).length;
-  W.plusQ = () => { const n = questions().filter(q => !q.reponse).length + colQs().length; return n ? n + ' question' + (n > 1 ? 's' : '') + ' ouverte' + (n > 1 ? 's' : '') : 'Questions et réponses'; };
   W.needQ = function (seqs) {
     const qs = qOuvertesDe(seqs);
     return qs.length ? `<div class="needq"><h3>Questions ouvertes · ${qs.length}</h3><ul>${qs.map(q => `<li><span class="nt">${q.pour ? pourTags(q) : ''} ${esc(q.question)}</span><span class="ns">${seqLink(q.seq)}</span></li>`).join('')}</ul></div>` : '';
@@ -1759,30 +1769,36 @@
     catch (e) { if (!refusal(e)) EM.err = e.code === 'ACTION_INCONNUE' ? 'Le script Google n’est pas encore à jour (jalon 4b).' : e.message; }
     finally { EM.busy = false; rerender(); }
   }
+  // version 17 : connexion et e-mails dans une seule carte, une ligne par choix
+  function compteHTML() {
+    const roleLab = ROLE_LAB[W.role] || '';
+    return `<section class="panel webpanel" id="emPanel"><h2>Mon compte et mes e-mails</h2>
+      <p style="margin:0">${W.email ? `<b>${esc(W.email)}</b>${roleLab ? ` · ${esc(roleLab.toLowerCase())}` : ''}` : 'Non connecté'}</p>
+      ${W.role ? `<details class="roletxt"><summary class="hint">Ce que je peux faire</summary><p class="hint" id="webRoleTxt">${esc(ROLE_TXT[W.role] || '')}</p></details>` : ''}
+      ${emailsHTML()}
+      <div class="row">${W.email ? '<button class="btn small" type="button" data-act="webLogout">Se déconnecter</button>' : '<button class="btn small primary" type="button" data-act="webLogin">Se connecter</button>'}</div></section>`;
+  }
+  const EM_TXT = { toutes: 'Chaque nouveauté : propositions, modifications, questions, réponses, fiches décors (jamais tes propres actions).',
+    concerne: 'Les réponses à tes questions, tes propositions validées ou refusées, et tout ce qui touche tes décors suivis.', aucune: 'Pas d’alerte.' };
   function emailsHTML() {
     if (!W.role) return '';
-    const titre = '<h2>Mes e-mails</h2>';
-    if (!EM.prefs) { if (!EM.err) setTimeout(() => chargerEmails(false), 0); return `<section class="panel webpanel" id="emPanel">${titre}<p class="hint" style="margin:0">${esc(EM.err || 'Lecture de tes choix…')}</p></section>`; }
+    if (!EM.prefs) { if (!EM.err) setTimeout(() => chargerEmails(false), 0); return `<p class="hint" style="margin:10px 0 0">${esc(EM.err || 'Lecture de tes choix d’e-mails…')}</p>`; }
     const f = EM.form || EM.prefs, dis = EM.busy ? ' disabled' : '';
-    const radio = (v, lab, txt) => `<label class="emopt"><input type="radio" name="emAl" value="${v}"${f.alertes === v ? ' checked' : ''}${dis}><span><b>${lab}</b><span class="hint">${txt}</span></span></label>`;
     const memeDecors = (a, b) => (a || []).slice().sort().join('\n') === (b || []).slice().sort().join('\n');
     const change = EM.form && (EM.form.recap !== EM.prefs.recap || EM.form.alertes !== EM.prefs.alertes || (EM.form.heure != null && EM.form.heure !== EM.prefs.heure) || !memeDecors(EM.form.decors, EM.prefs.decors));
     const heure = f.heure != null ? f.heure : 8, suivis = f.decors || [], tous = decorsDep();
     suivis.forEach(d => { if (tous.indexOf(d) < 0) tous.push(d); });
-    return `<section class="panel webpanel" id="emPanel">${titre}
-      <label class="emopt"><input type="checkbox" id="emRecap"${f.recap ? ' checked' : ''}${dis}><span><b>Récap quotidien</b><span class="hint">Vers ${heure} h : ce qui a changé depuis la veille${W.peut('valider') ? ', les propositions à valider' : ''} et les questions ouvertes. Rien ne part s’il n’y a rien de nouveau.</span></span></label>
-      <label class="pl emheure"><span class="label">Heure du récap</span><select id="emHeure"${dis}>${Array.from({ length: 24 }, (_, i) => `<option value="${i}"${i === heure ? ' selected' : ''}>${i} h</option>`).join('')}</select></label>
-      <fieldset class="emal"><legend class="label">Alertes</legend>
-        ${radio('toutes', 'Toutes', 'Chaque nouveauté : propositions, modifications, questions, réponses, fiches décors (jamais tes propres actions).')}
-        ${radio('concerne', 'Seulement ce qui me concerne', 'Les réponses à tes questions, tes propositions validées ou refusées, et tout ce qui touche les décors cochés ci-dessous.')}
-        ${radio('aucune', 'Aucune', 'Pas d’alerte.')}</fieldset>
-      <details class="emdec" id="emDecors"${EM.decOuvert ? ' open' : ''}><summary><b>Mes décors</b> <span class="hint">${suivis.length ? suivis.length + ' suivi' + (suivis.length > 1 ? 's' : '') + ' : ' + esc(suivis.slice(0, 3).join(', ')) + (suivis.length > 3 ? '…' : '') : 'aucun'} · pour « Seulement ce qui me concerne »</span></summary>
+    const opt = (v, lab, cur) => `<option value="${v}"${v === cur ? ' selected' : ''}>${lab}</option>`;
+    return `<div class="emrow"><label for="emHeure"><b>Récap quotidien</b><span class="hint">Ce qui a changé depuis la veille${W.peut('valider') ? ', les propositions à valider' : ''} et les questions ouvertes. Rien ne part s’il n’y a rien de nouveau.</span></label>
+        <select class="sel" id="emHeure"${dis}>${opt('', 'Aucun', f.recap ? String(heure) : '')}${Array.from({ length: 24 }, (_, i) => opt(String(i), 'Vers ' + i + ' h', f.recap ? String(heure) : '')).join('')}</select></div>
+      <div class="emrow"><label for="emAlertes"><b>Alertes</b><span class="hint" id="emAlTxt">${EM_TXT[f.alertes] || ''}</span></label>
+        <select class="sel" id="emAlertes"${dis}>${opt('toutes', 'Toutes', f.alertes)}${opt('concerne', 'Ce qui me concerne', f.alertes)}${opt('aucune', 'Aucune', f.alertes)}</select></div>
+      <details class="emdec" id="emDecors"${EM.decOuvert ? ' open' : ''}><summary><span><b>Mes décors suivis</b><span class="hint">${suivis.length ? esc(suivis.slice(0, 3).join(', ')) + (suivis.length > 3 ? '…' : '') : 'Pour les alertes « Ce qui me concerne »'}</span></span><span class="emn">${suivis.length || 'Aucun'}</span></summary>
         ${tous.length ? `<div class="emdeclist">${tous.map(d => `<label class="emdecl"><input type="checkbox" data-emdec="${esc(d)}"${suivis.indexOf(d) >= 0 ? ' checked' : ''}${dis}><span>${esc(d)}</span></label>`).join('')}</div>` : '<p class="hint">Aucun décor dans la colonne DÉCOR du dépouillement.</p>'}</details>
-      ${W.peut('personnes') ? `<p class="hint" style="margin:6px 0 0">Pour changer les choix de quelqu’un d’autre : colonnes RECAP (OUI / NON), ALERTES (TOUTES / ME CONCERNE / AUCUNE), HEURE RECAP et DECORS SUIVIS (un par ligne) de l’onglet UTILISATEURS du dépouillement ; case vide = choix par défaut du rôle.${EM.quota != null ? ` Quota Gmail : encore ${EM.quota} e-mail${EM.quota > 1 ? 's' : ''} possible${EM.quota > 1 ? 's' : ''} aujourd’hui.` : ''}${EM.perdus ? ` ⚠ ${EM.perdus} e-mail${EM.perdus > 1 ? 's' : ''} non envoyé${EM.perdus > 1 ? 's' : ''} aujourd’hui (quota atteint).` : ''}</p>` : ''}
+      ${EM.perdus && W.peut('personnes') ? `<p class="hint warnline" style="margin:8px 0 0">⚠ ${EM.perdus} e-mail${EM.perdus > 1 ? 's' : ''} non envoyé${EM.perdus > 1 ? 's' : ''} aujourd’hui (quota Gmail atteint).</p>` : ''}
       ${EM.err ? `<p class="log err" id="emErr" style="margin:8px 0 0">${esc(EM.err)}</p>` : ''}${EM.ok ? `<p class="log" id="emOk" style="margin:8px 0 0">${esc(EM.ok)}</p>` : ''}
-      ${change ? `<div class="row"><button class="btn primary" type="button" data-act="webEmSave" id="emSave"${dis}>${EM.busy ? 'Enregistrement…' : 'Enregistrer mes choix'}</button><button class="btn" type="button" data-act="webEmCancel"${dis}>Annuler</button></div>` : ''}</section>`;
+      ${change ? `<div class="row"><button class="btn primary" type="button" data-act="webEmSave" id="emSave"${dis}>${EM.busy ? 'Enregistrement…' : 'Enregistrer mes choix'}</button><button class="btn" type="button" data-act="webEmCancel"${dis}>Annuler</button></div>` : ''}`;
   }
-  W.emailsHTML = emailsHTML;
   // version 14 : décors du dépouillement (colonne DÉCOR, texte écrit tel quel), pour « Mes décors »
   function decorsDep() {
     const g = grille(); if (!g) return [];
@@ -1801,9 +1817,8 @@
   }
   document.addEventListener('change', e => {
     const t = e.target;
-    if (t.id === 'emRecap' && EM.prefs) { EM.form = Object.assign({}, EM.form || EM.prefs, { recap: t.checked }); EM.ok = ''; rerender(); }
-    else if (t.name === 'emAl' && EM.prefs) { EM.form = Object.assign({}, EM.form || EM.prefs, { alertes: t.value }); EM.ok = ''; rerender(); }
-    else if (t.id === 'emHeure' && EM.prefs) { EM.form = Object.assign({}, EM.form || EM.prefs, { heure: +t.value }); EM.ok = ''; rerender(); }
+    if (t.id === 'emHeure' && EM.prefs) { const f = EM.form || EM.prefs; EM.form = Object.assign({}, f, { recap: t.value !== '', heure: t.value !== '' ? +t.value : f.heure }); EM.ok = ''; rerender(); }
+    else if (t.id === 'emAlertes' && EM.prefs) { EM.form = Object.assign({}, EM.form || EM.prefs, { alertes: t.value }); EM.ok = ''; rerender(); }
     else if (t.dataset && t.dataset.emdec != null && EM.prefs) {
       const f = EM.form || EM.prefs, L = (f.decors || []).filter(d => d !== t.dataset.emdec);
       if (t.checked) L.push(t.dataset.emdec);
@@ -2000,7 +2015,7 @@
     finally { XL.busy = false; rerenderXl(); }
   }
   const rerenderXl = () => { const A = W.app; if (A && A.view() === 'excel') quandLibre(() => A.render()); };
-  W.excelLien = sansId => W.payload ? `<a class="btn small xlbtn" href="#excel"${sansId ? '' : ' id="xlLien"'}>Excel</a>` : '';
+  W.excelLien = () => W.payload ? '<a class="btn small xlbtn" href="#excel" id="xlLien">Excel</a>' : '';
   // réimport d'un fichier téléchargé depuis l'app (feuille cachée APP_ORIGINE) : changements cochés, envoyés en propositions
   function reimportHTML(dis) {
     const a = XL.analyse; let h = '';
@@ -2376,6 +2391,9 @@
     const html = outils + drive;
     if (el.innerHTML !== html) el.innerHTML = html;
     document.body.classList.toggle('drive-open', driveOuvert);
+    // version 17 : texte d'aide court sur téléphone (il était coupé)
+    const q = document.getElementById('q'); if (q) q.placeholder = window.matchMedia('(max-width: 760px)').matches ? 'Rechercher' : 'N° de séquence, décor, objet, personnage…';
+    majOngletProp();
   }
   W.apresRendu = majBarre;
   W.majBarre = majBarre;

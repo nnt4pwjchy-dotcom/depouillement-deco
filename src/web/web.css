@@ -335,3 +335,75 @@ table.impraw th { background: var(--sunk); }
 .selbg { position: fixed; inset: 0; z-index: 1199; background: rgb(0 0 0 / .3); }
 .seladd { position: fixed; z-index: 1100; font: inherit; font-weight: 600; background: var(--ink, #1F4FD8); color: #fff; border: 0; border-radius: 22px; padding: 0 18px; min-height: 44px; box-shadow: 0 6px 20px rgb(31 79 216 / .4); cursor: pointer; white-space: nowrap; }
 .seladd[hidden] { display: none; }
+
+/* ---------- version 17 : simplification ---------- */
+#tabProp { margin-left: auto; }
+.top .brand .sub { cursor: default; }
+/* boutons Modifier : partout le même carré bleu */
+.hbtns .modbtn, .view-title .modbtn, .modrow .modbtn, #infoCard .modbtn, .dinfo .btn.primary[data-act="editDecor"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+/* tableau : bouton « Écrans et animations » */
+.ecrbtn { display: inline-flex; align-items: center; gap: 6px; border-color: var(--ink); color: var(--ink); }
+.ecrbtn[aria-pressed="true"] { background: var(--ink); color: #fff; }
+/* titres de cartes alignés à gauche, lisibles */
+.techcard h3, #infoCard > h2, #emPanel > h2, .deppanel .fsep, .deppanel .qhead h3, .scriptpanel > h2 { font-family: var(--f-cond) !important; font-weight: 800; font-size: 18px !important; letter-spacing: .05em; text-transform: uppercase; color: var(--fg); margin: 0 0 10px; }
+#infoCard > h2::before, #emPanel > h2::before, .scriptpanel > h2::before { display: none; }
+#infoCard > h2 { justify-content: space-between; min-height: 40px; }
+/* page séquence */
+.sband .bdec a { text-decoration: underline; text-decoration-thickness: 2px; text-underline-offset: 3px; }
+.bdates { display: flex; flex-wrap: wrap; gap: 2px 12px; font-size: 14px; }
+.bdates b { font-weight: 600; }
+.ctxf { display: contents; }
+.deppanel dl.fields .fsep { color: var(--siren); }
+.deppanel dl.fields .fsep i { display: none; }
+.pli { border-top: 1px solid var(--line); }
+.pli:first-of-type { margin-top: 14px; }
+.pli summary { cursor: pointer; min-height: 44px; display: flex; align-items: center; gap: 8px; font-weight: 600; list-style: none; }
+.pli summary::-webkit-details-marker, .techcard > summary::-webkit-details-marker, .emdec > summary::-webkit-details-marker { display: none; }
+.pli summary::before, .techcard > summary::before { content: ""; width: 7px; height: 7px; border: solid var(--ink); border-width: 2px 2px 0 0; transform: rotate(45deg); flex: none; margin: 0 4px 0 2px; }
+.pli[open] summary::before, .techcard[open] > summary::before { transform: rotate(135deg); }
+.pli p { margin: 0 0 12px; color: var(--muted); }
+.pli .seqs { display: flex; flex-wrap: wrap; gap: 6px; }
+.pliseul { margin: 14px 0 0; padding-top: 10px; border-top: 1px solid var(--line); }
+/* Projet */
+.pjliens { display: flex; flex-wrap: wrap; gap: 12px; margin: 14px 0; }
+.pjlien { flex: 1 1 220px; display: flex; align-items: center; justify-content: space-between; gap: 10px; min-height: 60px; box-sizing: border-box; padding: 10px 16px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); color: var(--fg); text-decoration: none; }
+.pjlien:hover { border-color: var(--ink); }
+.pjlien > span:first-child { display: grid; gap: 2px; }
+.pjlien b { font-family: var(--f-cond); font-weight: 700; font-size: 18px; letter-spacing: .04em; text-transform: uppercase; }
+.pjlien > span:last-child { color: var(--ink); font-size: 22px; }
+.pjprop b { color: var(--siren); }
+.pjcartes { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 420px), 1fr)); gap: 14px; align-items: start; }
+.pjcartes > .infoedit { grid-column: 1 / -1; }
+.pjcartes .ro .f { grid-template-columns: 170px 1fr; }
+.emrow, .emdec > summary { display: flex !important; flex-wrap: nowrap !important; align-items: center; justify-content: space-between; gap: 12px !important; padding: 10px 0; border-top: 1px solid var(--line); margin-top: 0; }
+.emrow { margin-top: 10px; } .emrow + .emrow { margin-top: 0; } .emdec { margin-top: 0; border-bottom: 1px solid var(--line); }
+.emrow label, .emdec > summary > span:first-child { display: grid; gap: 2px; min-width: 0; }
+.emrow select { flex: none; min-height: 44px; font-size: 15px; }
+.emn { flex: none; min-width: 44px; text-align: center; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--r); }
+.roletxt summary { cursor: pointer; min-height: 32px; display: flex; align-items: center; text-decoration: underline; }
+.roletxt p { margin: 0 0 4px; }
+.techcard { margin-top: 14px; }
+.techcard > summary { cursor: pointer; list-style: none; min-height: 32px; display: flex; align-items: center; gap: 8px; font-size: 16px; }
+.techcard > section { border-top: 1px solid var(--line); margin-top: 14px; padding-top: 14px; }
+#epColManque { margin: 14px 0 0 !important; }
+@media (max-width: 760px) {
+  nav.tabs a[data-v="projet"].avalider { position: relative; overflow: visible; }
+  nav.tabs a[data-v="projet"].avalider::after { content: ""; position: absolute; top: 6px; right: 6px; width: 10px; height: 10px; border-radius: 50%; background: var(--siren); border: 2px solid #fff; }
+  .view-title .vtbtns { flex-wrap: nowrap; }
+  .view-title .vtbtns .modbtn { width: 44px; height: 44px; min-height: 44px; }
+  .view-title .vtbtns .btn.on { border-color: var(--ink); color: var(--ink); background: var(--ink-soft); }
+  .ecrbtn { width: 100%; justify-content: center; min-height: 48px; margin-top: 12px; }
+  .hits.ecrhits .hit .v { -webkit-line-clamp: 4 !important; }
+  /* séquence : flèches dans le bandeau, une seule barre en bas ; contexte sur deux colonnes pour garder les besoins déco en vue */
+  .sband .bnav { display: flex; flex-direction: row; align-items: flex-start; border-left: 0; padding: 10px 12px 0 0; gap: 6px; }
+  .sband .bnav .btn { min-width: 44px; height: 44px; justify-content: center; padding: 0 8px; }
+  .bdates { font-size: 13px; }
+  .deppanel .ctxf { display: grid; grid-template-columns: 96px 1fr; gap: 6px 10px; }
+  .deppanel .ctxf dd { margin: 0; }
+  .deppanel .modrow .modbtn { width: 44px; height: 44px; }
+  .pjliens { flex-direction: column; gap: 0; margin: 0 -16px 14px; }
+  .pjlien { flex: none; border-radius: 0; border-left: 0; border-right: 0; border-top: 0; }
+  .pjcartes .ro .f { grid-template-columns: 1fr; }
+}
+.hbtns .tabpen, .hbtns .tabpen:hover { background: var(--ink); border-color: var(--ink); color: #fff; width: 44px; justify-content: center; }
+@media (min-width: 761px) { .deppanel dl.fields dt .chip { white-space: normal; max-width: 100%; box-sizing: border-box; } }
