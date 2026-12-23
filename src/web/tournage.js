@@ -80,7 +80,10 @@ function buildDays(results) {
 }
 // séquences d'une FDS, retrouvées dans le dépouillement affiché (refait quand il change)
 function itemsDu(day) {
-  if (day.all !== S.all) { day.all = S.all; day.items = (day.kind === 'fds' ? day.fds.sequences : day.prev.sequences).map(t => Object.assign({ tok: t }, matchSeq(t))); }
+  if (day.all !== S.all) {
+    const un = epUnEn100(), trouver = t => { const r = matchSeq(t); return r.s || !un ? r : matchSeq(sansCent(t)); };
+    day.all = S.all; day.items = (day.kind === 'fds' ? day.fds.sequences : day.prev.sequences).map(t => Object.assign({ tok: t }, trouver(t)));
+  }
   return day.items;
 }
 
@@ -92,11 +95,35 @@ function seqNumero(t) {
   return NUMS.map[P.normId(t)] || null;
 }
 const pdtEnPlace = () => (WEB.payload && WEB.payload.pdt) || null;
-// séquences d'une ligne du PDT : celles choisies à l'import (« - » : laissée de côté), sinon celle du même numéro
-function seqsPdt(l) {
+// Version 19, épisode 1 : la production écrit 101, 102… (PDT, FDS) ce que le scénario et le dépouillement écrivent 1, 2… Seulement avec la
+// règle des centaines, et si le dépouillement n'a aucune séquence 100 à 199 : 110 ne peut alors être que la 10. Les numéros restent tels quels.
+const sansCent = t => P.normId(t).replace(/^1(\d\d)(?!\d)/, (m, n) => String(+n));
+const entre = (id, de, a) => P.leadNum(id) >= de && P.leadNum(id) <= a;
+const epUnEn100 = () => episodeRule(S.snap.params || {}, roles(), depCols()).mode === 'CENTAINES' && !S.all.some(s => entre(s.id, 100, 199));
+// deux décors sans aucun mot en commun (un mot coupé par la largeur de la colonne du PDT compte) ; un décor vide ne contredit rien
+function decorsEtrangers(a, b) {
+  const mots = t => P.fold(t).split(/[^a-z0-9]+/).filter(m => m.length > 2), A = mots(a), B = mots(b);
+  return A.length > 0 && B.length > 0 && !A.some(x => B.some(y => x === y || (Math.min(x.length, y.length) > 3 && (x.startsWith(y) || y.startsWith(x)))));
+}
+/**
+ * Numéros 101, 102… d'un PDT qui sont les séquences 1, 2… : { « 110 » : { s, doute } }. doute : le décor du PDT n'est pas celui de la séquence,
+ * elle n'est alors pas reliée toute seule. Rien si ce PDT écrit aussi des séquences 1 à 99 : les deux façons d'écrire seraient mélangées.
+ */
+function epUnDuPdt(lignes) {
+  const U = {};
+  if (!lignes.length || !epUnEn100() || lignes.some(l => entre(P.normId(l.numero), 1, 99) && seqNumero(l.numero))) return U;
+  for (const l of lignes) {
+    const k = P.normId(l.numero), s = entre(k, 100, 199) ? seqNumero(sansCent(k)) : null; if (!s) continue;
+    U[k] = { s, doute: !!(U[k] && U[k].doute) || decorsEtrangers(l.decor || '', s.decor + ' ' + s.sous) };
+  }
+  return U;
+}
+// séquences d'une ligne du PDT : celles choisies à l'import (« - » : laissée de côté), sinon celle du même numéro, sinon celle de l'épisode 1
+function seqsPdt(l, U) {
   if (l.seq === '-') return [];
-  const choisies = String(l.seq || '').split(',').map(seqNumero).filter(Boolean), meme = choisies.length ? null : seqNumero(l.numero);
-  return sansDoublon(choisies.concat(meme || []));
+  const choisies = String(l.seq || '').split(',').map(seqNumero).filter(Boolean); if (choisies.length) return sansDoublon(choisies);
+  const u = U[P.normId(l.numero)], s = seqNumero(l.numero) || (u && !u.doute ? u.s : null);
+  return s ? [s] : [];
 }
 /**
  * Jours et dates, d'après les lignes d'un PDT (null : aucun PDT) et les FDS lues.
@@ -115,7 +142,7 @@ function calculer(lignes) {
     itemsDu(d).forEach(it => { if (!J.items.some(x => (it.s ? x.s === it.s : x.ecrit === it.tok))) J.items.push({ s: it.s, ecrit: it.tok, approx: it.approx, decor: '', ville: '' }); });
   }
   // PDT : relié séquence par séquence, puis comparé aux FDS
-  const plan = (lignes || []).filter(l => l.seq !== '-').map(l => ({ l, iso: isoDe(l.date), seqs: seqsPdt(l) }));
+  const U = epUnDuPdt(lignes || []), plan = (lignes || []).filter(l => l.seq !== '-').map(l => ({ l, iso: isoDe(l.date), seqs: seqsPdt(l, U) }));
   plan.forEach(x => x.seqs.forEach(s => info(s).lignes.push(x)));
   Object.keys(infos).forEach(id => {
     const i = infos[id], tournee = iso => jours[iso].items.some(x => x.s && x.s.id === id);
@@ -254,7 +281,7 @@ function annoncePdt() {
   }
   return out.join('');
 }
-const nonReliees = () => { const p = pdtEnPlace(); return p ? p.lignes.filter(l => l.seq !== '-' && !seqsPdt(l).length) : []; };
+const nonReliees = () => { const p = pdtEnPlace(), U = epUnDuPdt(p ? p.lignes : []); return p ? p.lignes.filter(l => l.seq !== '-' && !seqsPdt(l, U).length) : []; };
 
 function tableauJours(T, jours) {
   const auj = todayISO(), avecVille = T.pdt;
@@ -414,24 +441,28 @@ async function envoyerPdt(plan) {
   } catch (e) { plan.etat = 'erreur'; plan.err = (e && e.message) || String(e); }
   if (PLAN === plan) render();
 }
-// lien d'une ligne avec le dépouillement : choix fait sur cet écran, même numéro, sinon choix fait pour ce numéro au PDT d'avant ; '' = à relier
-function lienPdt(l) {
+// lien d'une ligne avec le dépouillement : choix fait sur cet écran, même numéro, choix fait pour ce numéro au PDT d'avant, sinon numéro de
+// l'épisode 1 (U : epUnDuPdt) ; '' = à relier
+function lienPdt(l, U) {
   const k = cleNum(l.numero), p = pdtEnPlace();
   if (PLAN.choix[k] != null) return PLAN.choix[k];
   if (!PLAN.lu && l.seq) return l.seq;
   const s = seqNumero(l.numero); if (s) return s.id;
   const a = PLAN.lu && p ? p.lignes.find(x => x.seq && cleNum(x.numero) === k) : null;
-  return a && (a.seq === '-' || seqsPdt(a).length) ? a.seq : '';
+  if (a && (a.seq === '-' || seqsPdt(a, {}).length)) return a.seq;
+  const u = U[P.normId(l.numero)];
+  return u && !u.doute ? u.s.id : '';
 }
 function lignesPdt() {
   const p = pdtEnPlace();
   const l = PLAN.lu ? PLAN.lu.lignes.map(x => ({ date: jmaDe(x.date), jour: x.jour, ville: x.ville, numero: x.numero, decor: x.decor, pages: x.pages, note: x.note })) : p ? p.lignes : [];
-  return l.map(x => Object.assign({}, x, { seq: lienPdt(x) }));
+  const U = epUnDuPdt(l);
+  return l.map(x => Object.assign({}, x, { seq: lienPdt(x, U) }));
 }
 // dates d'une séquence en une phrase courte, pour comparer deux PDT : « ven. 15 janv. · GRENOBLE » ; le numéro du PDT devant s'il n'est pas le sien
 function datesTexte(i, s) {
   if (!i || !i.dates.length) return ['Sans date'];
-  const lettres = i.dates.some(d => d.ecrits.some(e => P.normId(e) !== s.id));
+  const lettres = i.dates.some(d => d.ecrits.some(e => P.normId(e) !== s.id && sansCent(e) !== s.id));
   return i.dates.map(d => (lettres && d.src === 'pdt' ? d.ecrits.join(', ') + ' : ' : '') + jourCourt(d.iso) + (d.ville ? ' · ' + d.ville : ''));
 }
 function quiBouge() {
@@ -456,17 +487,32 @@ function alertesPdt() {
   }
   return out;
 }
-function choixLien(num, i) {
-  const k = cleNum(num), v = lienPdt({ numero: num, seq: PLAN.lu ? '' : ((pdtEnPlace() || { lignes: [] }).lignes.find(l => cleNum(l.numero) === k) || {}).seq }), id = 'pdtL' + i;
+function choixLien(num, v, i, lieSeul) {
+  const k = cleNum(num), id = 'pdtL' + i;
   if (PLAN.autre[k] != null) return `<form class="plien" data-pdtnum="${esc(k)}"><label for="${id}">Séquence</label><input id="${id}" value="${esc(PLAN.autre[k])}" placeholder="Ex. 431A, 431B" autocomplete="off"${PLAN.errLien === k ? ` aria-invalid="true" aria-describedby="${id}e"` : ''}><button class="btn" type="submit">Relier</button>${PLAN.errLien === k ? `<span class="log err" id="${id}e" role="alert">Aucune séquence du dépouillement ne porte ce numéro.</span>` : ''}</form>`;
-  const n = P.leadNum(P.normId(num)), proches = S.all.filter(s => P.leadNum(s.id) === n).slice(0, 40), choisi = v && v !== '-' && !proches.some(s => s.id === v) ? v : '';
-  return `<label class="plien" for="${id}">Relier à <select class="sel" id="${id}" data-pdtnum="${esc(k)}"><option value="">Choisir une séquence</option>${choisi ? `<option value="${esc(choisi)}" selected>Séquence ${esc(choisi)}</option>` : ''}${proches.map(s => `<option value="${esc(s.id)}"${v === s.id ? ' selected' : ''}>Séquence ${esc(s.label)}${s.decor ? ' · ' + esc(s.decor.slice(0, 40)) : ''}</option>`).join('')}<option value="+">Autre séquence…</option><option value="-"${v === '-' ? ' selected' : ''}>Laisser de côté</option></select></label>`;
+  const n = [num].concat(epUnEn100() ? sansCent(num) : []).map(t => P.leadNum(P.normId(t))), proches = S.all.filter(s => n.includes(P.leadNum(s.id))).slice(0, 40), choisi = v && v !== '-' && !proches.some(s => s.id === v) ? v : '';
+  return `<label class="plien" for="${id}">Relier à <select class="sel" id="${id}" data-pdtnum="${esc(k)}">${lieSeul ? '' : '<option value="">Choisir une séquence</option>'}${choisi ? `<option value="${esc(choisi)}" selected>Séquence ${esc(choisi)}</option>` : ''}${proches.map(s => `<option value="${esc(s.id)}"${v === s.id ? ' selected' : ''}>Séquence ${esc(s.label)}${s.decor ? ' · ' + esc(s.decor.slice(0, 40)) : ''}</option>`).join('')}<option value="+">Autre séquence…</option><option value="-"${v === '-' ? ' selected' : ''}>Laisser de côté</option></select></label>`;
 }
+// numéros du PDT absents du dépouillement : à relier (ouverts), reliés au PDT d'avant (faits), ou séquences de l'épisode 1 (un)
 function relierHTML() {
-  const vus = {}, L = [];
-  lignesPdt().forEach(l => { if (seqNumero(l.numero)) return; const k = cleNum(l.numero); if (!vus[k]) L.push(vus[k] = { num: l.numero, l: [], fait: !!l.seq && PLAN.choix[k] == null }); vus[k].l.push(l); });
-  const bloc = (x, i) => `<li class="pver"><div><b>« ${esc(x.num)} » n’existe pas dans le dépouillement</b><span>${sansDoublon(x.l.map(l => [l.date ? jourCourt(isoDe(l.date)) : 'sans date', l.ville, l.decor].filter(Boolean).map(esc).join(' · '))).join('<br>')}</span></div>${choixLien(x.num, i)}</li>`;
-  return { ouverts: L.filter(x => !x.fait).map((x, i) => bloc(x, i)), faits: L.filter(x => x.fait).map((x, i) => bloc(x, 'f' + i)), reste: L.filter(x => !lignesPdt().some(l => cleNum(l.numero) === cleNum(x.num) && l.seq)).length };
+  const vus = {}, L = [], lignes = lignesPdt(), U = epUnDuPdt(lignes);
+  lignes.forEach(l => {
+    if (seqNumero(l.numero)) return;
+    const k = cleNum(l.numero), u = U[P.normId(l.numero)];
+    if (!vus[k]) L.push(vus[k] = { num: l.numero, seq: l.seq, l: [], u, un: !!u && !u.doute && l.seq === u.s.id, fait: !!l.seq && PLAN.choix[k] == null });
+    vus[k].l.push(l);
+  });
+  const titre = x => (x.un ? `« ${esc(x.num)} » est la séquence ${esc(x.u.s.label)}` : x.u && x.u.doute ? `« ${esc(x.num)} » n’a pas le même décor que la séquence ${esc(x.u.s.label)}` : `« ${esc(x.num)} » n’existe pas dans le dépouillement`);
+  const ecrit = x => sansDoublon(x.l.map(l => [l.date ? jourCourt(isoDe(l.date)) : 'sans date', l.ville, l.decor].filter(Boolean).map(esc).join(' · '))).join('<br>');
+  const autre = x => (x.u && x.u.doute ? `<br>Séquence ${esc(x.u.s.label)} dans le dépouillement : ${esc([x.u.s.decor, x.u.s.sous].filter(Boolean).join(', '))}` : '');
+  const bloc = (x, i) => `<li class="pver"><div><b>${titre(x)}</b><span>${ecrit(x)}${autre(x)}</span></div>${choixLien(x.num, x.seq, i, x.un)}</li>`;
+  const un = L.filter(x => x.un), autres = L.filter(x => !x.un);
+  return { ouverts: autres.filter(x => !x.fait).map(bloc), faits: autres.filter(x => x.fait).map((x, i) => bloc(x, 'f' + i)), un: un.map((x, i) => bloc(x, 'u' + i)), unTitre: un.length ? titreEpUn(un) : '', reste: L.filter(x => !x.seq).length };
+}
+// « 48 numéros de l'épisode 1 reliés : 101 à 154 dans le PDT = 1 à 54 dans le dépouillement »
+function titreEpUn(un) {
+  const n = un.map(x => P.leadNum(x.u.s.id)), de = Math.min(...n), a = Math.max(...n), suite = d => (de === a ? d + de : `${d + de} à ${d + a}`);
+  return `${pluriel(un.length, 'numéro')} de l’épisode 1 relié${un.length > 1 ? 's' : ''} : ${suite(100)} dans le PDT = ${suite(0)} dans le dépouillement`;
 }
 const lienPdf = f => (f && f.url ? `<a class="btn" href="${esc(f.url)}" target="_blank" rel="noopener">Ouvrir le PDF</a>` : '');
 const panneauPdt = (titre, corps) => `<p class="pretour"><a href="#tournage">‹ Tournage</a></p>${champPdt()}<section class="panel tvide" aria-live="polite"><h1>${titre}</h1>${corps}</section>`;
@@ -495,13 +541,14 @@ function relecturePdt(p, cote) {
     <p class="pfich">${neuf ? `${esc(PLAN.nom)}${recu && !isNaN(recu) ? `, reçu le ${recu.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${recu.toLocaleTimeString('fr-FR', { hour: 'numeric', minute: '2-digit' })}` : ''}. Rien ne change tant qu’il n’est pas appliqué.` : `En place : ${esc(p.fichier)}.`}</p>
     ${PLAN.err ? `<p class="log err" role="alert">${esc(PLAN.err)}</p>` : ''}`;
   if (manqueVersion || R.ouverts.length || A.length) h += `<h2 class="ph${points ? ' av' : ''}">À vérifier${points ? ' · ' + pluriel(points, 'point') : ''}</h2><ul class="panel pvers">${manqueVersion ? `<li class="pver"><div><b>La version n’est pas dans le nom du fichier</b><span>Elle s’affiche en haut de l’app.</span></div>${formVersion('Valider')}</li>` : ''}${R.ouverts.join('')}${A.map(([t, d]) => `<li class="pver"><div><b>${t}</b><span>${d}</span></div>${lienPdf(f)}</li>`).join('')}</ul>`;
-  else if (!neuf) h += '<div class="empty"><h2>Tout est relié</h2><p>Chaque numéro de ce PDT est dans le dépouillement.</p></div>';
+  else if (!neuf) h += '<div class="empty"><h2>Tout est relié</h2><p>Chaque numéro de ce PDT est relié au dépouillement, ou laissé de côté.</p></div>';
+  if (R.un.length) h += `<details class="tpasses"><summary>${R.unTitre}</summary><ul class="pvers">${R.un.join('')}</ul></details>`;
   if (R.faits.length) h += `<details class="tpasses"><summary>${pluriel(R.faits.length, 'numéro')} relié${R.faits.length > 1 ? 's' : ''} comme dans le PDT${TEXTE_VERSION(p && p.version)}</summary><ul class="pvers">${R.faits.join('')}</ul></details>`;
   if (!neuf) return h;
   const T = calculer(lignesPdt());
   if (!p) {
-    const js = T.jours.filter(J => J.src === 'pdt'), dans = new Set([].concat(...lignesPdt().map(l => seqsPdt(l).map(s => s.id)))), hors = S.all.filter(s => !dans.has(s.id)).length;
-    return h + `<h2 class="ph">Les jours de ce PDT</h2><p class="pfich">${pluriel(PLAN.lu.lignes.length, 'séquence')} sur ${pluriel(PLAN.lu.jours.length, 'jour')}${js.length ? `, du ${esc(jourCourt(js[0].iso))} au ${esc(jourCourt(js[js.length - 1].iso))}` : ''}.${hors ? ` ${pluriel(hors, 'séquence')} du dépouillement n’y ${hors > 1 ? 'sont' : 'est'} pas.` : ''}</p>${tableauJours(T, js)}`;
+    const js = T.jours.filter(J => J.src === 'pdt'), dans = new Set([].concat(...lignesPdt().map(l => seqsPdt(l, {}).map(s => s.id)))), hors = S.all.filter(s => !dans.has(s.id)).length;
+    return h + `<h2 class="ph">Les jours de ce PDT</h2><p class="pfich">${pluriel(PLAN.lu.lignes.length, 'séquence')} sur ${pluriel(PLAN.lu.jours.length, 'jour')}${js.length ? `, du ${esc(jourCourt(js[0].iso))} au ${esc(jourCourt(js[js.length - 1].iso).replace(/\.$/, ''))}` : ''}.${hors ? ` ${pluriel(hors, 'séquence')} du dépouillement n’y ${hors > 1 ? 'sont' : 'est'} pas.` : ''}</p>${tableauJours(T, js)}`;
   }
   const B = quiBouge(), G = new Map();
   B.forEach(x => { const k = x.s.dk + '|' + x.a.join() + '|' + x.b.join(); if (!G.has(k)) G.set(k, { s: x.s, a: x.a, b: x.b, l: [] }); G.get(k).l.push(x.s); });

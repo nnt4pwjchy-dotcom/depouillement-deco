@@ -163,6 +163,50 @@ async def propositions(g):
     check('question posée : écrite dans l’onglet QUESTIONS', await g.google_devient("!!M.onglets.QUESTIONS && M.onglets.QUESTIONS.objets().some(q => q.QUESTION === 'Quel modèle de voiture ?')"))
 
 
+async def episode_un(g):
+    """version 19 : le PDT écrit 101, 102… les séquences 1, 2… de l'épisode 1 ; ni numéro changé, ni lien fait à la main"""
+    p = await g.ouvrir(ADMIN); await aller(p, 'tournage')
+    await p.set_input_files('#pdtFile', pdf('PDT 4.0 Strips.pdf', 'pdt-ep1.pdf')); await p.wait_for_selector('.pvers')
+    t = await lire(p, '#main'); doute = p.locator('.pver', has_text='« 104 »')
+    check('épisode 1 : 101, 102… du PDT sont les séquences 1, 2… du dépouillement', '4 numéros de l’épisode 1 reliés : 101 à 104 dans le pdt = 1 à 4 dans le dépouillement' in t, t)
+    choix = await p.locator('.pvers').first.locator('select').evaluate_all('l => l.map(s => s.value)')
+    check('épisode 1 : un autre décor, ou une lettre en plus, reste à relier sans choix par défaut', 'à vérifier · 3 points' in t and choix == ['', ''], (choix, t))
+    check('épisode 1 : les deux décors sont montrés, et la séquence 4 est proposée', 'commissariat séquence 4 dans le dépouillement : appartement lea, salon' in re.sub(r'\s+', ' ', (await doute.inner_text()).lower())
+          and await doute.locator('option[value="4"]').count() == 1, await doute.inner_text())
+    await p.locator('[data-act=pdtAppliquer]').first.click(); await g.google_devient('!!M.onglets.PDT && M.onglets.PDT.dernR() === 8')
+    liens = await g.google("Object.fromEntries(M.onglets.PDT.objets().map(l => [l['NUMERO PDT'], l.SEQUENCE]))")
+    check('épisode 1 : l’onglet PDT garde le numéro écrit et la séquence reliée', liens == {'101': '1', '102': '2', '103': '3', '201': '201', '104': '', '104 B': '4B', '104A': ''}, liens)
+
+    # un PDT appliqué avec la version 18, sans ces liens : la règle vaut aussi, sans le déposer à nouveau
+    await g.google("{ const D = M.onglets.PDT; for (const l of D.objets()) if (/^1/.test(l['NUMERO PDT'])) D.ecrire(l._ligne, 1, ''); }"); await revenir(p); await p.wait_for_timeout(600)
+    await aller(p, 'seq-3'); t = await lire(p, '.deppanel .ctxf')
+    check('épisode 1 : date et ville sur la page de la séquence, avec le numéro du PDT', 'grenoble · ven. 15 janv. · j4 pdt écrit « 103 »' in t, t)
+    await aller(p, 'tournage'); await p.wait_for_selector('.tavis'); t = await lire(p, '#main')
+    check('épisode 1 : seuls les numéros à vérifier sont annoncés', '2 numéros du pdt ne sont pas dans le dépouillement' in t, t)
+
+    # le choix fait à la main passe avant la règle, et se garde
+    await aller(p, 'pdt'); await p.locator('.pver', has_text='« 104 »').locator('select').select_option('4')
+    await p.locator('summary', has_text='de l’épisode 1 reliés').click(); await p.locator('.pver', has_text='« 102 »').locator('select').select_option('-')
+    await p.locator('[data-act=pdtAppliquer]').click()
+    ok = await g.google_devient("(l => l['104'] === '4' && l['102'] === '-' && l['101'] === '1')(Object.fromEntries(M.onglets.PDT.objets().map(l => [l['NUMERO PDT'], l.SEQUENCE])))")
+    await aller(p, 'seq-4'); t = await lire(p, '.deppanel .ctxf')
+    check('épisode 1 : le choix fait à la main passe avant la règle', ok and 'lun. 18 janv.' in t and 'écrit « 104 »' in t, t)
+
+    # FDS : même écriture, même règle (la lecture gardée sur le Drive, réécrite comme si la FDS disait 101, 102, 201, 104B)
+    await g.google("{ const f = Object.values(M.fichiers).find(x => /^fds-.*json$/.test(x.nom)); f.octets = Buffer.from(String(f.octets).replace('\"1\",\"2\",\"201\",\"4B\"', '\"101\",\"102\",\"201\",\"104B\"')); }")
+    q = await g.ouvrir(ADMIN); await aller(q, 'fds'); await q.wait_for_selector('.seqchip'); puces = await q.locator('.seqchip').all_inner_texts(); inconnus = await q.locator('.seqchip.unk').all_inner_texts()
+    await aller(q, 'seq-1'); t = await lire(q, '.deppanel .ctxf')
+    check('épisode 1 : une FDS qui écrit 101 date la séquence 1', puces[:4] == ['101', '102', '201', '104B'] and inconnus == ['999'] and 'jeu. 14 janv.' in t and 'fds écrit « 101 »' in t, (puces, inconnus, t))
+
+    # deux façons d'écrire mélangées, ou un film : 103 n'est plus forcément la séquence 3
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT, n = D.dernR() + 1; D.ecrire(n, 1, '150'); D.ecrire(n, D.txt()[0].indexOf('DECOR') + 1, 'QUAI'); for (const l of M.onglets.PDT.objets()) M.onglets.PDT.ecrire(l._ligne, 1, ''); }")
+    await revenir(p); await p.wait_for_timeout(600); await aller(p, 'pdt'); t = await lire(p, '#main')
+    check('épisode 1 : une séquence 150 dans le dépouillement, et la règle ne joue plus', 'de l’épisode 1' not in t and '« 101 » n’existe pas dans le dépouillement' in t, t)
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT, P = M.onglets.PARAMETRES; D.ecrire(D.dernR(), 1, '250'); for (const l of P.objets()) if (l.PARAMETRE === 'EPISODES') P.ecrire(l._ligne, 2, 'FILM'); }")
+    await revenir(p); await p.wait_for_timeout(600); t = await lire(p, '#main')
+    check('épisode 1 : jamais pour un film', 'de l’épisode 1' not in t and '« 101 » n’existe pas dans le dépouillement' in t, t)
+
+
 # ---------- import d'un tableau ----------
 TABLEAU = [['Séq.', 'Décor', 'Meublage', 'Accessoires à fabriquer', 'Notes'],
            ['1', 'GARAGE', 'Établi neuf', 'Plaque de moto', ''], ['4b', 'APPARTEMENT LEA', '', 'Cadre photo de Léa', ''],
@@ -343,7 +387,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
+            for essai in (plan_de_travail, episode_un, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])
