@@ -89,13 +89,15 @@ var ACTIONS = {
   tableauImport: 'valider', correspondances: 'valider', importerTableau: 'valider', annulerImport: 'valider',
   // version 18 : plan de travail (PDT), fiches décors et questions détachées
   pdtPdf: 'deposerFds', pdtLus: 'deposerFds', enregistrerPdt: 'deposerFds', deposerPdt: 'deposerFds', appliquerPdt: 'deposerFds', garderPdt: 'deposerFds',
-  rattacherFiche: 'valider', rattacherQuestion: 'valider'
+  rattacherFiche: 'valider', rattacherQuestion: 'valider',
+  // version 19 : numéros de version tapés à la main
+  noterVersions: 'infosProjet'
 };
 /** Actions qui écrivent : une demande renvoyée avec la même clé (réponse perdue en route) n'est faite qu'une fois, voir uneFois_. */
 var ECRITURES = ['ajouterPersonne', 'modifierPersonne', 'retirerPersonne', 'accepterAcces', 'refuserAcces', 'proposer', 'proposerLot',
   'retirerProposition', 'commenterProposition', 'decider', 'deciderLot', 'annuler', 'poserQuestion', 'repondreQuestion', 'ficheDecor', 'remarque',
   'modifierInfos', 'mesEmails', 'deposerFds', 'deposerPdt', 'appliquerPdt', 'garderPdt', 'importer', 'envoyerTableau', 'importerTableau',
-  'annulerImport', 'rattacherFiche', 'rattacherQuestion'];
+  'annulerImport', 'rattacherFiche', 'rattacherQuestion', 'noterVersions'];
 var DOSSIER_SCENARIOS = 'SCENARIOS';
 var DOSSIER_CACHE = 'CACHE';
 var DOSSIER_VERSIONS = 'VERSIONS';
@@ -253,6 +255,7 @@ function executer_(base, corps, role) {
     case 'garderPdt': return garderPdt_(base, corps);
     case 'rattacherFiche': return rattacherFiche_(base, corps);
     case 'rattacherQuestion': return rattacherQuestion_(base, corps);
+    case 'noterVersions': return noterVersions_(base, corps);
     case 'mesEmails': return mesEmails_(base, corps);
     case 'importer': return importer_(base, corps);
     case 'deciderLot': return deciderLot_(base, corps);
@@ -1215,6 +1218,7 @@ function retirerProposition_(base, corps) {
  */
 function annulable_(onglet, action, dn) {
   dn = dn || {};
+  if (dn.tapee) return true;   // numéro de version tapé
   if (onglet === ONGLETS.dep) return ACTIONS_CELLULE.indexOf(action) >= 0 || action === 'séquence ajoutée' || (action === 'séquence supprimée' && !!(dn.cols || dn.ligne));
   if (onglet === ONGLETS.params) return action === 'informations du projet' && (dn.titre || dn.avant !== undefined);
   if (onglet === ONGLETS.decors) return action === 'fiche décor' || action === 'fiche rattachée';
@@ -1319,7 +1323,8 @@ function annuler_(base, corps) {
     if (!e) return refus_('INTROUVABLE', 'Ligne du journal introuvable.');
     if (e.annulePar) return refus_('DEJA_DECIDE', 'Déjà annulé par ' + e.annulePar + '.');
     if (!e.annulable) return refus_('INVALIDE', 'Cette écriture ne s’annule pas depuis le journal.');
-    var r = e.onglet === ONGLETS.decors ? annulerFiche_(base, e, corps.force)
+    var r = e.donnees.tapee ? annulerVersion_(base, e, corps.force)
+      : e.onglet === ONGLETS.decors ? annulerFiche_(base, e, corps.force)
       : e.onglet === ONGLETS.questions ? annulerQuestion_(base, e, corps.force)
       : e.onglet === ONGLETS.params ? annulerInfo_(base, e, corps.force)
       : e.onglet === ONGLETS.pdt ? annulerPdt_(base, e, corps.force)
@@ -1979,13 +1984,15 @@ function appliquerPdt_(base, corps) {
       var d = dossierVersions_(true);
       garde = d ? d.createFile('pdt-' + avant.version.replace(/[^\w.-]+/g, '_') + '-' + Utilities.formatDate(new Date(), fuseau_(), 'yyyy-MM-dd-HHmmss') + '.json', JSON.stringify(avant), 'application/json').getId() : '';
     }
-    ecrireJournal_({ EMAIL: base.email, ACTION: 'PDT appliqué', ONGLET: ONGLETS.pdt, COLONNE: '(PDT entier)', AVANT: avant ? 'V' + avant.version + ' · ' + avant.fichier : '',
-                     APRES: 'V' + version + ' · ' + s.fichier.getName(), DONNEES: JSON.stringify({ avant: garde, cle: corps.id + '-' + corps.maj }) });
+    ecrireJournal_({ EMAIL: base.email, ACTION: 'PDT appliqué', ONGLET: ONGLETS.pdt, COLONNE: '(PDT entier)', AVANT: nomPdt_(avant),
+                     APRES: nomPdt_({ version: version, fichier: s.fichier.getName() }), DONNEES: JSON.stringify({ avant: garde, cle: corps.id + '-' + corps.maj }) });
     ecrirePdt_({ version: version, fichier: s.fichier.getName(), cle: corps.id + '-' + corps.maj, lignes: lignes });
     SpreadsheetApp.flush();
   } finally { verrou.releaseLock(); }
   return extend_(base, { fait: 'applique', pdt: pdtEnPlace_() });
 }
+/** « V3.1 · PDT 3.1.pdf » pour l'historique ; un numéro qui n'est pas un chiffre (« bleue ») reste tel quel. */
+function nomPdt_(p) { return p ? (/^\d/.test(p.version) ? 'V' : '') + p.version + ' · ' + p.fichier : ''; }
 /** Écrit l'onglet PDT en entier (null = vide) : les nouvelles lignes d'abord, puis ce qui dépasse est effacé. */
 function ecrirePdt_(p) {
   var t = tete_(ONGLETS.pdt, PDT_COLS), f = t.f, n = Math.max(f.getLastRow() - 1, 0), lignes = p ? p.lignes : [];
@@ -2003,14 +2010,87 @@ function ecrirePdt_(p) {
 /** Remet le PDT d'avant (gardé dans VERSIONS), si aucun autre n'a été appliqué depuis. */
 function annulerPdt_(base, e, force) {
   var actuel = pdtEnPlace_(), avant = null;
-  if (actuel && actuel.cle !== e.donnees.cle && !force) return refus_('CONFLIT', 'Un autre PDT a été appliqué depuis. Rien n’a été annulé.', { actuel: 'V' + actuel.version + ' · ' + actuel.fichier });
+  if (actuel && actuel.cle !== e.donnees.cle && !force) return refus_('CONFLIT', 'Un autre PDT a été appliqué depuis. Rien n’a été annulé.', { actuel: nomPdt_(actuel) });
   if (e.donnees.avant) {
     try { avant = JSON.parse(DriveApp.getFileById(e.donnees.avant).getBlob().getDataAsString('UTF-8')); }
     catch (err) { return refus_('INTROUVABLE', 'Le PDT d’avant n’est plus dans le dossier VERSIONS.'); }
   }
   ecrirePdt_(avant);
-  ecrireJournal_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: ONGLETS.pdt, COLONNE: '(PDT entier)', AVANT: actuel ? 'V' + actuel.version + ' · ' + actuel.fichier : '', APRES: e.avant, SOUMISSION: marque_(e) });
+  ecrireJournal_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: ONGLETS.pdt, COLONNE: '(PDT entier)', AVANT: nomPdt_(actuel), APRES: e.avant, SOUMISSION: marque_(e) });
   return { ok: true, extra: { pdt: pdtEnPlace_() } };
+}
+
+/* ---------- version 19 : numéros de version tapés par un administrateur (encadrés en haut de l'app) ---------- */
+
+/**
+ * Le numéro d'un scénario ou d'un PDT est lu dans le nom du fichier. S'il n'y est pas, ou s'il est faux, un administrateur le tape.
+ *   - scénario : propriété du script VERSIONS_SCENARIOS, {clé du PDF (identifiant-date) : numéro}. Un PDF remplacé change de clé : le
+ *     numéro tapé pour l'ancien ne lui est jamais donné ;
+ *   - PDT : colonne VERSION de l'onglet PDT ;
+ *   - dépouillement : PARAMETRES › VERSION DEPOUILLEMENT.
+ */
+var VERSIONS_DE = { scenario: 'version du scénario', pdt: 'version du PDT', dep: 'version du dépouillement' };
+function versionsTapees_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('VERSIONS_SCENARIOS') || '{}'); } catch (e) { return {}; }
+}
+function clesScenarios_() { return listerScenarios_(SpreadsheetApp.getActiveSpreadsheet()).fichiers.map(function (f) { return f.id + '-' + f.maj; }); }
+/** Numéro écrit pour ce document, {quoi, cle} ; null si ce fichier n'est plus celui en place. */
+function versionEcrite_(x) {
+  if (x.quoi === 'dep') return parametre_(PARAM_VERSION);
+  if (x.quoi === 'scenario') return clesScenarios_().indexOf(x.cle) < 0 ? null : versionsTapees_()[x.cle] || '';
+  var p = pdtEnPlace_();
+  return p && p.cle === x.cle ? p.version : null;
+}
+function ecrireVersion_(x, version) {
+  if (x.quoi === 'dep') return ecrireParametre_(PARAM_VERSION, version);
+  if (x.quoi === 'scenario') {
+    var avant = versionsTapees_(), garde = {};
+    clesScenarios_().forEach(function (c) { var v = c === x.cle ? version : avant[c]; if (v) garde[c] = v; });
+    PropertiesService.getScriptProperties().setProperty('VERSIONS_SCENARIOS', JSON.stringify(garde));
+    return;
+  }
+  var t = tete_(ONGLETS.pdt, PDT_COLS), n = t.f.getLastRow() - 1, col = [];
+  for (var i = 0; i < n; i++) col.push([brut_(version)]);
+  if (n > 0) t.f.getRange(2, t.idx.VERSION + 1, n, 1).setValues(col);
+  delete MEMO_['t:' + ONGLETS.pdt];
+}
+/** Ce que l'app affiche de nouveau après l'écriture de ces numéros. */
+function versionsPourApp_(L) {
+  var a = function (quoi) { return L.some(function (x) { return x.quoi === quoi; }); }, r = { versions: versionsTapees_() };
+  if (a('pdt')) r.pdt = pdtEnPlace_();
+  if (a('dep')) r.parametres = lireOnglet_(ONGLETS.params, false).valeurs;
+  return r;
+}
+/** corps : {versions: [{quoi: 'scenario' | 'pdt' | 'dep', cle, nom, version}]} ; version vide = le numéro tapé est retiré. */
+function noterVersions_(base, corps) {
+  var L = (Array.isArray(corps.versions) ? corps.versions : []).slice(0, 60).map(function (x) {
+    x = x || {};
+    return { quoi: String(x.quoi || ''), cle: String(x.cle || ''), nom: norm_(x.nom).slice(0, 150), version: texteSaisi_(x.version).replace(/\s+/g, ' ').trim().slice(0, 20) };
+  });
+  if (!L.length || L.some(function (x) { return !VERSIONS_DE[x.quoi]; })) return refus_('INVALIDE', 'Document inconnu.');
+  if (L.some(function (x) { return x.quoi === 'pdt' && !x.version; })) return refus_('INVALIDE', 'Indique la version de ce PDT (exemple : 3.1).');
+  var verrou = verrou_(20000);
+  try {
+    var avant = L.map(versionEcrite_);
+    if (avant.indexOf(null) >= 0) return refus_('INTROUVABLE', 'Un de ces fichiers a été remplacé entre-temps. Rafraîchis l’app, puis tape le numéro du nouveau.');
+    L.forEach(function (x, i) {
+      if (x.version === avant[i]) return;
+      ecrireJournal_({ EMAIL: base.email, ACTION: VERSIONS_DE[x.quoi], ONGLET: x.quoi === 'dep' ? ONGLETS.params : x.quoi === 'pdt' ? ONGLETS.pdt : DOSSIER_SCENARIOS,
+                       COLONNE: x.quoi === 'dep' ? PARAM_VERSION : x.quoi === 'pdt' ? 'VERSION' : x.nom || '(PDF)', AVANT: avant[i], APRES: x.version, DONNEES: JSON.stringify({ tapee: x.quoi, cle: x.cle }) });
+      ecrireVersion_(x, x.version);
+    });
+    SpreadsheetApp.flush();
+  } finally { verrou.releaseLock(); }
+  return extend_(base, extend_({ fait: 'ecrit' }, versionsPourApp_(L)));
+}
+/** Le numéro d'avant revient, si le même fichier est toujours en place. */
+function annulerVersion_(base, e, force) {
+  var x = { quoi: e.donnees.tapee, cle: e.donnees.cle || '' }, actuel = versionEcrite_(x);
+  if (actuel === null) return refus_('INTROUVABLE', 'Ce fichier a été remplacé depuis : son numéro ne s’affiche plus. Rien n’a été annulé.');
+  if (actuel !== e.apres && actuel !== e.avant && !force) return refus_('CONFLIT', 'Le numéro a encore changé depuis. Rien n’a été annulé.', { actuel: actuel });
+  ecrireVersion_(x, e.avant);
+  ecrireJournal_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: e.onglet, COLONNE: e.colonne, AVANT: actuel, APRES: e.avant, SOUMISSION: marque_(e) });
+  return { ok: true, extra: versionsPourApp_([x]) };
 }
 
 /* ---------- photos du dépouillement (dossier VERSIONS à côté du Sheet) ---------- */
@@ -3181,6 +3261,7 @@ function projet_(connu) {
     questions: lireOnglet_(ONGLETS.questions, false).valeurs,
     pdt: pdtEnPlace_(),
     scenarios: listerScenarios_(ss),
+    versions: versionsTapees_(),
     fiches: listeFiches_(false),
     drive: dossiersDrive_(false)
   };

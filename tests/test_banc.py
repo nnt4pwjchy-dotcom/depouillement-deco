@@ -250,6 +250,47 @@ async def ecarts(g):
     check('écart, contributeur : la valeur du scénario est demandée, un administrateur la valide', s[0] == 'EXT / JOUR' and s[1] == [['EFFET', 'en attente']] and 'proposition en attente' in await lire(q, '.sband .ecartbox'), s)
 
 
+async def versions(g):
+    """version 19 : numéros de version tapés par un administrateur ; un numéro ne vaut que pour le fichier en place"""
+    await g.google("M.scenarios[0].nom = 'TEST EPISODE1.pdf'")
+    p = await g.ouvrir(ADMIN)
+    await aller(p, 'tournage'); await p.set_input_files('#pdtFile', pdf('PDT 3.0 Strips.pdf', 'pdt-3.0.pdf')); await p.wait_for_selector('.pvers')
+    await p.locator('[data-act=pdtAppliquer]').first.click(); await g.google_devient('!!M.onglets.PDT')
+    ok = await attendre(p, '#hVers', r'PDT\s*V3\.0'); v = await lire(p, '#hVers')
+    check('versions : un numéro absent du nom d’un scénario se voit', ok and v.startswith('scénario v2, v? pdt v3.0 dépouillement v?'), v)
+
+    # scénario : la fenêtre s'ouvre sur le premier numéro qui manque
+    await p.click('#hVers [data-k=scenario]'); await p.wait_for_selector('#vtForm'); await p.wait_for_timeout(60)
+    t = await lire(p, '.wmodal'); actif = await p.evaluate("document.activeElement.closest('label').innerText.toLowerCase()")
+    check('versions : une ligne par document, avec son fichier ; le champ à remplir est prêt', 'épisode 1' in actif and 'test episode1.pdf' in t and 'test episode2 v2.pdf' in t and 'pdt 3.0 strips.pdf' in t and 'dépouillement' in t, (actif, t))
+    await p.keyboard.type('v 4'); await p.mouse.click(5, 5); garde = await p.locator('.wmconfb').count(); await p.click('#wmGarder')
+    await p.keyboard.press('Enter'); ok = await attendre(p, '#hVers', r'Scénario\s*V2 à V4\s')
+    check('versions : un clic à côté ne perd pas la saisie ; Entrée enregistre', garde == 1 and ok and await p.locator('.wmodal').count() == 0, await lire(p, '#hVers'))
+    check('versions : le focus revient à l’encadré', await p.evaluate("document.activeElement.dataset.k") == 'scenario')
+
+    # contributeur : il voit les numéros, il ne les change pas
+    c = await g.ouvrir(CONTRIB); await c.click('#hVers summary'); t = await lire(c, '#hVers')
+    check('versions, contributeur : il voit le numéro tapé, sans pouvoir le changer', 'scénario v2 à v4' in t and 'épisode 1v4' in t.replace(' v4', 'v4') and await c.locator('#hVers button').count() == 0, t)
+    r = await g.google("M.appel('contrib@test.fr', 'noterVersions', { versions: [{ quoi: 'dep', version: '9' }] })")
+    check('versions : le script refuse un contributeur', r['code'] == 'REFUSE', r)
+
+    # PDT et dépouillement en une fois ; un PDT garde toujours un numéro
+    await p.click('#hVers [data-k=pdt]'); await p.wait_for_selector('#vtForm'); await p.fill('#vtP', ''); await p.click('#vtOk')
+    refus = await lire(p, '#vtErr'); await p.fill('#vtP', 'V3,0 b'); await p.fill('#vtD', 'bleue'); await p.click('#vtOk')
+    ok = await attendre(p, '#hVers', r'PDT\s*V3\.0 b\s*Dépouillement\s*bleue')
+    s = await g.google("[[...new Set(M.onglets.PDT.objets().map(l => l.VERSION))], M.onglets.PARAMETRES.txt().filter(l => /^VERSION/.test(l[0]))]")
+    check('versions : PDT et dépouillement écrits dans le Sheet', 'indique la version' in refus and ok and s == [['3.0 b'], [['VERSION DEPOUILLEMENT', 'bleue'] + [''] * (len(s[1][0]) - 2)]], (refus, s, await lire(p, '#hVers')))
+
+    # annulation, puis PDF remplacé : le numéro tapé ne passe pas au nouveau fichier
+    await aller(p, 'journal'); await p.wait_for_selector('#jList'); l = p.locator('#jList .jrow', has_text='version du PDT').first
+    await l.locator('[data-act=webJAnnuler]').click(); await l.locator('[data-act=webJAnnuler]').click()
+    check('versions : l’Historique remet le numéro d’avant', await attendre(p, '#hVers', r'PDT\s*V3\.0\s*Dép') and 'numéro de version d’avant' in await lire(p, '#jMsg'), await lire(p, '#hVers'))
+    await g.google("{ M.scenarios[0].maj += 86400000; M.avancer(700000); }"); await revenir(p)
+    check('versions : un PDF remplacé ne garde pas le numéro tapé pour l’ancien', await attendre(p, '#hVers', r'Scénario\s*V2, V\?'), await lire(p, '#hVers'))
+    await g.google("{ M.scenarios[0].nom = 'TEST EPISODE1 V5.pdf'; M.scenarios[0].maj += 86400000; M.avancer(700000); }"); await revenir(p)
+    check('versions : le numéro lu dans le nom du nouveau fichier s’affiche', await attendre(p, '#hVers', r'Scénario\s*V2 à V5'), await lire(p, '#hVers'))
+
+
 # ---------- import d'un tableau ----------
 TABLEAU = [['Séq.', 'Décor', 'Meublage', 'Accessoires à fabriquer', 'Notes'],
            ['1', 'GARAGE', 'Établi neuf', 'Plaque de moto', ''], ['4b', 'APPARTEMENT LEA', '', 'Cadre photo de Léa', ''],
@@ -430,7 +471,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, episode_un, ecarts, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
+            for essai in (plan_de_travail, episode_un, ecarts, versions, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])

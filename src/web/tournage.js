@@ -213,7 +213,7 @@ const finPhrase = t => t.replace(/\.?$/, '.');
 const adresseJour = J => (J.fds.length ? 'fds-' + J.fds[0].key : '');
 // lignes du contexte d'une séquence : « GRENOBLE · ven. 15 janv. · J4 PDT » encadré, une par jour ; '' si aucune source n'en parle
 function tournageSeqHTML(s) {
-  const T = tournage(), i = infoTour(s), P0 = pdtEnPlace(), nom = P0 ? 'Le PDT V' + esc(P0.version) : 'Le PDT';
+  const T = tournage(), i = infoTour(s), P0 = pdtEnPlace(), nom = P0 ? 'Le PDT ' + WEB.nomV(P0.version) : 'Le PDT';
   const jours = i.dates.map(d => {
     const quand = esc(jourCourt(d.iso)) + (d.jour ? ' · ' + esc(d.jour) : ''), h = adresseJour(d.J), autre = d.ecrits.filter(e => P.normId(e) !== s.id);
     return `<li><span class="tourb ${d.src}">${d.ville ? `<b>${esc(d.ville)}</b><span class="sep"> · </span>` : ''}<span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand} ${badge(d.src)}</span></span>${autre.length ? ` <span class="hint">écrit ${autre.map(e => '« ' + esc(e) + ' »').join(', ')}</span>` : ''}</li>`;
@@ -274,7 +274,7 @@ function annoncePdt() {
   if (WEB.peut('deposerFds')) {
     if (PLAN.recu && PLAN.lu && !PLAN.etat) {
       const n = pdtEnPlace() ? quiBouge().length : 0;
-      out.push(`<div class="tavis"><p><b>Nouveau PDT${PLAN.version ? ' V' + esc(PLAN.version) : ''} reçu.</b> ${pdtEnPlace() ? (n ? pluriel(n, 'séquence') + (n > 1 ? ' ont' : ' a') + ' bougé.' : 'Aucune date ne change.') : 'Il n’est pas encore appliqué.'}</p><a class="btn" href="#pdt">${pdtEnPlace() ? 'Voir les changements' : 'Le relire'}</a></div>`);
+      out.push(`<div class="tavis"><p><b>Nouveau PDT${PLAN.version ? ' ' + WEB.nomV(PLAN.version) : ''} reçu.</b> ${pdtEnPlace() ? (n ? pluriel(n, 'séquence') + (n > 1 ? ' ont' : ' a') + ' bougé.' : 'Aucune date ne change.') : 'Il n’est pas encore appliqué.'}</p><a class="btn" href="#pdt">${pdtEnPlace() ? 'Voir les changements' : 'Le relire'}</a></div>`);
     } else if (PLAN.recu && PLAN.etat) out.push(`<div class="tavis"><p><b>Un PDF du dossier PDT ne peut pas être lu.</b> ${esc(PLAN.nom)}</p><a class="btn" href="#pdt">Voir pourquoi</a></div>`);
     else {
       const n = sansDoublon(nonReliees().map(l => l.numero)).length;
@@ -380,7 +380,7 @@ function fdsAVerifier(day) {
 // ce qui est à vérifier, puis ce qui bouge. etat : '' | lecture | version | envoi | image | illisible | erreur
 const planNeuf = o => Object.assign({ etat: '', nom: '', page: 0, pages: 0, err: '', version: '', recu: null, lu: null, octets: null, choix: {}, autre: {}, busy: '' }, o);
 let PLAN = planNeuf();
-const TEXTE_VERSION = v => (v ? ' V' + esc(v) : '');
+const TEXTE_VERSION = v => (v ? ' ' + WEB.nomV(v) : '');
 const cleNum = t => P.fold(String(t || '')).toUpperCase().replace(/\s+/g, '');
 WEB.oublierPdt = () => { PLAN = planNeuf(); };
 
@@ -521,7 +521,7 @@ const panneauPdt = (titre, corps) => `<p class="pretour"><a href="#tournage">‹
 function viewPdt() {
   const p = pdtEnPlace(), reste = p ? ` Le PDT${TEXTE_VERSION(p.version)} reste en place.` : '';
   if (!WEB.peut('deposerFds')) return panneauPdt('Réservé aux administrateurs', '<p>Seul un administrateur dépose et applique un plan de travail.</p>');
-  const cote = PLAN.recu ? `<button class="btn" type="button" data-act="pdtGarder"${PLAN.busy ? ' disabled' : ''}>${p ? 'Garder la V' + esc(p.version) : 'Laisser ce PDF de côté'}</button>` : '';
+  const cote = PLAN.recu ? `<button class="btn" type="button" data-act="pdtGarder"${PLAN.busy ? ' disabled' : ''}>${p ? 'Garder la ' + WEB.nomV(p.version) : 'Laisser ce PDF de côté'}</button>` : '';
   if (PLAN.etat === 'lecture') return panneauPdt('Lecture du PDT', `<p>${esc(PLAN.nom)}, <span id="pdtPage">${PLAN.pages ? `page ${PLAN.page} sur ${PLAN.pages}` : 'ouverture du fichier'}</span></p><progress id="pdtProg" aria-label="Lecture du PDT"${PLAN.pages ? ` max="${PLAN.pages}" value="${PLAN.page}"` : ''}></progress><button class="btn" type="button" data-act="pdtStop">Annuler</button>`);
   if (PLAN.etat === 'envoi') return panneauPdt('Envoi du PDT', `<p>${esc(PLAN.nom)} est rangé dans le dossier PDT du Drive.</p><progress aria-label="Envoi du PDT"></progress>`);
   if (PLAN.etat === 'version') return panneauPdt('Quelle est la version de ce PDT ?', `<p>Le nom du fichier, « ${esc(PLAN.nom)} », ne l’indique pas.</p>${formVersion('Continuer')}<button class="btn" type="button" data-act="pdtStop">Annuler</button>`);
@@ -566,7 +566,7 @@ async function appliquerPdt() {
   plan.busy = 'appliquer'; plan.err = ''; render();
   try {
     await S.srv.appliquerPdt(f, version, lignesPdt());
-    PLAN = planNeuf(); WEB.toast(neuf ? '✓ <b>PDT V' + esc(version) + ' appliqué</b>. Toute l’équipe voit les nouvelles dates.' : '✓ <b>Liens enregistrés</b>');
+    PLAN = planNeuf(); WEB.toast(neuf ? '✓ <b>PDT ' + WEB.nomV(version) + ' appliqué</b>. Toute l’équipe voit les nouvelles dates.' : '✓ <b>Liens enregistrés</b>');
     if (S.view === 'pdt') go('tournage'); else render();
   } catch (e) { plan.busy = ''; plan.err = (e && e.message) || String(e); render(); }
 }
@@ -575,7 +575,7 @@ async function garderPdt() {
   plan.busy = 'garder'; plan.err = ''; render();
   try {
     await S.srv.garderPdt(plan.recu);
-    PLAN = planNeuf(); WEB.toast(p ? 'Le PDT V' + esc(p.version) + ' reste en place.' : 'Ce PDF est laissé de côté.');
+    PLAN = planNeuf(); WEB.toast(p ? 'Le PDT ' + WEB.nomV(p.version) + ' reste en place.' : 'Ce PDF est laissé de côté.');
     if (S.view === 'pdt') go('tournage'); else render();
   } catch (e) { plan.busy = ''; plan.err = (e && e.message) || String(e); render(); }
 }

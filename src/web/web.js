@@ -179,7 +179,7 @@
   const ECRITURES = new Set(['ajouterPersonne', 'modifierPersonne', 'retirerPersonne', 'accepterAcces', 'refuserAcces', 'proposer', 'proposerLot',
     'retirerProposition', 'commenterProposition', 'decider', 'deciderLot', 'annuler', 'poserQuestion', 'repondreQuestion', 'ficheDecor', 'remarque',
     'modifierInfos', 'mesEmails', 'deposerFds', 'deposerPdt', 'appliquerPdt', 'garderPdt', 'importer', 'envoyerTableau', 'importerTableau',
-    'annulerImport', 'rattacherFiche', 'rattacherQuestion']);
+    'annulerImport', 'rattacherFiche', 'rattacherQuestion', 'noterVersions']);
   const AVEC_FICHIER = new Set(['scenarioPdf', 'scenarioLu', 'fdsPdf', 'fdsLues', 'pdtPdf', 'pdtLus', 'ficheInterventionPdf', 'lireDrive', 'tableauImport', 'photo']);
   const ATTENTE_MAX = 390000;    // Google arrête une opération au bout de 6 minutes
   const enSuspens = new Map();   // écritures restées sans réponse : contenu → clé, reprise si la personne recommence à l'identique
@@ -459,7 +459,7 @@
       // PDF numéroté à partir de 1 alors que le dépouillement suit la règle des centaines : « 1 » de l'ép. 7 = séquence 701
       const nums = s.scenes.map(x => P.leadNum(x.id)).filter(n => isFinite(n));
       const dec = mode === 'CENTAINES' && epNom >= 2 && nums.length && nums.every(n => n < 100) ? epNom * 100 : 0;
-      parts.push({ ep, name: s.nom, numPages: s.numPages, count: s.scenes.length, removed: s.removed, epNom: !!epNom,
+      parts.push({ ep, name: s.nom, cle: s.id + '-' + s.maj, numPages: s.numPages, count: s.scenes.length, removed: s.removed, epNom: !!epNom,
         decalage: dec ? { de: Math.min(...nums), a: Math.max(...nums) } : null });
       // jalon 4b : aucune estimation (durée en huitièmes, personnages repérés dans le PDF) : l'outil ne devine rien
       scenes.push(...s.scenes.map(x => Object.assign({}, x, { ep, eighths: 0, characters: [] }, dec ? { id: decaler(x.id, ep), label: decaler(x.label, ep), numPdf: x.label } : {})));
@@ -1196,10 +1196,12 @@
         : act === 'séquence ajoutée' ? `Annulé : la séquence ${e0.seq} est retirée du dépouillement.`
         : act === 'séquence supprimée' ? `Annulé : la séquence ${e0.seq} est remise dans le dépouillement, à sa place.`
         : act === 'informations du projet' ? 'Annulé : les informations du projet reprennent leur texte d’avant.'
+        : rep.versions ? 'Annulé : le numéro de version d’avant est remis.'
         : rep.pdt !== undefined ? 'Annulé : le plan de travail d’avant est remis en place.'
         : 'Annulé : le texte d’avant est remis dans le dépouillement' + (e0.onglet && !surDep ? ' (onglet ' + e0.onglet + ')' : '') + '.';
       // jalon 4b : fiches décors (onglet DECORS) et questions (onglet QUESTIONS) annulables aussi
-      if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
+      if (rep.versions) versionsRecues(rep);
+      else if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
       else if (rep.questions && W.payload) { W.payload.questions = rep.questions; majLocale(); }
       else if (rep.pdt !== undefined && W.payload) { W.payload.pdt = rep.pdt; majLocale(); }
       else if (rep.parametres && W.payload) { W.payload.parametres = rep.parametres; majLocale(); }
@@ -1614,16 +1616,16 @@
     direMessages();
   }
   // ailleurs : on part vers un autre endroit de l'app, le focus n'est pas rendu au bouton d'origine
-  function fermerModal(ailleurs) { if (ailleurs) FEN.origine = null; QM.mode = ''; CM.open = false; CM.s = null; MOD = null; modal(''); }
-  const aSaisie = () => MOD ? modChanges().length > 0 : QM.mode ? nettoyer(QM.texte) !== nettoyer(QM.avant)
+  function fermerModal(ailleurs) { if (ailleurs) FEN.origine = null; QM.mode = ''; CM.open = false; CM.s = null; MOD = null; VT.docs = null; modal(''); }
+  const aSaisie = () => MOD ? modChanges().length > 0 : VT.docs ? versionsTapees().length > 0 : QM.mode ? nettoyer(QM.texte) !== nettoyer(QM.avant)
     : !!(CM.open && CM.s && CM.col) && nettoyer(CM.texte) !== nettoyer(CM.actuel != null ? CM.actuel : CM.s.cells[CM.col]);
-  const occupee = () => QM.busy || CM.busy;
+  const occupee = () => QM.busy || CM.busy || VT.busy;
   // suite : ce qui était demandé en plus de fermer (page d'avant, ajout d'une séquence…), fait seulement si la saisie est abandonnée
   function quitterFenetre(suite) {
     if (!fenOuverte() || occupee()) return;
     if (!aSaisie()) { fermerModal(!!suite); if (suite) suite(); return; }
     FEN.suite = suite || null; if (FEN.confirme) return;
-    FEN.tenu = tenir(fen); FEN.confirme = true; fen.firstElementChild.inert = true;
+    FEN.tenu = tenir(fen) || FEN.tenu; FEN.confirme = true; fen.firstElementChild.inert = true;
     fen.insertAdjacentHTML('beforeend', `<div class="wmconf"><div class="wmconfb" role="alertdialog" aria-modal="true" aria-labelledby="wmConfT" aria-describedby="wmConfP"><b id="wmConfT">Abandonner la saisie ?</b><p id="wmConfP">Ton texte n’est pas enregistré.</p>
       <div class="row"><button class="btn" type="button" data-act="webFenAbandon">Abandonner</button><button class="btn primary" type="button" data-act="webFenGarder" id="wmGarder">Continuer la saisie</button></div></div></div>`);
     document.getElementById('wmGarder').focus();
@@ -1633,9 +1635,10 @@
     FEN.confirme = false; FEN.suite = null; fen.firstElementChild.inert = false;
     if (!FEN.tenu || !FEN.tenu()) fen.firstElementChild.focus({ preventScroll: true });
   }
-  // un texte sélectionné jusqu'au bord ne ferme pas la fenêtre : le clic doit commencer et finir à côté
+  // un texte sélectionné jusqu'au bord ne ferme pas la fenêtre : le clic doit commencer et finir à côté. Le champ en cours est noté
+  // avant que ce clic ne le quitte : « Continuer la saisie » y revient.
   let clicDehors = false;
-  fen.addEventListener('pointerdown', e => { clicDehors = e.target === fen || e.target.classList.contains('wmconf'); });
+  fen.addEventListener('pointerdown', e => { clicDehors = e.target === fen || e.target.classList.contains('wmconf'); if (e.target === fen) FEN.tenu = tenir(fen) || FEN.tenu; });
   fen.addEventListener('click', e => {
     const b = e.target.closest('[data-act^="webFen"]'), dehors = clicDehors; clicDehors = false;
     if (b ? b.dataset.act === 'webFenGarder' : dehors && e.target.classList.contains('wmconf')) garderSaisie();
@@ -1761,23 +1764,31 @@
   };
 
   // ---------- en-tête (ordinateur) : titre du projet, puis un encadré par document avec sa version (version 18) ----------
-  // Scénario et PDT : version lue dans le nom du fichier, ou tapée au dépôt. Dépouillement : PARAMETRES › VERSION DEPOUILLEMENT, notée à
-  // l'import d'un tableau. Rien n'est deviné : « V? » quand elle n'est écrite nulle part. Encadré blanc : il s'ouvre ; gris : il informe.
+  // Scénario et PDT : version lue dans le nom du fichier, ou tapée. Dépouillement : PARAMETRES › VERSION DEPOUILLEMENT, notée à l'import
+  // d'un tableau, ou tapée. Rien n'est deviné : « V? » quand elle n'est écrite nulle part. Encadré blanc : il s'ouvre ; gris : il informe.
   const jourHeure = iso => { const d = new Date(iso); return isNaN(d) ? '?' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' à ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); };
-  const V = v => (v ? 'V' + esc(v) : 'V?');
+  const V = v => !v ? 'V?' : /^\d/.test(v) ? 'V' + esc(v) : esc(v);   // « V3.1 », mais « bleue » tel quel
+  W.nomV = V;
   const ordreV = (a, b) => a.localeCompare(b, 'fr', { numeric: true });
   function versionsScen() {
-    const sc = lastSnap && lastSnap.scen, F = sc ? sc.parts : ((W.payload.scenarios && W.payload.scenarios.fichiers) || []).map(x => ({ ep: epDuNom(x.nom), name: x.nom }));
-    return F.map(x => ({ ep: x.ep, v: versionDuNom(x.name) })).sort((a, b) => a.ep - b.ep);
+    const sc = lastSnap && lastSnap.scen, tapees = W.payload.versions || {};
+    const F = sc ? sc.parts : ((W.payload.scenarios && W.payload.scenarios.fichiers) || []).map(x => ({ ep: epDuNom(x.nom), name: x.nom, cle: x.id + '-' + x.maj }));
+    return F.map(x => { const lue = versionDuNom(x.name); return { ep: x.ep, nom: x.name, cle: x.cle, lue, v: tapees[x.cle] || lue }; }).sort((a, b) => a.ep - b.ep);
   }
+  const nomEp = x => x.ep ? 'Épisode ' + x.ep : 'Sans épisode';
+  // version 19 : un administrateur ouvre la fenêtre des numéros depuis n'importe quel encadré (il faut le script de la version 19)
+  const peutTaper = () => W.peut('infosProjet') && !!W.payload.versions;
   function versionsHTML() {
     const p = W.payload; if (!p) return '';
-    const boite = (nom, val, aide) => `<span class="hv"${aide ? ` title="${esc(aide)}"` : ''}><span>${nom}</span> <b>${val}</b></span>`;
+    const taper = peutTaper();
+    const boite = (nom, val, aide, k) => taper && k ? `<button class="hv" type="button" data-act="webVersions" data-k="${k}" aria-haspopup="dialog" title="${esc(aide || 'Changer le numéro de version')}"><span>${nom}</span> <b>${val}</b>${crayon}</button>`
+      : `<span class="hv"${aide ? ` title="${esc(aide)}"` : ''}><span>${nom}</span> <b>${val}</b></span>`;
     const L = versionsScen(), vs = [...new Set(L.map(x => x.v))], connues = vs.filter(Boolean).sort(ordreV), der = connues[connues.length - 1];
-    const scen = !L.length ? boite('Scénario', 'aucun') : vs.length === 1 ? boite('Scénario', V(vs[0]), vs[0] ? '' : 'La version n’est pas dans le nom du PDF')
-      : `<details class="hvd"><summary class="hv"><span>Scénario</span> <b>${V(connues[0])}${connues.length > 1 ? ' à ' + V(der) : ''}</b></summary><ul>${L.map(x => `<li><span>${x.ep ? 'Épisode ' + x.ep : 'Sans épisode'}</span><b>${V(x.v)}</b></li>`).join('')}</ul></details>`;
+    const absent = 'Le numéro n’est pas dans le nom du PDF' + (taper ? ' : clique pour le taper' : ''), de = V(connues[0]) + (connues.length > 1 ? ' à ' + V(der) : '') + (connues.length && L.some(x => !x.v) ? ', V?' : '');
+    const scen = !L.length ? boite('Scénario', 'aucun') : vs.length === 1 || taper ? boite('Scénario', de, L.some(x => !x.v) ? absent : '', 'scenario')
+      : `<details class="hvd"><summary class="hv"><span>Scénario</span> <b>${de}</b></summary><ul>${L.map(x => `<li><span>${nomEp(x)}</span><b>${V(x.v)}</b></li>`).join('')}</ul></details>`;
     const vd = versionTapee(params().versionDep), pdt = p.pdt;
-    return scen + boite('PDT', pdt ? V(pdt.version) : 'aucun', pdt ? pdt.fichier : '') + boite('Dépouillement', V(vd), vd ? '' : 'La version sera notée au prochain import d’un tableau, ou dans PARAMETRES, ligne VERSION DEPOUILLEMENT')
+    return scen + (pdt ? boite('PDT', V(pdt.version), pdt.fichier, 'pdt') : boite('PDT', 'aucun')) + boite('Dépouillement', V(vd), vd ? '' : taper ? 'Clique pour taper le numéro' : 'Numéro de version pas encore noté', 'dep')
       + `<span class="hvmaj">${p.maj ? boite('Dernière MAJ', jourHeure(p.maj), 'Dernière modification du dépouillement') : boite('Lu le', jourHeure(p.lu))}</span>`;
   }
   let entete0 = null;
@@ -1790,6 +1801,54 @@
     const d = el.querySelector('details'); if (d) d.open = ouvert;
     if (tenu) tenu();
   };
+  // ---------- version 19 : numéros de version tapés par un administrateur ----------
+  // Une seule fenêtre pour tous les documents, au numéro de l'encadré cliqué. Un numéro tapé ne vaut que pour le fichier en place : le
+  // fichier suivant prend celui de son nom. Un champ de scénario vidé, ou qui redit le nom du fichier, retire le numéro tapé.
+  const VT = { docs: null, val: {}, busy: false, err: '' };
+  function versionsDocs() {
+    const L = versionsScen(), pdt = W.payload.pdt;
+    return L.map((x, i) => ({ id: 'vtS' + i, quoi: 'scenario', cle: x.cle, nom: x.nom, titre: L.length > 1 ? nomEp(x) : 'Scénario', v: x.v, lue: x.lue }))
+      .concat(pdt ? { id: 'vtP', quoi: 'pdt', cle: pdt.cle, nom: pdt.fichier, titre: 'PDT', v: pdt.version } : [], { id: 'vtD', quoi: 'dep', titre: 'Dépouillement', v: versionTapee(params().versionDep) });
+  }
+  const versionsTapees = () => VT.docs.map(d => Object.assign({}, d, { tape: versionTapee(VT.val[d.id]) })).filter(d => d.tape !== d.v);
+  function versionsFenetre(premier) {
+    const dis = VT.busy ? ' disabled' : '', S = VT.docs.filter(d => d.quoi === 'scenario');
+    const champ = d => `<label class="vtl" for="${d.id}"><span class="label">${esc(d.titre)}</span><input id="${d.id}" data-vt="${d.id}" value="${esc(VT.val[d.id])}" placeholder="?" autocomplete="off" maxlength="20"${dis}><span class="hint">${esc(d.nom || '')}</span></label>`;
+    modal(`${fenTete('Numéros de version', 'Lus dans le nom des fichiers. Tape un numéro s’il manque ou s’il est faux.', 'webVersionsFermer')}
+      <form id="vtForm" class="vtform">${S.length > 1 ? `<fieldset><legend class="label">Scénario</legend>${S.map(champ).join('')}</fieldset>` : ''}${VT.docs.filter(d => S.length < 2 || d.quoi !== 'scenario').map(champ).join('')}
+        <p class="hint">Au prochain fichier importé, le numéro écrit dans son nom remplace celui-ci.</p>${VT.err ? `<p class="log err" id="vtErr">${esc(VT.err)}</p>` : ''}
+        <div class="row wmfoot"><button class="btn" type="button" data-act="webVersionsFermer"${dis}>Annuler</button><button class="btn primary" type="submit" id="vtOk"${dis}>${VT.busy ? 'Enregistrement…' : 'Enregistrer'}</button></div></form>`, premier);
+  }
+  function versionsOuvrir(quoi) {
+    const docs = versionsDocs(), D = docs.filter(d => d.quoi === quoi), d = D.find(x => !x.v) || D[0]; if (!d) return;
+    Object.assign(VT, { docs, val: Object.fromEntries(docs.map(x => [x.id, x.v])), busy: false, err: '' });
+    versionsFenetre('#' + d.id);
+  }
+  function versionsRecues(rep) {
+    if (!W.payload) return;
+    ['versions', 'pdt', 'parametres'].forEach(k => { if (rep[k] !== undefined) W.payload[k] = rep[k]; });
+    majLocale();
+  }
+  async function versionsEcrire() {
+    if (VT.busy) return;
+    const L = versionsTapees(), sans = L.find(d => d.quoi === 'pdt' && !d.tape); if (!L.length) return fermerModal();
+    if (sans) { VT.err = 'Indique la version de ce PDT (exemple : 3.1).'; return versionsFenetre(); }
+    VT.busy = true; VT.err = ''; versionsFenetre();
+    try {
+      const rep = await enchainer(() => call('noterVersions', { versions: L.map(d => ({ quoi: d.quoi, cle: d.cle, nom: d.nom, version: d.quoi === 'scenario' && d.tape === d.lue ? '' : d.tape })) }));
+      VT.busy = false; fermerModal(); versionsRecues(rep); renderMsg();
+      toast('✓ <b>' + (L.length > 1 ? L.length + ' numéros de version enregistrés' : esc(L[0].titre) + ' ' + V(L[0].tape || L[0].lue)) + '</b> · noté dans l’historique');
+    } catch (e) {
+      VT.busy = false; if (refusal(e) && !W.payload) return;
+      VT.err = e.message; versionsFenetre();
+    }
+  }
+  document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.vt; if (k && VT.docs) VT.val[k] = e.target.value; });
+  document.addEventListener('submit', e => { if (e.target.id === 'vtForm') { e.preventDefault(); versionsEcrire(); } });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-act^="webVersions"]'); if (!b) return;
+    if (b.dataset.act === 'webVersions') versionsOuvrir(b.dataset.k); else quitterFenetre();
+  });
   // hauteur de l'en-tête, pour tout ce qui se cale dessous (--hdrh au téléphone, --headh sur ordinateur)
   const barreHaut = document.querySelector('header.top'), petitEcran = matchMedia('(max-width: 760px)');
   const direHauteur = () => {

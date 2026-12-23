@@ -5,6 +5,16 @@
 .hvers { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .hv { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 12px; border: 1px solid var(--frame); border-radius: var(--r); background: var(--bg); white-space: nowrap; font-size: 14px; color: var(--muted); }
 .hv b { font-family: var(--f-mono); font-weight: 700; color: var(--fg); }
+/* version 19 : encadré qu'un administrateur ouvre pour taper un numéro de version */
+button.hv { font-family: inherit; background: var(--surface); cursor: pointer; }
+button.hv:hover { border-color: var(--ink); }
+button.hv svg { width: 14px; height: 14px; color: var(--ink); }
+.vtform { display: grid; gap: 10px; }
+.vtform fieldset { display: grid; gap: 8px; margin: 0; padding: 0 0 12px; border: 0; border-bottom: 1px solid var(--line); }
+.vtform legend { padding: 0 0 6px; }
+.vtl { display: grid; grid-template-columns: 132px 96px minmax(0, 1fr); align-items: center; gap: 4px 12px; }
+.vtl input { min-height: 40px; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-family: var(--f-mono); font-size: 16px; font-weight: 700; }
+.vtl .hint { overflow-wrap: anywhere; }
 .hvmaj { margin-left: auto; }
 .hvd { position: relative; }
 /* encadré blanc à chevron : il s'ouvre (le gris est une information) */
