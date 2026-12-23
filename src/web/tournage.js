@@ -226,15 +226,15 @@ function tournageSeqHTML(s) {
 }
 const colTournage = () => (depCols().find(c => c.key === roles().tournage) || {}).name || 'DATE TOURNAGE';
 // jours de tournage d'un décor : un par ligne, avec ses séquences
-function tournageDecorHTML(d) {
-  const T = tournage(), ids = new Set(d.seqs.map(s => s.id));
+function tournageDecor(seqs) {
+  const T = tournage(), ids = new Set(seqs.map(s => s.id));
   const jours = T.jours.map(J => ({ J, l: J.items.filter(x => x.s && ids.has(x.s.id)) })).filter(x => x.l.length);
-  const sans = T.pdt ? d.seqs.filter(s => !infoTour(s).dates.length && !s.tour) : [];
-  if (!jours.length && !sans.length) return '';
-  return `<h3 class="tdh">Jours de tournage</h3><ul class="tdjours">${jours.map(({ J, l }) => {
+  const sans = T.pdt ? seqs.filter(s => !infoTour(s).dates.length && !s.tour) : [];
+  if (!jours.length && !sans.length) return null;
+  return { jours: jours.map(({ J }) => jourCourt(J.iso)), html: `<ul class="tdjours">${jours.map(({ J, l }) => {
     const villes = sansDoublon(l.map(x => x.ville).filter(Boolean)), quand = `${esc(jourCourt(J.iso))}${J.jour ? ' · ' + esc(J.jour) : ''}`, h = adresseJour(J);
     return `<li><span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand}</span> ${badge(J.src)} ${villes.length ? `<b>${esc(villes.join(' / '))}</b>` : ''}<span class="pils">${l.map(pilule).join('')}</span></li>`;
-  }).join('')}${sans.length ? `<li><span class="sansd">Sans date</span><span class="pils">${sans.map(s => pilule({ s, ecrit: s.label })).join('')}</span></li>` : ''}</ul>`;
+  }).join('')}${sans.length ? `<li><span class="sansd">Sans date</span><span class="pils">${sans.map(s => pilule({ s, ecrit: s.label })).join('')}</span></li>` : ''}</ul>` };
 }
 
 // ---------- onglet Tournage : vues « Par jour » et « Par décor » ----------

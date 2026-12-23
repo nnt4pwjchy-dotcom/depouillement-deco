@@ -193,7 +193,6 @@ td.telcell { white-space: pre-line; overflow-wrap: anywhere; }
 .xlch .pcols { display: grid; gap: 6px; }
 .xlign { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .xlign ul, ul.xlign { margin: 4px 0 0; padding-left: 18px; }
-.dinter .btn { min-height: 36px; }
 .needqcol { margin: 8px 0 12px; }
 .needqcol summary { cursor: pointer; }
 .needqcol ul { margin: 6px 0 0; padding-left: 0; list-style: none; }
@@ -536,7 +535,7 @@ a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-vis
 /* écart avec le scénario : le bouton qui met la valeur du scénario ; dans le tableau, la pastille ⚠ s'ouvre */
 .ecbtn { min-height: 32px; background: var(--surface); }
 .ecartpanel .trow { align-items: center; }
-button.ecart { font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; min-height: 24px; justify-content: center; cursor: pointer; }
+button.ecart { font: inherit; font-size: var(--t-min); font-weight: 600; min-width: 26px; min-height: 24px; justify-content: center; cursor: pointer; }
 button.ecart:hover { border-color: #8A4B00; }
 .ecl { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
 .ecl li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
@@ -553,3 +552,23 @@ button.ecart:hover { border-color: #8A4B00; }
   .sband .bmain > .bdec { margin-top: 10px; }
   .sband .bmain > .ecartbox { grid-column: 2 / 4; margin: 10px 12px 0 14px; }
 }
+
+/* ---------- version 19 : tableau du dépouillement ---------- */
+.wmgauche { margin-right: auto; }
+/* clic sur une case : la modifier ; clic sur le numéro : ouvrir la séquence */
+table.dep td.mod { cursor: text; }
+table.dep tr:hover td.mod:hover { box-shadow: inset 0 0 0 2px var(--ink); }
+table.dep td.first:has(.rowl)::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 2px 2px 8px; border: solid var(--ink); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+table.dep td.first:hover .rowl { color: var(--ink); }
+table.dep td.first { min-width: 92px; }
+/* le tableau prend toute la largeur de la fenêtre ; le titre et les filtres restent alignés sur la barre du haut */
+@media (min-width: 761px) { .tablewrap.big { margin-inline: min(0px, calc(50% - 50vw + 24px)); } }
+
+/* propositions : l'avant et l'après à la suite, l'un sous l'autre s'ils ne tiennent pas sur la ligne */
+.pdiff { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 2px 0 0; font-size: 15px; }
+.pdiff .pav, .pdiff b { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pdiff .pav { color: var(--muted); }
+.pdiff .pap { display: flex; align-items: baseline; gap: 10px; max-width: 100%; }
+.pdiff b { padding: 2px 8px; border-radius: var(--r); background: #E8F3EA; color: #133A1B; font-weight: 600; }
+.pcard .linkbtn { min-height: 44px; padding: 0 10px; }
+@media (max-width: 760px) { .pcard .row { gap: 6px; } .pcard .row .btn { padding-inline: 10px; } .pcard .linkbtn { padding: 0 2px; } }

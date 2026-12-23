@@ -151,7 +151,14 @@ async def propositions(g):
     check('contributeur : une proposition part, le Sheet ne change pas', ok and await g.google("M.seq('202').ACCESSOIRES") == 'Thermos.')
     p = await g.ouvrir(ADMIN)
     check('administrateur : l’onglet des propositions apparaît', await p.locator('#tabProp').is_visible() and '1 proposition à valider' in await lire(p, '#tabProp'), await lire(p, '#tabs'))
-    await aller(p, 'propositions'); await p.wait_for_selector('.pcard'); await p.locator('.pcard textarea').first.fill('Thermos, carte routière, jumelles.'); await p.click('[data-act=webPValider]')
+    await aller(p, 'propositions'); await p.wait_for_selector('.pcard')
+    check('proposition : l’avant et l’après à la suite, trois boutons, ni champ ni commentaire ouverts', (await lire(p, '.pdiff')).split() == 'thermos. → devient thermos, carte routière.'.split()
+          and [x.strip() for x in await p.locator('.pcard .row button').all_inner_texts()] == ['VALIDER', 'CORRIGER', 'REFUSER', 'COMMENTER'] and not await p.locator('.pcard textarea, .pcard input').count(), await lire(p, '.pcard'))
+    await p.click('[data-act=webPCommOuvrir]'); await p.locator('.pcard .pcin').fill('Laquelle ?'); await p.click('[data-act=webPCommenter]')
+    check('commentaire : ouvert à la demande, refermé une fois envoyé', await attendre(p, '.pcom', 'Laquelle ?') and not await p.locator('.pcard .pcin').count(), await lire(p, '.pcard'))
+    await p.click('[data-act=webPCorriger]'); await p.locator('.pcard textarea').fill('x'); await p.click('[data-act=webPCorrFermer]'); await p.click('[data-act=webPCorriger]')
+    check('« Annuler la correction » oublie ce qui était tapé', await p.locator('.pcard textarea').input_value() == 'Thermos, carte routière.')
+    await p.locator('.pcard textarea').fill('Thermos, carte routière, jumelles.'); await p.click('[data-act=webPValider]')
     ok = await g.google_devient("M.seq('202').ACCESSOIRES === 'Thermos, carte routière, jumelles.'")
     check('administrateur : valider avec une correction écrit le texte corrigé', ok and await attendre(p, '.pcard', 'validée avec ta correction'), await lire(p, '#main'))
     await revenir(c); check('contributeur : le texte validé arrive chez lui', await attendre(c, '#main', 'jumelles'))
@@ -362,9 +369,82 @@ async def a_verifier(g):
 
 
 # ---------- rien de tapé ne se perd ----------
+GARAGE = """(() => {   // six séquences de plus au garage, épisode 2 : le décor en a neuf
+    const D = M.onglets.DEPOUILLEMENT, h = D.txt()[0];
+    for (let i = 0; i < 6; i++) { const L = { SEQUENCE: String(210 + i), EFFET: 'INT / JOUR', LIEU: 'LYON', DECOR: 'GARAGE', 'SOUS-DECOR': i < 5 ? 'BUREAU' : '', ACTION: 'Action ' + i, MEUBLAGE: 'Bureau métal.', ACCESSOIRES: 'Objet ' + i, 'QUESTIONS MES': i < 3 ? 'Question ' + i + ' ?' : '' }, r = D.dernR() + 1;
+      Object.keys(L).forEach(k => { if (L[k]) D.ecrire(r, h.indexOf(k) + 1, L[k]); }); }
+  })()"""
+CARTES = "() => ({ ouvertes: [...document.querySelectorAll('.fcarte[open] > summary > h3')].map(x => x.textContent), sous: (document.querySelector('.fsous [aria-pressed=true]') || { dataset: {} }).dataset.val, y: Math.round(scrollY), focus: document.activeElement.getAttribute('href') })"
+
+async def fiche_decor(g):
+    """version 19 : page d'un décor en cartes repliables"""
+    await g.google(GARAGE); p = await g.ouvrir(ADMIN); await aller(p, 'decor-lyon-garage')
+    carte = lambda nom: p.locator('.fcarte', has=p.locator('h3', has_text=re.compile('^' + nom + '$')))
+    r = await p.evaluate(CARTES); t = await lire(p, '.fneeds')
+    check('décor de neuf séquences : les cartes sont fermées au départ, questions comprises (il y en a quatre)', r['ouvertes'] == [], r)
+    check('carte fermée : début de ce qui est écrit et nombre de textes', 'bureau métal.' in t and '7 textes' not in t and await lire(p, '#' + await carte('MEUBLAGE').get_attribute('id') + ' .fcn') == '2 textes', t[:300])
+    check('épisode fermé : ses numéros restent des liens', await p.locator('.fepn .seqlink:visible').count() == 9 and not await p.get_by_text('Tout ouvrir').count())
+    # le sous-décor choisi vaut pour toute la page
+    await p.locator('.fsous button', has_text='BUREAU').click(); await carte('ACCESSOIRES').locator('summary').click()
+    r = await p.evaluate("() => ({ num: [...document.querySelectorAll('.fepn .seqlink')].map(x => x.textContent), sous: document.querySelectorAll('.nsub').length, onglet: document.querySelector('.fneeds').innerText })")
+    check('sous-décor choisi : besoins et séquences de ce sous-décor seulement', r['num'] == ['2', '201', '210', '211', '212', '213', '214'] and not r['sous'] and 'Établi' not in r['onglet'] and 'Agenda.' in r['onglet'], r)
+    # une séquence, puis retour : la page est retrouvée comme elle était
+    await p.set_viewport_size({'width': 1360, 'height': 500}); await p.evaluate("addEventListener('click', () => { window.Y = Math.round(scrollY); }, true)"); await p.locator('.fcarte[open] .seqlink', has_text='212').click(); await p.wait_for_selector('.sband')
+    haut = await p.evaluate('scrollY'); await p.go_back(); await p.wait_for_selector('.fgrid'); r = await p.evaluate(CARTES)
+    check('retour d’une séquence : même endroit, mêmes cartes ouvertes, même sous-décor, focus sur le numéro', not haut and r == {'ouvertes': ['ACCESSOIRES'], 'sous': 'bureau', 'y': await p.evaluate('Y'), 'focus': '#seq-212'} and r['y'] > 100, r)
+    # fiche décor : modifier, annuler, enregistrer ; le message ne suit pas sur un autre décor
+    await p.click('#fc-lieu > summary'); await p.click('[data-act=editDecor]'); await p.click('[data-act=cancelDecor]')
+    check('« Annuler » laisse la carte ouverte', await p.locator('#fc-lieu [data-act=editDecor]').is_visible())
+    await p.click('[data-act=editDecor]'); await p.fill('#df-parking', 'Quai B'); await p.click('#dfSave'); await attendre(p, '#dfMsg', 'Écrit dans le dépouillement')
+    check('fiche enregistrée : message et texte dans la carte', 'quai b' in await lire(p, '#fc-lieu') and await g.google("M.onglets.DECORS.txt().some(l => l.includes('Quai B'))"), await lire(p, '#fc-lieu'))
+    await aller(p, 'decor-paris-commissariat'); r = await p.evaluate(CARTES)
+    check('autre décor, deux séquences : tout est ouvert sauf la fiche, sans le message d’avant', 'MEUBLAGE' in r['ouvertes'] and 'Fiche décor' not in r['ouvertes'] and not await p.locator('#dfMsg').count(), r)
+    await aller(p, 'decor-lyon-garage'); r = await p.evaluate(CARTES); check('décor rouvert plus tard : cartes et sous-décor repartent de zéro', r['ouvertes'] == [] and r['sous'] == '', r)
+    # téléphone
+    t = await g.ouvrir(CONTRIB, TEL); await aller(t, 'decor-lyon-garage')
+    check('téléphone : besoins déco d’abord, sous-décors dans un menu', await t.locator('.fneeds').is_visible() and await t.locator('.fseqs').is_hidden() and await t.locator('.fsous').is_hidden() and await t.locator('#fSous option').all_inner_texts() == ['Tout le décor (9)', 'BUREAU (7)', 'ATELIER (1)', 'Sans sous-décor (1)'], await t.locator('#fSous option').all_inner_texts())
+    await t.select_option('#fSous', 'bureau'); await t.click('[data-act=ficheTab][data-val=seq]'); await t.locator('.fep summary').last.click(); await t.locator('.fseq').last.click(); await t.wait_for_selector('.sband'); await t.go_back(); await t.wait_for_selector('.fgrid')
+    check('téléphone, retour d’une séquence : même onglet, même sous-décor, épisode resté ouvert', await t.locator('.fseqs').is_visible() and await t.input_value('#fSous') == 'bureau' and await t.locator('.fseq:visible').count() == 6, await t.locator('.fseq:visible').count())
+
+async def tableau(g):
+    """version 19 : une case se modifie d'un clic, la place est gardée au retour d'une séquence, le tableau prend toute la largeur"""
+    await g.google(GARAGE); p = await g.ouvrir(ADMIN); await aller(p, 'sequences')
+    place = "() => { const w = document.querySelector('.tablewrap.big'); return [w.scrollTop, w.scrollLeft].map(Math.round).concat(document.activeElement.getAttribute('href')); }"
+    colonne = lambda nom: p.evaluate("n => [...document.querySelectorAll('table.dep th')].findIndex(x => x.textContent === n)", nom)
+    case = lambda seq, i: p.locator(f'#row-seq-{seq} td').nth(i)
+    await p.evaluate("() => { const w = document.querySelector('.tablewrap.big'); w.scrollTop = 300; w.scrollLeft = 200; }")
+    await p.click('#row-seq-201 .rowl'); await p.wait_for_selector('.sband'); await p.go_back(); await p.wait_for_selector('table.dep')
+    check('retour d’une séquence : le tableau est au même endroit, focus sur le numéro', await p.evaluate(place) == [300, 200, '#seq-201'], await p.evaluate(place))
+    await p.click('#row-seq-201 .rowl'); await p.wait_for_selector('.sband'); await p.click('#tabs a[data-v=sequences]'); await p.wait_for_selector('table.dep')
+    check('… par l’onglet Dépouillement aussi', (await p.evaluate(place))[:2] == [300, 200], await p.evaluate(place))
+    await p.click('#row-seq-201 .rowl'); await p.wait_for_selector('.sband'); await p.evaluate("location.hash = '#seq-311BIS'"); await p.wait_for_timeout(150); await p.evaluate("location.hash = '#sequences'"); await p.wait_for_selector('table.dep')
+    check('… et la dernière séquence vue est à l’écran', await p.evaluate("() => { const r = document.querySelector('#row-seq-311BIS').getBoundingClientRect(), w = document.querySelector('.tablewrap.big').getBoundingClientRect(); return r.top >= w.top && r.bottom <= w.bottom + 1; }"))
+    await aller(p, 'questions'); await aller(p, 'sequences'); check('par un autre onglet : le tableau repart du haut', await p.evaluate(place) == [0, 0, None], await p.evaluate(place))
+    # clic sur une case
+    i = await colonne('ACCESSOIRES'); await case('202', i).click(); await p.wait_for_function("document.activeElement.id === 'crTexte'")
+    check('clic sur une case : fenêtre de cette case, texte prêt à modifier, ni séquence ni colonne à choisir', 'accessoires' in await lire(p, '#wmTitre') and 'séq. 202' in await lire(p, '#wmSous') and await p.input_value('#crTexte') == 'Thermos.' and not await p.locator('#crSeq, #crCol').count(), await lire(p, '#webModal'))
+    await p.fill('#crTexte', 'Thermos, plaid.'); await p.click('#crSend')
+    check('case modifiée : écrite dans le Sheet, affichée, notée dans l’historique', await g.google_devient("M.seq('202').ACCESSOIRES === 'Thermos, plaid.'") and await attendre(p, '#row-seq-202', 'plaid') and await g.google('M.onglets.JOURNAL.objets().length') == 1)
+    await case('203', i).click(); await p.fill('#crTexte', 'Autre'); await p.click('[data-act=webCrSeq]')
+    check('« Ouvrir la séquence » avec un texte tapé : question avant de le perdre', await attendre(p, '#webModal', 'Abandonner la saisie')); await p.click('[data-act=webFenAbandon]')
+    await p.wait_for_selector('.sband'); check('… puis la séquence s’ouvre, rien n’est écrit', await p.evaluate('location.hash') == '#seq-203' and await g.google("M.seq('203').ACCESSOIRES") == 'Dossier.')
+    await aller(p, 'sequences'); await case('202', await colonne('DATE TOURNAGE')).click(); await p.wait_for_selector('.sband')
+    check('clic sur une case qui ne se modifie pas (date de tournage) : la séquence s’ouvre', await p.evaluate('location.hash') == '#seq-202')
+    await aller(p, 'sequences'); await case('202', i).dblclick(position={'x': 20, 'y': 14}, delay=30); await p.wait_for_timeout(100); await p.keyboard.press('Escape')
+    b = await case('1', i).bounding_box(); await p.mouse.move(b['x'] + 10, b['y'] + 12); await p.mouse.down(); await p.mouse.move(b['x'] + 70, b['y'] + 14, steps=4); await p.mouse.up(); await p.wait_for_timeout(100)
+    check('texte sélectionné dans une case : aucune fenêtre ne s’ouvre', await p.evaluate('String(getSelection()).length') > 3 and await p.locator('#webModal').is_hidden())
+    # largeur
+    for l in (1700, 1000):
+        await p.set_viewport_size({'width': l, 'height': 800}); r = await p.evaluate("[document.querySelector('.tablewrap.big').getBoundingClientRect().width, document.documentElement.scrollWidth - innerWidth, document.querySelector('.searchbox').getBoundingClientRect().left - document.querySelector('.view-title').getBoundingClientRect().left]")
+        check(f'fenêtre de {l} px : le tableau prend la largeur, la page ne défile pas de côté', r[0] >= l - 50 and r[1] <= 0 and abs(r[2]) < 12, r)
+    # contributeur : une demande
+    c = await g.ouvrir(CONTRIB); await aller(c, 'sequences'); await c.locator('#row-seq-203 td').nth(i).click(); await c.fill('#crTexte', 'Dossier rouge.'); await c.click('#crSend')
+    check('contributeur : le clic sur une case prépare une demande', await g.google_devient('!!M.onglets.SOUMISSIONS && M.onglets.SOUMISSIONS.objets().length === 1') and await g.google("M.seq('203').ACCESSOIRES") == 'Dossier.')
+
+
 async def saisie_gardee(g):
     p = await g.ouvrir(ADMIN); await aller(p, 'decor-lyon-garage')
-    await p.locator('[data-act=editDecor]').first.click(); await p.fill('#df-notes', 'Note en cours')
+    await p.click('#fc-lieu > summary'); await p.click('[data-act=editDecor]'); await p.fill('#df-notes', 'Note en cours')
     await g.google("M.onglets.DEPOUILLEMENT.ecrire(2, 7, 'Action changée dans le Sheet'); appels.length = 0"); await revenir(p)
     ok = await g.google_devient("appels.some(a => a.action === 'projet' && a.reponse)"); await p.wait_for_timeout(400)
     check('fiche décor en cours de saisie : gardée quand le Sheet est relu', ok and await p.input_value('#df-notes') == 'Note en cours')
@@ -471,7 +551,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, episode_un, ecarts, versions, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
+            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, tableau, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])

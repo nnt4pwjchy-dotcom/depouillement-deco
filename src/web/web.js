@@ -1022,7 +1022,7 @@
       if (rep.questions && W.payload) { W.payload.questions = rep.questions; put('projet', W.payload); }
       delete PROP.conflits[id]; delete PROP.armed[id];
       PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le dépouillement.' : 'Validée : écrite dans le dépouillement.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
-      if (rep.fait === 'commentee') PROP.comments[id] = '';
+      delete PROP[rep.fait === 'commentee' ? 'comments' : 'edits'][id];
       if (rep.fait === 'validee' && !appliquer(rep) && !ess) refresh(true);
     } catch (e) {
       if (ancien && p) { p.statut = ancien; if (W.payload) W.payload.attente = (W.payload.attente || []).concat([{ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email }]); }
@@ -1035,45 +1035,41 @@
     } finally { delete PROP.enCours[id]; renderMsg(); quandLibre(rerenderSeq); }
   }
   const STAT = { 'en attente': 'warn', 'validée': 'ink', 'validée avec correction': 'ink', 'refusée': '', 'retirée': '' };
+  const TYPE_CEL = ['cellule', 'réponse à une question'];
+  const avantApres = (avant, apres) => `<p class="pdiff"><span class="pav">${avant ? esc(avant) : '(vide)'}</span><span class="pap"><span aria-hidden="true">→</span><span class="sr">devient</span><b>${apres ? esc(apres) : '(vide)'}</b></span></p>`;
+  // version 19 : l'avant et l'après à la suite, puis Valider, Corriger, Refuser ; le texte à corriger (PROP.edits) et le commentaire
+  // (PROP.comments) s'ouvrent à la demande
   function carte(p) {
-    const admin = estAdmin(), moi = p.email === W.email, att = p.statut === 'en attente', dis = PROP.enCours[p.id] ? ' disabled' : '';
+    const admin = estAdmin(), att = p.statut === 'en attente', dis = PROP.enCours[p.id] ? ' disabled' : '';
     const conf = PROP.conflits[p.id] != null ? PROP.conflits[p.id] : p.conflit ? (p.actuel != null ? p.actuel : true) : null;
-    const rq = p.type === 'réponse à une question', cel = p.type === 'cellule' || rq;
+    const rq = p.type === 'réponse à une question', tableau = p.type === TYPE_TABLEAU, corr = PROP.edits[p.id], com = PROP.comments[p.id];
     const quoi = p.type === 'cellule' ? esc(p.colonne) : rq ? 'Réponse à une question' : esc(p.type);
-    let h = `<div class="pcard" data-pid="${esc(p.id)}"><div class="phead"><span>Séq. ${seqLink(p.seq)} · <b>${quoi}</b></span><span class="chip ${STAT[p.statut] || ''}">${esc(p.statut)}</span></div>
+    const bouton = (act, nom, cls) => `<button class="${cls || 'btn'}" type="button" data-act="${act}" data-id="${esc(p.id)}"${dis}>${nom}</button>`;
+    let h = `<div class="pcard" data-pid="${esc(p.id)}"><div class="phead"><span>${tableau ? '<b>Tableau à importer</b>' : `Séq. ${seqLink(p.seq)} · <b>${quoi}</b>`}</span><span class="chip ${STAT[p.statut] || ''}">${esc(p.statut)}</span></div>
       <p class="hint" style="margin:4px 0 0">${esc(p.email)} · ${esc(quand(p.date))}${p.motif ? ' · motif : ' + esc(p.motif) : ''}${p.decidePar ? ' · décidé par ' + esc(p.decidePar) + (p.decideLe ? ' le ' + esc(quand(p.decideLe)) : '') : ''}</p>`;
-    if (rq) h += `<div><span class="label">Question</span>${bloc(p.question || p.colonne.replace(/^Question : /, ''))}</div>`;
     // version 14 : tableau envoyé par un contributeur ; l'administrateur relie les colonnes, voit l'aperçu, choisit
-    if (p.type === TYPE_TABLEAU) {
-      h = h.replace(`Séq. ${seqLink(p.seq)} · <b>${quoi}</b>`, '<b>Tableau à importer</b>');
-      h += `<div>${bloc(p.texte)}</div>`;
-      if (p.ecrit) h += `<p class="hint" style="margin:0">${esc(p.ecrit)}</p>`;
-      if (PROP.msg[p.id]) h += `<p class="log${/^⚠/.test(PROP.msg[p.id]) ? ' err' : ''}" style="margin:8px 0 0">${esc(PROP.msg[p.id])}</p>`;
-      if (att && admin) h += `<div class="row"><button class="btn primary" type="button" data-act="webPTableau" data-id="${esc(p.id)}"${dis}>Préparer l’import ›</button><button class="btn" type="button" data-act="webPRefuser" data-id="${esc(p.id)}"${dis}>Refuser</button></div>`;
-      if (att && W.peut('commenter')) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(PROP.comments[p.id] || '')}" placeholder="Commenter…" autocomplete="off"><button class="btn small" type="button" data-act="webPCommenter" data-id="${esc(p.id)}"${dis}>Commenter</button></div>`;
-      return h + '</div>';
-    }
-    const imp = p.donnees && p.donnees.import;
-    if (cel && imp && att && admin) {
-      // jalon 4b : réimport Excel, trois versions ; la version importée se corrige avant validation
-      h += `<div class="pcols p3"><div><span class="label">Téléchargée</span>${bloc(p.avant)}</div><div><span class="label">Importée</span>${bloc(p.texte, 'new')}</div><div><span class="label">Actuelle dans le dépouillement</span>${p.actuel != null ? bloc(p.actuel) : '<span class="hint">?</span>'}</div></div>`;
-    } else if (cel) {
-      h += `<div class="pcols"><div><span class="label">${rq ? 'Réponse actuelle' : imp ? 'Téléchargée' : 'Avant (au moment de la proposition)'}</span>${bloc(p.avant)}</div><div><span class="label">${rq ? 'Réponse proposée' : imp ? 'Importée' : 'Proposé'}</span>${bloc(p.texte, 'new')}</div></div>`;
-      if (p.ecrit && p.ecrit !== p.texte) h += `<div><span class="label">Écrit après correction</span>${bloc(p.ecrit, 'new')}</div>`;
-    } else h += `<div><span class="label">${p.type === 'ajout de séquence' ? esc(p.avant) : 'Ligne à supprimer'}</span>${bloc(p.type === 'ajout de séquence' ? p.texte : p.avant, p.type === 'ajout de séquence' ? 'new' : '')}</div>`;
+    if (tableau) h += `<div>${bloc(p.texte)}</div>${p.ecrit ? `<p class="hint" style="margin:0">${esc(p.ecrit)}</p>` : ''}`;
+    else if (rq) h += `<div><span class="label">Question</span>${bloc(p.question || p.colonne.replace(/^Question : /, ''))}</div>` + (p.avant ? avantApres(p.avant, p.ecrit || p.texte) : `<div><span class="label">Réponse proposée</span>${bloc(p.ecrit || p.texte, 'new')}</div>`);
+    else if (p.type === 'cellule') h += avantApres(p.avant, p.ecrit || p.texte);
+    else h += `<div><span class="label">${p.type === 'ajout de séquence' ? esc(p.avant) : 'Ligne à supprimer'}</span>${bloc(p.type === 'ajout de séquence' ? p.texte : p.avant, p.type === 'ajout de séquence' ? 'new' : '')}</div>`;
     if (att && conf != null) h += `<div class="ecartbox pconf" role="note"><b>⚠ Conflit</b> <span>${esc(p.conflit || 'Le dépouillement a changé depuis la proposition.')}</span>${conf !== true ? `<span class="label" style="display:block;margin-top:6px">État actuel de la cellule</span>${bloc(conf)}` : ''}</div>`;
     if (p.commentaires) h += `<div class="pcom">${p.commentaires.split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>`;
     if (PROP.msg[p.id]) h += `<p class="log${/^⚠/.test(PROP.msg[p.id]) ? ' err' : ''}" style="margin:8px 0 0">${esc(PROP.msg[p.id])}</p>`;
-    if (att && admin) {
-      const val = PROP.edits[p.id] != null ? PROP.edits[p.id] : p.texte;
-      if (cel) h += `<label class="pl"><span class="label">Texte à écrire (corrigeable)</span><textarea rows="3" data-pedit="${esc(p.id)}"${dis}>${esc(val)}</textarea></label>`;
-      h += `<div class="row"><button class="btn primary" type="button" data-act="webPValider" data-id="${esc(p.id)}"${dis}>Valider</button>
-        ${conf != null ? `<button class="btn" type="button" data-act="webPForcer" data-id="${esc(p.id)}"${dis}>${PROP.armed[p.id] ? 'Confirmer : écrire quand même' : 'Valider quand même'}</button>` : ''}
-        <button class="btn" type="button" data-act="webPRefuser" data-id="${esc(p.id)}"${dis}>Refuser</button></div>`;
-    }
-    if (att && moi && !admin) h += `<div class="row"><button class="btn small" type="button" data-act="webPRetirer" data-id="${esc(p.id)}"${dis}>Retirer ma proposition</button></div>`;
-    if (att && W.peut('commenter')) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(PROP.comments[p.id] || '')}" placeholder="Commenter…" autocomplete="off"><button class="btn small" type="button" data-act="webPCommenter" data-id="${esc(p.id)}"${dis}>Commenter</button></div>`;
+    if (!att) return h + '</div>';
+    if (corr != null) h += `<label class="pl"><span class="label">Ta correction</span><textarea rows="${Math.min(10, Math.max(2, corr.split('\n').length + 1))}" data-pedit="${esc(p.id)}"${dis}>${esc(corr)}</textarea></label>`;
+    const commenter = !W.peut('commenter') || com != null ? '' : bouton('webPCommOuvrir', 'Commenter', 'linkbtn');
+    h += `<div class="row">${!admin ? '' : tableau ? bouton('webPTableau', 'Préparer l’import ›', 'btn primary') + bouton('webPRefuser', 'Refuser')
+      : bouton('webPValider', corr != null ? 'Valider la correction' : 'Valider', 'btn primary') + (conf != null ? bouton('webPForcer', PROP.armed[p.id] ? 'Confirmer : écrire quand même' : 'Valider quand même') : '')
+        + (TYPE_CEL.includes(p.type) ? corr != null ? bouton('webPCorrFermer', 'Annuler la correction') : bouton('webPCorriger', 'Corriger') : '') + bouton('webPRefuser', 'Refuser')}${commenter}</div>`;
+    if (com != null) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(com)}" placeholder="Commentaire…" aria-label="Commentaire" autocomplete="off">${bouton('webPCommenter', 'Envoyer', 'btn small')}</div>`;
     return h + '</div>';
+  }
+  // ouvre (texte) ou ferme (null) la correction ou le commentaire d'une proposition
+  function propOuvrir(quoi, id, texte) {
+    if (texte == null) delete PROP[quoi][id]; else PROP[quoi][id] = texte;
+    rerenderSeq();
+    const x = document.querySelector(`[data-${quoi === 'edits' ? 'pedit' : 'pcom'}="${CSS.escape(id)}"]`) || document.querySelector(`[data-act="webPCorriger"][data-id="${CSS.escape(id)}"]`);
+    if (x) { x.focus(); if (x.setSelectionRange) x.setSelectionRange(x.value.length, x.value.length); }
   }
   // jalon 4b : les propositions d'un même réimport Excel sont regroupées (« Tout valider (sauf conflits) », « Tout refuser »)
   function groupes(L) {
@@ -1275,17 +1271,19 @@
     else if (a === 'webPropClose') { PROP.open = null; PROP.err = ''; rerenderSeq(); }
     else if (a === 'webPropSend') envoyer();
     else if (a === 'webPList') { PROP.msg = {}; PROP.lotMsg = ''; chargerPropositions(true); }
-    else if (a === 'webPValider' && p) agir('decider', { id, decision: 'valider', texte: PROP.edits[id] != null ? PROP.edits[id] : undefined }, id);
+    else if (a === 'webPValider' && p) agir('decider', { id, decision: 'valider', texte: PROP.edits[id] }, id);
+    else if (a === 'webPCorriger' && p) propOuvrir('edits', id, p.texte);
+    else if (a === 'webPCorrFermer') propOuvrir('edits', id, null);
+    else if (a === 'webPCommOuvrir') propOuvrir('comments', id, '');
     else if (a === 'webPForcer' && p) {
       if (!PROP.armed[id]) { PROP.armed[id] = 1; rerenderSeq(); return; }
-      agir('decider', { id, decision: 'valider', force: true, texte: PROP.edits[id] != null ? PROP.edits[id] : undefined }, id);
+      agir('decider', { id, decision: 'valider', force: true, texte: PROP.edits[id] }, id);
     }
     else if (a === 'webPRefuser' && p) agir('decider', { id, decision: 'refuser' }, id);
     else if (a === 'webPLot') {
       if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = b.dataset.decision === 'valider' ? 'Confirmer : tout valider' : 'Confirmer : tout refuser'; b.classList.add('primary'); return; }
       deciderLot(b.dataset.imp, b.dataset.decision);
     }
-    else if (a === 'webPRetirer' && p) agir('retirerProposition', { id }, id);
     else if (a === 'webPCommenter' && p) { if ((PROP.comments[id] || '').trim()) agir('commenterProposition', { id, texte: PROP.comments[id] }, id); }
     else if (a === 'webJList') { PROP.jmsg = ''; PROP.jerr = ''; chargerJournal(true); rerenderSeq(); }
     else if (a === 'webJSuite') journalAncien();
@@ -1708,7 +1706,9 @@
   // render() refait toute la page : après un filtre, un envoi, une relecture du dépouillement. Ce que la personne avait sous la main est
   // noté avant et remis après : élément actif et curseur, texte tapé dans une fiche décor, parties ouvertes ou fermées à la main,
   // défilement des tableaux, comparaison affichée. Page changée : rien n'est repris, le focus va au titre, que le lecteur d'écran annonce.
-  const DESSIN = { page: null, tenu: null, attente: null, vues: false, plis: {}, defauts: {}, saisie: null, defile: [], filtre: '', cmp: '', resume: '' };
+  // Version 19 : une page quittée pour une séquence, un décor ou un jour de FDS est retrouvée au retour comme elle était (retour), sauf si un
+  // filtre a changé entre-temps ; passer par un autre onglet l'oublie.
+  const DESSIN = { page: null, tenu: null, attente: null, vues: false, plis: {}, defauts: {}, saisie: null, defile: [], filtre: '', cmp: '', resume: '', quittees: {}, retour: null };
   const DEFILENT = '.tablewrap, .xllist, .emdeclist';
   // parties repliables, par identifiant, sinon par classe, titre (sans ses nombres) et rang
   function plisDe(main) {
@@ -1719,7 +1719,9 @@
     });
     return out;
   }
-  const filtreDe = main => { const f = main.querySelector('.activef'); return (f ? f.textContent.replace(/\d+/g, '') : '') + '|' + document.getElementById('epSel').value; };
+  const filtreDe = main => { const f = main.querySelector('.activef'); return [f ? f.textContent.replace(/\d+/g, '') : '', document.getElementById('epSel').value, document.getElementById('q').value].join('|'); };
+  const detail = page => (/^#(seq|decor|fds)-/.exec(page) || [''])[0];
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';   // retour du navigateur : la place est reprise ici, pas par lui
   function viserTitre(h) { if (!h) return; h.tabIndex = -1; h.focus({ preventScroll: true }); }
   // la ligne activée va disparaître (fiche rattachée…) : le focus ira à cet élément au prochain dessin, sinon au titre de la page
   function viserApres(id) {
@@ -1741,26 +1743,43 @@
     D.saisie = f ? { cle: f.dataset.key, champs: [...f.querySelectorAll('input[id], textarea[id]')].filter(x => x.value !== x.defaultValue).map(x => [x.id, x.value]) } : null;
     D.defile = [...main.querySelectorAll(DEFILENT)].map(x => [x.scrollLeft, x.scrollTop]);
     D.filtre = filtreDe(main); D.cmp = c ? c.innerHTML : '';
+    const page = pageOuverte(), de = D.page; D.retour = null; if (de === null || page === de) return;
+    D.quittees[de] = { de, y: window.scrollY, plis: D.plis, defauts: D.defauts, defile: D.defile, filtre: D.filtre };
+    if (detail(de) && detail(de) !== detail(page) && D.quittees[page]) D.retour = Object.assign({}, D.quittees[page], { de });
+    if (!detail(page)) D.quittees = {};
   };
   W.apresRendu = function () {
     const main = document.getElementById('main'), D = DESSIN, page = pageOuverte(), meme = page === D.page, ouverture = D.page === null, L = !meme && LISTES[page];
     D.page = page; majBarre(); renderMsg(); if (L && L[0][L[1]]) setTimeout(() => L[3](false), 0);
     const cmp = document.getElementById('cmp'); if (meme && cmp && D.cmp) cmp.innerHTML = D.cmp;
-    const plis = plisDe(main), defauts = {};
-    Object.keys(plis).forEach(k => { const d = plis[k]; defauts[k] = d.open; if (meme && k in D.plis && D.defauts[k] === d.open) d.open = D.plis[k]; });
+    if (D.retour && D.retour.filtre !== filtreDe(main)) D.retour = null;
+    const plis = plisDe(main), defauts = {}, R = meme ? D : D.retour;
+    Object.keys(plis).forEach(k => { const d = plis[k]; defauts[k] = d.open; if (R && k in R.plis && R.defauts[k] === d.open) d.open = R.plis[k]; });
     D.defauts = defauts;
     const f = document.getElementById('decorForm');
     if (meme && f && D.saisie && D.saisie.cle === f.dataset.key) D.saisie.champs.forEach(([id, v]) => { const x = document.getElementById(id); if (x) x.value = v; });
-    if (meme && D.filtre === filtreDe(main)) { const L = main.querySelectorAll(DEFILENT); D.defile.forEach(([x, y], i) => { if (L[i] && (x || y)) { L[i].scrollLeft = x; L[i].scrollTop = y; } }); }
+    if (R && R.filtre === filtreDe(main)) { const L = main.querySelectorAll(DEFILENT); R.defile.forEach(([x, y], i) => { if (L[i] && (x || y)) { L[i].scrollLeft = x; L[i].scrollTop = y; } }); }
     const h = main.querySelector('h1'), s = W.app && W.app.seq(), titre = params().title || 'Dépouillement déco';
     const nom = s ? ['Séq. ' + s.label, s.decor].filter(Boolean).join(' · ') : h ? h.textContent.replace(/\s+/g, ' ').trim() : '';
     document.title = nom ? nom + ' · ' + titre : titre;
     const a = document.activeElement, perdu = !a || a === document.body;
     if (!ouverture && !fenOuverte() && (meme || D.vues) && D.tenu) { const repris = D.tenu(); if (repris === null) D.attente = D.tenu; else if (!repris) viserTitre(h); }
-    else if (!ouverture && !fenOuverte() && !meme) { if (perdu) viserTitre(h); else if (a.id !== 'q') annoncer(nom); }
+    else if (!ouverture && !fenOuverte() && !meme) { if (!perdu && a.id !== 'q') annoncer(nom); else if (perdu && !D.retour) viserTitre(h); }
     const r = main.querySelector('.summary'), t = r ? r.textContent.replace(/\s+/g, ' ').trim() : '';
     if (t && t !== D.resume && document.activeElement && document.activeElement.id === 'q') annoncer(t);
     D.resume = t; direMessages();
+  };
+  // appelé par route() une fois la page dessinée ; vrai si elle est reprise où elle en était. La dernière séquence vue (ou le décor, ou le jour)
+  // est à l'écran, sa ligne s'allume un instant et son lien a le focus
+  W.reprendre = function () {
+    const R = DESSIN.retour, main = document.getElementById('main'); DESSIN.retour = null; if (!R) return false;
+    window.scrollTo(0, R.y);
+    const haut = barreHaut.getBoundingClientRect().bottom, L = [...main.querySelectorAll('a[href]')].filter(x => x.getAttribute('href') === R.de && x.getClientRects().length && !x.closest('details:not([open]) > :not(summary)'));
+    const lien = L.find(x => { const r = x.getBoundingClientRect(); return r.top >= haut && r.bottom <= innerHeight; }) || L[0], a = document.activeElement;
+    if (!fenOuverte() && (!a || a === document.body)) { if (lien) lien.focus({ preventScroll: true }); else viserTitre(main.querySelector('h1')); }
+    const tr = lien && lien.closest('tr[id]'); if (lien) (tr || lien).scrollIntoView({ block: 'nearest' });
+    if (tr) { tr.classList.add('flash'); setTimeout(() => tr.classList.remove('flash'), 1600); }
+    return true;
   };
 
   // ---------- en-tête (ordinateur) : titre du projet, puis un encadré par document avec sa version (version 18) ----------
@@ -2090,10 +2109,7 @@
   // retours du 07/12/2026 : questions ouvertes = onglet QUESTIONS sans réponse + colonnes QUESTIONS remplies (même niveau)
   const qOuvertesDe = L => { const set = new Set((L || []).map(s => normSeq(seqText(s) || s.label))); return questions().filter(q => !q.reponse && set.has(normSeq(q.seq))).concat(colQs(L || [])); };
   W.qOuvertes = L => qOuvertesDe(L).length;
-  W.needQ = function (seqs) {
-    const qs = qOuvertesDe(seqs);
-    return qs.length ? `<div class="needq"><h3>Questions ouvertes · ${qs.length}</h3><ul>${qs.map(q => `<li><span class="nt">${q.pour ? pourTags(q) : ''} ${esc(q.question)}</span><span class="ns">${seqLink(q.seq)}</span></li>`).join('')}</ul></div>` : '';
-  };
+  Object.assign(W, { questionsDe: qOuvertesDe, pourTags, lienSeq: seqLink });   // page décor (fiche.js)
 
   // ---------- retours du 07/12/2026 : plan de tournage (Chiffres) replié ----------
   // Le jour même (ou, à défaut, le prochain jour de tournage) est ouvert ; les jours passés et à venir sont repliés.
@@ -2117,11 +2133,6 @@
     const cle = ficheCle((d.ville ? d.ville + ' - ' : '') + (d.name || d.decor || ''));
     return { dossier: F.dossier, liste: (F.fichiers || []).filter(f => ficheCle(f.nom) === cle) };
   };
-  W.interventionHTML = function (d) {
-    const r = W.fichesDe(d); if (!r) return '';
-    return `<div class="dfiche dinter"><span class="lt">Fiche d’intervention</span>${r.liste.length ? r.liste.map(f => `<button class="btn small" type="button" data-act="webFicheInt" data-id="${esc(f.id)}">${esc(f.nom)}</button>`).join('')
-      : `<span class="hint">Aucune fiche d’intervention${r.dossier ? '' : ' (pas de dossier FICHES INTERVENTION à côté du dépouillement)'}</span>`}</div>`;
-  };
   async function ouvrirFiche(id) {
     const w = window.open('', '_blank');
     try { if (w) w.document.write('<p style="font-family:sans-serif">Chargement de la fiche d’intervention…</p>'); } catch (e) {}
@@ -2135,8 +2146,8 @@
 
   // ---------- crayon du tableau (retours du 07/12/2026 : un seul, à côté du bouton Excel) ----------
   // « Modifier une cellule » (admin, écrit tout de suite) / « Demander une modification » (contributeur, validée par un admin) :
-  // on choisit la séquence, puis la colonne.
-  const CM = { open: false, s: null, seqTxt: '', col: '', texte: '', actuel: null, busy: false, err: '' };
+  // on choisit la séquence, puis la colonne. Version 19 : un clic sur une case du tableau ouvre la même fenêtre, séquence et colonne déjà choisies (deCase).
+  const CM = { open: false, deCase: false, s: null, seqTxt: '', col: '', texte: '', actuel: null, busy: false, err: '' };
   W.cm = CM;
   // version 19 : à côté du titre « Dépouillement », Écrans et animations, Excel et le crayon (ordinateur), Filtres et le crayon (téléphone, où
   // Écrans et animations est dans la feuille des filtres) ; la barre du haut est la même dans tous les onglets
@@ -2147,11 +2158,13 @@
   };
   W.ecransBtn = (actif, tel) => `<button class="btn ecrbtn ${tel ? 'smonly' : 'nosm'}" type="button" data-act="ecrF" id="${tel ? 'fEcrTel' : 'fEcr'}" aria-pressed="${actif}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>Écrans et animations</button>`;
   const seqsAvecLigne = () => ((W.app && W.app.seqs()) || []).filter(x => x.cells);
-  function crayonOuvrir(hash) {
-    const s = hash ? seqsAvecLigne().find(x => x.hash === hash) || null : null;
-    Object.assign(CM, { open: true, s, seqTxt: s ? seqText(s) || s.label : '', col: '', texte: '', actuel: null, busy: false, err: '' });
+  function crayonOuvrir(hash, col) {
+    const s = hash ? seqsAvecLigne().find(x => x.hash === hash) || null : null, deCase = !!(s && col);
+    Object.assign(CM, { open: true, deCase, s, seqTxt: s ? seqText(s) || s.label : '', col: deCase ? col : '', texte: deCase ? String(s.cells[col] || '') : '', actuel: null, busy: false, err: '' });
     dessinerCrayon();
+    if (deCase) setTimeout(() => { const t = document.getElementById('crTexte'); if (t && document.activeElement === t) t.setSelectionRange(t.value.length, t.value.length); }, 40);   // curseur à la fin du texte
   }
+  W.modifierCase = crayonOuvrir;
   function choisirSeq(t) {
     const v = normSeq(t), s = v ? seqsAvecLigne().find(x => normSeq(seqText(x) || x.label) === v) || null : null;
     if (s === CM.s) return;
@@ -2165,17 +2178,19 @@
     const s = CM.s, cols = modCols(), c = cols.find(x => x.key === CM.col);
     const actuel = !s || !c ? '' : CM.actuel != null ? CM.actuel : String(s.cells[c.key] || '');
     const dis = CM.busy ? ' disabled' : '', admin = estAdmin();
-    const saisie = c && estSugg(c) ? `<input id="crTexte" list="sg-${esc(c.key)}" value="${esc(CM.texte)}" autocomplete="off"${dis}>${datalist(c)}` : `<textarea id="crTexte" rows="4"${dis}>${esc(CM.texte)}</textarea>`;
+    const saisie = c && estSugg(c) ? `<input id="crTexte" list="sg-${esc(c.key)}" value="${esc(CM.texte)}" autocomplete="off"${dis}>${datalist(c)}` : `<textarea id="crTexte" rows="${Math.min(12, Math.max(4, Math.ceil(CM.texte.length / 60), CM.texte.split('\n').length))}"${dis}>${esc(CM.texte)}</textarea>`;
     const lie = (vide, plus) => CM.err ? ` aria-describedby="crErr"${vide ? ' aria-invalid="true"' : ''}` : plus ? ` aria-describedby="${plus}"` : '';
-    modal(`${fenTete(admin ? 'Modifier une cellule' : 'Demander une modification', s ? `Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}` : 'Choisis la séquence et la colonne', 'webCrClose')}
-      <label class="pl"><span class="label">Séquence</span><input id="crSeq"${lie(!s, CM.seqTxt && !s ? 'crSeqKo' : '')} list="crSeqs" value="${esc(CM.seqTxt)}" placeholder="N° de séquence" autocomplete="off" inputmode="text"${dis}><datalist id="crSeqs">${seqsAvecLigne().map(x => `<option value="${esc(seqText(x) || x.label)}">${esc(x.decor || '')}</option>`).join('')}</datalist></label>
+    const choix = CM.deCase ? '' : `<label class="pl"><span class="label">Séquence</span><input id="crSeq"${lie(!s, CM.seqTxt && !s ? 'crSeqKo' : '')} list="crSeqs" value="${esc(CM.seqTxt)}" placeholder="N° de séquence" autocomplete="off" inputmode="text"${dis}><datalist id="crSeqs">${seqsAvecLigne().map(x => `<option value="${esc(seqText(x) || x.label)}">${esc(x.decor || '')}</option>`).join('')}</datalist></label>
       ${CM.seqTxt && !s ? `<p class="hint" id="crSeqKo" style="margin:0">Aucune séquence « ${esc(CM.seqTxt)} » dans le dépouillement.</p>` : ''}
-      <label class="pl"><span class="label">Colonne</span><select id="crCol"${lie(!!s && !c)}${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-      ${c && s ? `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>
+      <label class="pl"><span class="label">Colonne</span><select id="crCol"${lie(!!s && !c)}${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`;
+    const quoi = s ? `Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}` : 'Choisis la séquence et la colonne';
+    modal(`${fenTete(CM.deCase ? `${admin ? 'Modifier' : 'Demander une modification'} · ${esc(c.name)}` : admin ? 'Modifier une cellule' : 'Demander une modification', quoi, 'webCrClose')}
+      ${choix}
+      ${c && s ? `${CM.deCase && CM.actuel == null ? '' : `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>`}
       <label class="pl"><span class="label">Nouveau texte</span>${saisie}</label>${alerteHTML(c, CM.texte, 'id="crWarn"')}` : ''}
       <p class="hint">${admin ? 'Tu es administrateur : le changement est effectif immédiatement.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS et du PDT : elle ne se modifie pas.'}</p>
       ${CM.err ? `<p class="log err" id="crErr">${esc(CM.err)}</p>` : ''}
-      <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`, s ? '#crCol' : '#crSeq');
+      <div class="row wmfoot">${CM.deCase ? `<button class="btn wmgauche" type="button" data-act="webCrSeq"${dis}>Ouvrir la séquence</button>` : ''}<button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`, CM.deCase ? '#crTexte' : s ? '#crCol' : '#crSeq');
   }
   async function crayonEnvoyer() {
     const s = CM.s, c = modCols().find(x => x.key === CM.col);
@@ -3065,6 +3080,7 @@
     const a = b.dataset.act;
     if (a === 'webCrayon') { e.preventDefault(); e.stopPropagation(); crayonOuvrir(b.dataset.h); }
     else if (a === 'webCrClose') quitterFenetre();
+    else if (a === 'webCrSeq') { const h = CM.s.hash; quitterFenetre(() => { location.hash = h; }); }
     else if (a === 'webCrEnvoyer') crayonEnvoyer();
     else if (a === 'webEmSave') emailsEnregistrer();
     else if (a === 'webEmCancel') { EM.form = null; rerender(); }

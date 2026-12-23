@@ -1052,7 +1052,7 @@ async def main():
         check('libellé du conflit : « État actuel de la cellule »', 'état actuel de la cellule' in (await pg.inner_text('#pAtt')).lower())
         await pg.click('[data-act=webPValider]'); ok = await wait_text(pg, '#pAtt', r'⚠ La cellule a changé')
         check('conflit : « Valider » n’écrit rien', ok and cel('201', 'ACCESSOIRES') == 'Pied de biche (modifié dans le Sheet).' and S.soum[-1]['statut'] == 'en attente')
-        await pg.fill('[data-pedit]', 'Pied de biche (modifié dans le Sheet), lampe torche.')
+        await pg.click('[data-act=webPCorriger]'); await pg.fill('[data-pedit]', 'Pied de biche (modifié dans le Sheet), lampe torche.')
         await pg.click('[data-act=webPForcer]'); await pg.wait_for_timeout(100)
         check('conflit : « Valider quand même » demande confirmation', 'Confirmer' in await pg.text_content('[data-act=webPForcer]') and S.soum[-1]['statut'] == 'en attente')
         await pg.click('[data-act=webPForcer]')
@@ -1364,7 +1364,7 @@ async def main():
         check('4b · réimport (admin) : 3 propositions, une seule envoi, rien écrit dans le Sheet', ok and S.calls.count('importer') == 1 and len(S.soum) == 3 and cel('202', 'ACCESSOIRES') == 'Thermos.' and S.ligne('311 BIS') > 0, S.soum[:1])
         await pg.goto(base + '#propositions'); ok = await wait_text(pg, '#pAtt', r'(?i)Import de fichier')
         t = await pg.inner_text('#pAtt')
-        check('4b · Propositions : import regroupé, « Tout valider », « Tout refuser », versions Téléchargée / Importée / Actuelle', ok and await pg.locator('.pimport [data-act=webPLot]').count() == 2 and all(x in t.lower() for x in ['téléchargée', 'importée', 'actuelle dans le dépouillement']), t[:500])
+        check('4b · Propositions : import regroupé, « Tout valider », « Tout refuser », l’avant et l’après à la suite', ok and await pg.locator('.pimport [data-act=webPLot]').count() == 2 and any('Thermos.' in x and 'Thermos rouge.' in x for x in await pg.locator('.pimport .pdiff').all_inner_texts()), t[:500])
         b1 = '.pimport [data-act=webPLot][data-decision=valider]'
         await pg.click(b1); await pg.wait_for_timeout(100)
         check('4b · Tout valider : demande confirmation', 'confirmer' in (await pg.text_content(b1)).lower() and S.calls.count('deciderLot') == 0)

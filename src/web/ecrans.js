@@ -76,6 +76,16 @@ document.addEventListener('click', e => {
   else if (e.detail < 2) ecartPrendre(b);   // le deuxième clic d'un double clic tomberait sur la ligne suivante, remontée entre-temps
 });
 
+// ---------- tableau : un clic sur le numéro ouvre la séquence, un clic sur une case la modifie (version 19) ----------
+// Une case qu'on ne peut pas modifier (date de tournage, séquence sans ligne) ouvre la séquence, comme avant. Un texte qu'on vient de
+// sélectionner pour le copier n'ouvre rien.
+const caseModifiable = c => !!S.snap.dep && window.__web.peutCol(c);
+function ligneCliquee(e, tr) {
+  if (e.target.closest('a') || String(getSelection())) return;
+  const td = e.target.closest('td'), s = S.byId[tr.dataset.h], col = td && tr.closest('table').tHead.rows[0].cells[td.cellIndex].dataset.col;
+  if (col && s && s.cells) window.__web.modifierCase(s.hash, col); else go(tr.dataset.h);
+}
+
 // ---------- comparer avec une photo du dépouillement : colonnes reconnues par leur nom ----------
 // Une colonne déplacée ou ajoutée depuis la photo ne fait plus croire que toutes les séquences ont changé.
 const nomColonne = c => P.fold(c.name).replace(/\s+/g, ' ').trim();
