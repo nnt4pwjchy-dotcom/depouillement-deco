@@ -675,7 +675,9 @@ async def main():
                 t = re.sub(r'([a-zéû]{3})\. (\d\d)/(\d\d)(?:/\d+)?', lambda m: f"{m.group(1)}. {'1er' if m.group(2) == '01' else int(m.group(2))} {MOIS[int(m.group(3)) - 1]}", t)
             t = re.sub(r'Légende.*?apparaît', '', t)
             # version 17 (écarts voulus) : bouton « Écrans et animations », pas de « Affichage : compact », retour « ‹ Projet » dans Chiffres
-            t = re.sub(r'(?m)^\s*(Affichage : \w+|Écrans et animations)\s*$', '', re.sub(r'Filtres(Affichage : \w+)?', '', t))
+            t = re.sub(r'(?m)^\s*Affichage : \w+\s*$', '', re.sub(r'Filtres(Affichage : \w+)?', '', t)).replace('Écrans et animations', '')
+            # version 19 (écarts voulus) : plus de vue « Décors et sous-décors » ni de « Tout déplier »
+            t = re.sub(r'Décors et sous-décors(?=Par épisode)|Tout déplier', '', t)
             return '\n'.join(l.strip() for l in t.split('\n') if l.strip() and 'Tous les lieux' not in l)
         for k in list(web):
             if k != 'sub': web[k] = ret4(web[k])
@@ -1286,7 +1288,7 @@ async def main():
         check('4b · Mes e-mails : choix enregistré par le script', ok and S.prefs['admin@test.fr'] == {'recap': False, 'alertes': 'concerne', 'heure': 8, 'decors': [], 'defaut': False}, S.prefs)
         # crayon du tableau : l'admin écrit directement (espaces nettoyés), sans quitter le tableau
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
-        check('retours 4 · tableau : un seul crayon, à côté d’Excel (v14 : dans la barre fixe en haut)', await pg.locator('table.dep .tabpen').count() == 0 and await pg.locator('#webHBtns #crOpen').count() == 1 and await pg.locator('#webHBtns #xlLien').count() == 1)
+        check('retours 4 · tableau : un seul crayon, à côté d’Excel (v19 : à côté du titre)', await pg.locator('table.dep .tabpen').count() == 0 and await pg.locator('.tabpen').count() == 1 and await pg.locator('.view-title #xlLien + #crOpen').count() == 1)
         t = await pg.inner_text('#main')
         check('retours 4 · tableau : ni « 13 / 13 séquences » ni « Colonnes vides masquées »', '13 / 13' not in t and 'masquées' not in t.lower())
         await pg.click('#crOpen'); await pg.wait_for_timeout(150)
@@ -1422,17 +1424,27 @@ async def main():
         ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1200)
-        # barre fixe en haut (ordinateur) : recherche, crayon, Excel, Drive
+        # barre fixe en haut (ordinateur) : recherche, épisode et Drive, la même dans tous les onglets (v19) ; Écrans, Excel et crayon à côté du titre
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
-        check('v14 · barre du haut (Dépouillement) : recherche, crayon, Excel et Drive', await pg.locator('header.top .searchbar #q').count() == 1 and await pg.locator('header.top #webHBtns #crOpen').is_visible()
-              and await pg.locator('header.top #webHBtns #xlLien').is_visible() and await pg.locator('header.top #driveBtn').is_visible() and not await pg.locator('.view-title .vtbtns').first.is_visible())
+        BARRE = "[...document.querySelectorAll('header.top .searchbar .searchbox, header.top .searchbar select, header.top .searchbar .btn')].map(e => { const b = e.getBoundingClientRect(); return [e.id || e.className, Math.round(b.left), Math.round(b.width)]; })"
+        barres = {}
+        for v in ('sequences', 'decors', 'questions', 'fds', 'projet'):
+            await pg.goto(base + '#' + v); await pg.wait_for_timeout(200); barres[v] = await pg.evaluate(BARRE)
+        check('v19 · barre du haut : recherche, épisode et Drive, à la même place dans tous les onglets', [x[0] for x in barres['sequences']] == ['searchbox', 'epSel', 'driveBtn'] and all(x == barres['sequences'] for x in barres.values()), barres)
+        await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
+        BTN = "['#main .vtfixe h1', '#fEcr', '#xlLien', '#crOpen', 'table.dep th'].map(s => { const b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.bottom)]; })"
+        l = await pg.evaluate(BTN)
+        check('v19 · Écrans et animations, Excel et Modifier à côté du titre « Dépouillement »', l[0][0] < l[1][0] < l[2][0] < l[3][0] and all(x[1] < l[0][2] and x[2] > l[0][1] for x in l[1:4]) and not await pg.locator('.view-title [data-act=sheet]').is_visible(), l)
         cr = await pg.evaluate("(() => { const s = getComputedStyle(document.getElementById('crOpen')); return [s.backgroundColor, s.color]; })()")
-        check('v17 · crayon de la barre du haut : carré bleu, comme les autres boutons Modifier', cr == ['rgb(31, 79, 216)', 'rgb(255, 255, 255)'], cr)
-        await pg.evaluate('window.scrollTo(0, 1500)'); await pg.wait_for_timeout(200)
-        top = await pg.evaluate("[document.querySelector('header.top').getBoundingClientRect().top, document.getElementById('crOpen').getBoundingClientRect().top, window.scrollY]")
-        check('v14 · au défilement, recherche et Modifier restent en haut', top[2] > 60 and abs(top[0]) < 2 and 0 <= top[1] < 140, top)
+        check('v17 · crayon : carré bleu, comme les autres boutons Modifier', cr == ['rgb(31, 79, 216)', 'rgb(255, 255, 255)'], cr)
+        await pg.evaluate("document.querySelector('.tablewrap.big').scrollTop = 5000; window.scrollTo(0, 5000)"); await pg.wait_for_timeout(200)
+        bas = await pg.evaluate(BTN), await pg.evaluate("[document.querySelector('.tablewrap.big').scrollTop, window.scrollY, document.documentElement.scrollHeight - innerHeight]")
+        check('v19 · en bas du tableau : boutons, titre et titres de colonnes toujours en vue, la page ne défile pas', bas[0] == l and bas[1][0] > 60 and bas[1][1:] == [0, 0], bas)
+        await pg.set_viewport_size({'width': 1280, 'height': 460}); await pg.evaluate('window.scrollTo(0, 5000)'); await pg.wait_for_timeout(200)
+        haut = await pg.evaluate("[window.scrollY, document.querySelector('header.top').getBoundingClientRect().bottom]"); bas = await pg.evaluate(BTN)
+        check('v19 · fenêtre basse : la page défile, le titre et ses boutons restent sous la barre du haut', haut[0] > 60 and all(haut[1] <= x[1] < haut[1] + 60 for x in bas[:4]), (haut, bas))
+        await pg.set_viewport_size({'width': 1280, 'height': 900})
         await pg.goto(base + '#decors'); await pg.wait_for_timeout(250)
-        check('v14 · hors Dépouillement : pas de crayon ni Excel dans la barre, Drive gardé', await pg.locator('#webHBtns #crOpen').count() == 0 and await pg.locator('#driveBtn').is_visible())
         await pg.click('#driveBtn'); await pg.wait_for_timeout(150)
         lk = await pg.evaluate("[...document.querySelectorAll('#driveMenu a')].map(a => [a.textContent.replace('↗', '').trim(), a.getAttribute('href'), a.target])")
         check('v14 · Drive ▾ : dossier du projet puis ses dossiers racine, ouverts dans Drive', [x[0] for x in lk] == ['TEST projet', 'DECORS', 'FDS', 'SCENARIOS'] and lk[1][1] == 'https://drive.test/f/DECORS' and all(x[2] == '_blank' for x in lk), lk)
@@ -1681,10 +1693,12 @@ async def main():
         check('retours 4 · Écrans : plus de mention « Lecture seule… »', 'lecture seule' not in (await pg.inner_text('#main')).lower())
         await pg.goto(base + '#recherche'); await pg.wait_for_timeout(250)
         check('retours 4 · Recherche : plus de texte d’aide', 'tape un numéro' not in (await pg.inner_text('#main')).lower())
-        # Décors : région en liste déroulante à côté des lieux, « Tout déplier » sur la même ligne, légende en bas
+        # Décors : région en liste déroulante à côté des lieux, légende en bas ; v19 : deux vues, plus de « Tout déplier »
         await pg.goto(base + '#decors'); await pg.wait_for_timeout(300)
-        same = await pg.evaluate("(() => { const a = document.getElementById('decRegSel'), b = document.getElementById('decLieuSel'), c = document.querySelector('#main [data-act=openAll]'); if (!a || !b || !c) return null; const t = e => Math.round(e.getBoundingClientRect().top); return Math.abs(t(a) - t(b)) < 12 && Math.abs(t(c) - t(b)) < 12; })()")
-        check('retours 4 · Décors : régions et lieux en listes déroulantes, « Tout déplier » sur la même ligne', same is True, same)
+        same = await pg.evaluate("(() => { const a = document.getElementById('decRegSel'), b = document.getElementById('decLieuSel'); if (!a || !b) return null; const t = e => Math.round(e.getBoundingClientRect().top); return Math.abs(t(a) - t(b)) < 12; })()")
+        check('retours 4 · Décors : régions et lieux en listes déroulantes, sur la même ligne', same is True, same)
+        vues = await pg.locator('[data-act=decMode]').all_inner_texts(); await pg.locator('.drow2 summary').first.click()
+        check('v19 · Décors : « Par lieu » et « Par épisode » seulement, chaque décor se déplie un par un', [v.lower() for v in vues] == ['par lieu', 'par épisode'] and await pg.locator('.drow2[open]').count() == 1 and 'tout déplier' not in (await pg.inner_text('#main')).lower(), vues)
         check('retours 4 · Décors : légende en bas de la page', await pg.evaluate("(() => { const m = document.getElementById('main'); const l = m.querySelector('.dlegend'); return !!l && !l.nextElementSibling; })()"))
         # une colonne RÉGION vide compte comme absente
         dep = S.tabs['DEPOUILLEMENT']; ir = dep[0].index('REGION'); sauve = [r[ir] for r in dep]

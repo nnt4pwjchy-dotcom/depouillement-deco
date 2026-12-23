@@ -2081,12 +2081,14 @@
   // on choisit la séquence, puis la colonne.
   const CM = { open: false, s: null, seqTxt: '', col: '', texte: '', actuel: null, busy: false, err: '' };
   W.cm = CM;
-  // version 14 : le crayon et Excel sont dans la barre fixe en haut (ordinateur) ; sur téléphone, sur la ligne du titre (sans id)
-  W.crayonTab = function (sansId) {
+  // version 19 : à côté du titre « Dépouillement », Écrans et animations, Excel et le crayon (ordinateur), Filtres et le crayon (téléphone, où
+  // Écrans et animations est dans la feuille des filtres) ; la barre du haut est la même dans tous les onglets
+  W.crayonTab = function () {
     if (!dep() || !modCols().length) return '';
     const lab = estAdmin() ? 'Modifier une cellule' : 'Demander une modification';
-    return `<button class="btn modbtn tabpen" type="button" data-act="webCrayon"${sansId ? '' : ' id="crOpen"'} aria-label="${esc(lab)}" title="${esc(lab)}">${crayon}</button>`;
+    return `<button class="btn modbtn tabpen" type="button" data-act="webCrayon" id="crOpen" aria-label="${esc(lab)}" title="${esc(lab)}">${crayon}</button>`;
   };
+  W.ecransBtn = (actif, tel) => `<button class="btn ecrbtn ${tel ? 'smonly' : 'nosm'}" type="button" data-act="ecrF" id="${tel ? 'fEcrTel' : 'fEcr'}" aria-pressed="${actif}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>Écrans et animations</button>`;
   const seqsAvecLigne = () => ((W.app && W.app.seqs()) || []).filter(x => x.cells);
   function crayonOuvrir(hash) {
     const s = hash ? seqsAvecLigne().find(x => x.hash === hash) || null : null;
@@ -2533,7 +2535,7 @@
     finally { XL.busy = false; rerenderXl(); }
   }
   const rerenderXl = () => { const A = W.app; if (A && A.view() === 'excel') quandLibre(() => A.render()); };
-  W.excelLien = () => W.payload ? '<a class="btn small xlbtn" href="#excel" id="xlLien">Excel</a>' : '';
+  W.excelLien = () => W.payload ? '<a class="btn xlbtn nosm" href="#excel" id="xlLien">Excel</a>' : '';
   // réimport d'un fichier téléchargé depuis l'app (feuille cachée APP_ORIGINE) : changements cochés, envoyés en propositions
   function reimportHTML(dis) {
     const a = XL.analyse; let h = '';
@@ -2969,10 +2971,8 @@
     let el = document.getElementById('webHBtns');
     const sb = document.querySelector('header.top .searchbar'); if (!sb) return;
     if (!el) { el = document.createElement('span'); el.id = 'webHBtns'; el.className = 'hbtns'; sb.appendChild(el); }
-    const A = W.app, v = A ? A.view() : '', dv = W.payload && W.payload.drive && W.payload.drive.dossier;
-    const drive = dv ? `<span class="hdrive"><button class="btn drivebtn" type="button" data-act="webDrive" id="driveBtn" aria-expanded="${driveOuvert}" aria-controls="driveMenu" aria-label="Dossiers Drive du projet" title="Dossiers Drive du projet">${DOSSIER}<span class="nosm">Drive ▾</span></button>${driveOuvert ? driveMenuHTML() : ''}</span>` : '';
-    const outils = v === 'sequences' && W.payload ? `<span class="nosm hseq">${W.crayonTab()}${W.excelLien()}</span>` : '';
-    const html = outils + drive;
+    const dv = W.payload && W.payload.drive && W.payload.drive.dossier;
+    const html = dv ? `<span class="hdrive"><button class="btn drivebtn" type="button" data-act="webDrive" id="driveBtn" aria-expanded="${driveOuvert}" aria-controls="driveMenu" aria-label="Dossiers Drive du projet" title="Dossiers Drive du projet">${DOSSIER}<span class="nosm">Drive ▾</span></button>${driveOuvert ? driveMenuHTML() : ''}</span>` : '';
     if (majBarre.html !== html) { const tenu = tenir(el); el.innerHTML = majBarre.html = html; if (tenu) tenu(); }
     document.body.classList.toggle('drive-open', driveOuvert);
     // version 17 : texte d'aide court sur téléphone (il était coupé)

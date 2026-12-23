@@ -65,10 +65,10 @@ rep("  const nCols = shown.length + 1 + (S.snap.scen ? 1 : 0);", "  const nCols 
 rep("}).join('')}${S.snap.scen ? `<td class=\"num\">${s.scene ? esc(eighthsLabel(s.scene.eighths)) : '—'}</td>` : ''}</tr>`;", "}).join('')}</tr>`;")
 rep("  h += `<tr class=\"end\"><td colspan=\"${shown.length + 1 + (S.snap.scen ? 1 : 0)}\">", "  h += `<tr class=\"end\"><td colspan=\"${shown.length + 1}\">")
 rep(", { key: '_c', name: 'Personnages (estimé)' }];", "];")
-rep("  const pg = !!(S.snap && S.snap.scen);", "  const pg = false;")
 # jalon 4b : crayon du tableau (« Demander une modification » ; admin : écrit directement) et lien Excel
 # retours du 07/12/2026 : un seul crayon, à côté du bouton Excel, sur la ligne du titre ; plus de « N / N séquences » ni de « Colonnes vides masquées »
-rep("<h1>Dépouillement</h1><span class=\"hint num\">${S.ep !== '' ? esc(epName(+S.ep)) + ' · ' : ''}${rows.length} / ${S.seqs.length} séquences</span></div>", "<h1>Dépouillement</h1><span class=\"vtbtns smonly\"><button class=\"btn${af.length ? ' on' : ''}\" type=\"button\" data-act=\"sheet\" data-val=\"table\">Filtres${af.length ? ' · ' + af.length : ''}</button>${window.__web.crayonTab(true)}</span></div>")
+# (version 19 : avec « Écrans et animations », et cette ligne reste visible quand la page défile)
+rep("<div class=\"view-title\"><h1>Dépouillement</h1><span class=\"hint num\">${S.ep !== '' ? esc(epName(+S.ep)) + ' · ' : ''}${rows.length} / ${S.seqs.length} séquences</span></div>", "<div class=\"view-title vtfixe\"><h1>Dépouillement</h1><span class=\"vtbtns\"><button class=\"btn smonly${af.length ? ' on' : ''}\" type=\"button\" data-act=\"sheet\" data-val=\"table\">Filtres${af.length ? ' · ' + af.length : ''}</button>${aEcr ? window.__web.ecransBtn(ecrOn) : ''}${window.__web.excelLien()}${window.__web.crayonTab()}</span></div>")
 rep("      ${emptyNames.length ? `<span class=\"hint nosm\">Colonnes vides masquées : ${emptyNames.map(esc).join(', ')}</span>` : ''}\n", "")
 # jalon 4b : questions comptées = onglet QUESTIONS seulement (colonnes du tableau visibles, non comptées)
 rep("(onglet PARAMETRES du Sheet, ou colonne ÉPISODE)", "(onglet PARAMETRES du dépouillement, ou colonne ÉPISODE)")   # 4b : « Sheet » → « dépouillement »
@@ -86,22 +86,37 @@ rep("<p>Tape un numéro de séquence (Entrée pour l’ouvrir directement), un d
 # une colonne RÉGION ou LIEU entièrement vide compte comme absente (filtres et regroupements disparaissent)
 rep("const hasRegion = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.region);", "const hasRegion = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.region) && (S.all || []).some(s => s.region);")
 rep("const hasVille = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.ville);", "const hasVille = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.ville) && (S.all || []).some(s => s.ville);")
-# Décors : région en menu déroulant à côté de « Tous les lieux », « Tout déplier » sur la même ligne, légende en bas de page
+# Décors : région en menu déroulant à côté de « Tous les lieux », légende en bas de page
 rep("      ${lieuMenu ? `<select class=\"sel nosm\" id=\"decLieuSel\" aria-label=\"Filtrer par lieu\"><option value=\"\">Tous les lieux</option>${vs.map(v => `<option value=\"${esc(lieuVal(v))}\" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}</div>",
-    "      ${rs.length > 1 ? `<select class=\"sel nosm\" id=\"decRegSel\" aria-label=\"Filtrer par région\"><option value=\"\">Toutes les régions</option>${rs.map(g => `<option value=\"${esc(regionVal(g))}\" ${S.decRegion === regionVal(g) ? 'selected' : ''}>${esc(g.name)} · ${g.n} séq.</option>`).join('')}</select>` : ''}${hasVille() && vs.length > 1 ? `<select class=\"sel nosm\" id=\"decLieuSel\" aria-label=\"Filtrer par lieu\"><option value=\"\">Tous les lieux</option>${vs.map(v => `<option value=\"${esc(lieuVal(v))}\" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}${mode === 'ville' && hasVille() ? `<button class=\"btn small nosm\" type=\"button\" data-act=\"openAll\" data-val=\"${S.openAll ? '' : '1'}\">${S.openAll ? 'Tout replier' : 'Tout déplier'}</button>` : ''}</div>")
+    "      ${rs.length > 1 ? `<select class=\"sel nosm\" id=\"decRegSel\" aria-label=\"Filtrer par région\"><option value=\"\">Toutes les régions</option>${rs.map(g => `<option value=\"${esc(regionVal(g))}\" ${S.decRegion === regionVal(g) ? 'selected' : ''}>${esc(g.name)} · ${g.n} séq.</option>`).join('')}</select>` : ''}${hasVille() && vs.length > 1 ? `<select class=\"sel nosm\" id=\"decLieuSel\" aria-label=\"Filtrer par lieu\"><option value=\"\">Tous les lieux</option>${vs.map(v => `<option value=\"${esc(lieuVal(v))}\" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}</div>")
 rep("    ${rs.length > 1 ? `<div class=\"vjump rjump\" role=\"group\"", "    ${rs.length > 1 ? `<div class=\"vjump rjump smonly\" role=\"group\"")
 rep("    ${hasVille() && vs.length > 1 && !lieuMenu ? `<div class=\"vjump\" role=\"group\"", "    ${hasVille() && vs.length > 1 && !lieuMenu ? `<div class=\"vjump smonly\" role=\"group\"")
 rep("    ${mode !== 'ep' ? decLegend(mode) : ''}`;", "`;\n  S.decLeg = mode !== 'ep' ? decLegend(mode) : '';")
-rep("  const tools = mode === 'ville' && hasVille() ? `<div class=\"dtools\">", "  const tools = mode === 'ville' && hasVille() ? `<div class=\"dtools smonly\">")
 rep("function viewDecors() {", "function viewDecors() { S.decLeg = ''; const h = viewDecors0(); return h + (S.decLeg || ''); }\nfunction viewDecors0() {")
 rep("    if (e.target.id === 'decLieuSel' || e.target.id === 'decLieuSel2') { S.decLieu = e.target.value; render(); }", "    if (e.target.id === 'decRegSel') { S.decRegion = e.target.value; S.decLieu = ''; render(); }\n    if (e.target.id === 'decLieuSel' || e.target.id === 'decLieuSel2') { S.decLieu = e.target.value; render(); }")
 # Chiffres : plan de tournage replié (jour même ou prochain jour ouvert ; jours passés et à venir repliés)
 rep("      <div class=\"plan\">${tgs.map(g => `<div class=\"pday\">", "      ${window.__web.planJours(tgs, g => `<div class=\"pday\">")
 rep("<span class=\"seqs\">${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`).join('')}</div>", "<span class=\"seqs\">${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`)}")
 
+# version 19 : Décors garde deux vues, « Par lieu » et « Par épisode ». « Décors et sous-décors » disait la même chose que « Par lieu », et
+# « Tout déplier » est retiré : chaque décor se déplie un par un. Une seule vue possible (projet sans épisode) : pas de bouton.
+rep("['liste', 'Décors et sous-décors'], ", "")
+rep("  // téléphone : pas de tableau « Décors et sous-décors » (illisible en 390 px)\n", "")
+rep("  if (mob && mode === 'liste') mode = 'ville';\n", "")
+rep("  if (mode === 'liste') return head + decorTable();\n", "")
+i = src.index("// toutes les villes, décors et sous-décors dans un seul tableau\n"); src = src[:i] + src[src.index("// décors et sous-décors (lignes) x épisodes (colonnes)", i):]
+rep("<div class=\"seg\" role=\"group\" aria-label=\"Présentation\">${modes.map(([v, l]) => `<button data-act=\"decMode\" data-val=\"${v}\" aria-pressed=\"${mode === v}\"${v === 'liste' ? ' class=\"nosm\"' : ''}>${l}</button>`).join('')}</div>",
+    "${modes.length > 1 ? `<div class=\"seg\" role=\"group\" aria-label=\"Présentation\">${modes.map(([v, l]) => `<button data-act=\"decMode\" data-val=\"${v}\" aria-pressed=\"${mode === v}\">${l}</button>`).join('')}</div>` : ''}")
+rep("${mode === 'liste'\n    ? fx.map(([k, l]) => `<span><a class=\"seqlink ${k}\" tabindex=\"-1\">12</a>${l}</span>`).join('') + '<span>numéro de séquence, couleur de l’effet</span>'\n    : fx.map(", "${fx.map(")
+rep("<details class=\"drow2\"${S.openAll ? ' open' : ''}>", "<details class=\"drow2\">")
+rep("  if (mode === 'ville' && hasVille()) S.openAll = !!S.openAll;\n", "")
+i = src.index("  const tools = mode === 'ville' && hasVille() ?"); src = src[:i] + src[src.index("\n", i) + 1:]
+rep("  return head + tools + scope.map(", "  return head + scope.map(")
+rep("    else if (act === 'openAll') { S.openAll = !!b.dataset.val; render(); }\n", "")
+
 # ---------- version 14 ----------
 # Excel (télécharger, importer un tableau) rangé sous l'onglet Dépouillement (plus dans Projet ni Plus) ; barre fixe en haut :
-# recherche, crayon et Excel (vue Dépouillement, ordinateur), bouton Drive (dossiers racine du projet) ; web.js : majBarre()
+# recherche et bouton Drive (dossiers racine du projet) ; web.js : majBarre()
 rep("function render() {", "function render() { render0(); if (window.__web && window.__web.apresRendu) window.__web.apresRendu(); }\nfunction render0() {")
 
 # ---------- version 17 : simplification (maquettes validées le 22/12/2026) ----------
@@ -131,7 +146,7 @@ rep("  $('#qclear').addEventListener('click',", "  q.addEventListener('focus', (
 rep("  const tgs = r.tournage ? tourGroups() : [];\n  if (S.tourFilter === '_none')", "  const ec = ecrCols(), aEcr = !!(ec.tel || ec.anim), ecrOn = aEcr && !!S.ecrOn, ecrKeys = [ec.anim, ec.tel].filter(Boolean);\n  if (ecrOn) rows = rows.filter(s => s.cells && ecrKeys.some(k => String(s.cells[k] || '').trim()));\n  const tgs = r.tournage ? tourGroups() : [];\n  if (S.tourFilter === '_none')")
 rep("  const shown = cols.length ? cols.filter(c => !hide.has(c.key) && used.has(c.key))", "  const shown = ecrOn ? [r.effet, r.ville, r.decor, r.sousDecor, ...ecrKeys].map(k => cols.find(c => c.key === k)).filter(c => c && used.has(c.key)) : cols.length ? cols.filter(c => !hide.has(c.key) && used.has(c.key))")
 rep("  const afBar = af.length ?", "  if (ecrOn) af.push('Écrans et animations');\n  const afBar = af.length ?")
-rep("    ${sheetFoot('Voir ' + rows.length", "      ${aEcr ? `<button class=\"btn ecrbtn\" type=\"button\" data-act=\"ecrF\" id=\"fEcr\" aria-pressed=\"${ecrOn}\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" aria-hidden=\"true\"><rect x=\"7\" y=\"2.5\" width=\"10\" height=\"19\" rx=\"2\"/><path d=\"M11 18.5h2\"/></svg>Écrans et animations</button>` : ''}\n    ${sheetFoot('Voir ' + rows.length")
+rep("    ${sheetFoot('Voir ' + rows.length", "      ${aEcr ? window.__web.ecransBtn(ecrOn, true) : ''}\n    ${sheetFoot('Voir ' + rows.length")
 rep("${stripHTML(s)}${s.cells && act && s.cells[act] ?", "${stripHTML(s)}${ecrOn ? `<div class=\"hits ecrhits\">${ecrKeys.filter(k => String(s.cells[k] || '').trim()).map(k => `<div class=\"hit\"><span class=\"k\">${esc(k === ec.tel ? ec.telName : ec.animName)}</span><span class=\"v\">${esc(s.cells[k])}</span></div>`).join('')}</div>` : s.cells && act && s.cells[act] ?")
 rep("    else if (act === 'clearFilters') {", "    else if (act === 'ecrF') { S.ecrOn = !S.ecrOn; render(); }\n    else if (act === 'clearFilters') { S.ecrOn = false;")
 rep("    else if (act === 'mcell') {", "    else if (act === 'mcell') { S.ecrOn = false;")
@@ -263,7 +278,6 @@ rep(" : ${d.eff[k]}\"></i>`).join('')}</span></span>", " : ${d.eff[k]}\"></i>`).
 rep("      <b class=\"dc num\">${d.seqs.length}</b>\n", "      <b class=\"dc num\">${d.seqs.length}<span class=\"sr\"> séquence${d.seqs.length > 1 ? 's' : ''}</span></b>\n")
 rep("<span class=\"deps\">${eps.map(", "<span class=\"deps\"><span class=\"sr\">Épisodes </span>${eps.map(")
 rep("<span class=\"pips\" aria-label=", "<span class=\"pips\" role=\"img\" aria-label=")
-rep("<a class=\"seqlink ${k}\" tabindex=\"-1\">12</a>", "<span class=\"seqlink ${k}\" aria-hidden=\"true\">12</span>")
 
 # tailles de texte : la règle « 12 px » du téléphone laisse la place à celles de web.css (12,5 px au moins, aides à 13,5)
 rep('''  /* texte : 12 px minimum */
