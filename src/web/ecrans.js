@@ -28,6 +28,54 @@ function useFdsAddress(key, addr) {
   saveDecorRecord(key, { _decor: d.name, _ville: d.ville || '', adresse: addr });
 }
 
+// ---------- écart avec le scénario : la valeur du scénario, d'un clic (version 19) ----------
+// Mots de la case EFFET, tels que parseEffet() les lit (src/app/js/02-metier.js). Seul celui qui contredit le scénario est remplacé, dans la même
+// casse : « EXT. / NUIT » devient « INT. / NUIT », « Ext jour » devient « Int jour », « J » devient « N ».
+const MOTS_EFFET = { 'INT/EXT': /\b(?:int\s*\.?\s*\/\s*ext|ext\s*\.?\s*\/\s*int)\b/i, INT: /\bint\b/i, EXT: /\bext\b/i,
+  NUIT: /\bnuit\b|\bn\b/i, JOUR: /\bjour(?:n[ée]e)?|\bj\b|\bmatin(?:[ée]e)?|\bapr[èe]s[\s-]*midi\b|\bmidi\b/i, SOIR: /\bsoir(?:[ée]e)?|\bcr[ée]pusc[a-z]*/i, AUBE: /\baube\b/i };
+// x : un écart de la séquence, { k: 'INT/EXT' ou 'JOUR/NUIT', dep, scen }. Rend le nouveau texte, ou '' si la case dit autre chose encore (« JOUR / NUIT ») :
+// la remplacer demanderait de deviner, elle se corrige alors avec le crayon
+function effetAvec(texte, x) {
+  texte = String(texte || '');
+  const quoi = x.k === 'INT/EXT' ? 'ie' : 'mo', autre = quoi === 'ie' ? 'mo' : 'ie', m = MOTS_EFFET[x.dep] && MOTS_EFFET[x.dep].exec(texte);
+  if (!m) return '';
+  const mot = m[0], avant = texte.slice(0, m.index), apres = texte.slice(m.index + mot.length), v = mot.length === 1 ? x.scen[0] : x.scen;
+  const neuf = avant + (mot === mot.toUpperCase() ? v : mot === mot.toLowerCase() ? v.toLowerCase() : v.replace(/[^/]+/g, w => w[0] + w.slice(1).toLowerCase())) + apres;
+  return !parseEffet(avant + ' ' + apres)[quoi] && parseEffet(neuf)[quoi] === x.scen && parseEffet(neuf)[autre] === parseEffet(texte)[autre] ? neuf : '';
+}
+window.__web.effetAvec = effetAvec;
+const colEffet = () => depCols().find(c => c.key === roles().effet);
+function ecartBtn(s, x) {
+  const W = window.__web, c = s.cells && colEffet(), admin = W.peut('valider');
+  if (!c || !W.peutCol(c) || !effetAvec(s.cells[c.key], x)) return '';
+  return !admin && W.caseEnAttente(s, c) || `<button class="btn small ecbtn" type="button" data-act="ecPrendre" data-h="${s.hash}" data-k="${x.k}" aria-label="${esc(`${admin ? 'Mettre' : 'Demander'} ${x.scen} à la place de ${x.dep}, séquence ${s.label}`)}">${admin ? 'Mettre' : 'Demander'} ${esc(x.scen)}</button>`;
+}
+// dans le tableau, la pastille ⚠ ouvre une petite fenêtre avec le même bouton
+function ecartTableau(s) {
+  if (!s.ecart.some(x => ecartBtn(s, x))) return ecartBadge(s);
+  return `<button class="ecart" type="button" data-act="ecOuvrir" data-h="${s.hash}" aria-haspopup="dialog" title="${esc('Écart avec le scénario · ' + ecartText(s))}">⚠<span class="sr"> écart avec le scénario, séquence ${esc(s.label)}</span></button>`;
+}
+const ecartPhrase = (s, x) => `<span>${esc(x.k)} : le dépouillement indique <b>${esc(x.dep)}</b>, le scénario <b>${esc(x.scen)}</b>.</span>${ecartBtn(s, x)}`;
+function ecartFenetre(s) {
+  const F = window.__web.fenetre;
+  F.ouvrir(`${F.tete('Écart avec le scénario', `Séq. ${esc(s.label)}${s.decor ? ' · ' + esc(s.decor) : ''}`, 'ecFermer')}<ul class="ecl" data-h="${s.hash}">${s.ecart.map(x => `<li>${ecartPhrase(s, x)}</li>`).join('')}</ul>
+    <div class="row wmfoot"><a class="btn" href="#${s.hash}" data-act="ecFermer">Ouvrir la séquence</a></div>`, '[data-act=ecPrendre]');
+}
+async function ecartPrendre(b) {
+  const W = window.__web, s = S.byId[b.dataset.h], x = s && s.ecart.find(e => e.k === b.dataset.k), c = colEffet(), fenetre = !!b.closest('.ecl');
+  if (!x || !c) return;
+  const fait = await W.ecrireCase(s, c, effetAvec(s.cells[c.key], x), `✓ <b>${esc(x.scen)} à la place de ${esc(x.dep)}</b> · Séq. ${esc(s.label)} · noté dans l’historique`);
+  render(); if (!fait || !fenetre || !document.querySelector(`.ecl[data-h="${s.hash}"]`)) return;
+  const s2 = S.byId[s.hash]; if (s2 && s2.ecart.length && W.peut('valider')) return ecartFenetre(s2);
+  W.fenetre.fermer(); const l = document.querySelector(`#row-${s.hash} .rowl`); if (l) setTimeout(() => l.focus({ preventScroll: true }), 0);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act="ecPrendre"],[data-act="ecOuvrir"],[data-act="ecFermer"]'); if (!b) return;
+  if (b.dataset.act === 'ecFermer') window.__web.fenetre.fermer(b.tagName === 'A');
+  else if (b.dataset.act === 'ecOuvrir') { const s = S.byId[b.dataset.h]; if (s) ecartFenetre(s); }
+  else if (e.detail < 2) ecartPrendre(b);   // le deuxième clic d'un double clic tomberait sur la ligne suivante, remontée entre-temps
+});
+
 // ---------- comparer avec une photo du dépouillement : colonnes reconnues par leur nom ----------
 // Une colonne déplacée ou ajoutée depuis la photo ne fait plus croire que toutes les séquences ont changé.
 const nomColonne = c => P.fold(c.name).replace(/\s+/g, ' ').trim();

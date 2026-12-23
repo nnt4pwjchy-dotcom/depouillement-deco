@@ -152,10 +152,19 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
 .pversion input { width: 110px; }
 
 /* ---------- page séquence et page décor ---------- */
-.deppanel dl.fields dd.tourdd { white-space: normal; }
+.deppanel dl.fields dd.tourdd { white-space: normal; container-type: inline-size; }
+.deppanel dl.fields dt.tourdt { padding-top: 10px; }
 .tourl { margin: 0; padding: 0; list-style: none; }
-.tourl li + li { margin-top: 4px; }
-.tourl .src-b { margin-left: 4px; }
+.tourl li + li { margin-top: 6px; }
+/* version 19 : ville, date et jour de tournage dans un encadré bleu comme l'étiquette PDT, d'un trait plein quand la FDS confirme le jour */
+.tourb { display: inline-block; padding: 6px 12px; border: 1px dashed var(--ink); border-radius: var(--r); background: var(--surface); font-size: 17px; font-weight: 600; line-height: 1.4; }
+.tourb.fds { border-style: solid; }
+.tourb b { color: var(--ink); }
+.tourb .src-b { margin-left: 6px; }
+.tourb.pdt .src-b { padding: 0; border: 0; background: none; font-size: 14px; }
+.tourl .hint { margin-left: 6px; }
+/* place étroite (téléphone) : la ville sur sa ligne, la date dessous */
+@container (max-width: 300px) { .tourb b { display: block; } .tourb .sep { display: none; } }
 .tourl b, .tdjours b { font-weight: 600; }
 .tdh { margin: 22px 0 6px; font-family: var(--f-cond); font-weight: 800; font-size: 18px; letter-spacing: .05em; text-transform: uppercase; }
 .tdjours { margin: 0; padding: 0; list-style: none; font-size: 15px; }

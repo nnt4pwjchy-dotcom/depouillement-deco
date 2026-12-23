@@ -119,8 +119,12 @@ async def plan_de_travail(g):
     check('Tournage par décor : premier jour du GARAGE', '14 janv' in garage and 'GRENOBLE' in garage, garage)
     await aller(p, 'seq-3'); t = await lire(p, '.deppanel .ctxf')
     check('page séquence : ville de tournage, jour et source', 'grenoble · ven. 15 janv. · j4 pdt' in t, t)
+    cadre = """(() => { const e = document.querySelector('.tourb'), c = getComputedStyle(e), b = getComputedStyle(e.querySelector('.src-b')); return [e.innerText.replace(/\\s+/g, ' '), c.borderTopStyle, c.borderTopColor === getComputedStyle(e.querySelector('b')).color, b.borderTopWidth]; })()"""
+    v = await p.evaluate(cadre)
+    check('page séquence : toute la ligne Tournage est dans un encadré bleu, comme l’étiquette PDT', v == ['GRENOBLE · ven. 15 janv. · J4 PDT', 'dashed', True, '0px'], v)
     await aller(p, 'seq-201'); t = await lire(p, '.deppanel .ctxf')
-    check('page séquence : date de la FDS, et ce que le PDT prévoyait', 'jeu. 14 janv.' in t and 'fds' in t and 'le pdt v3.0 la prévoyait ven. 15 janv.' in t, t)
+    check('page séquence : date de la FDS, et ce que le PDT prévoyait', 'jeu. 14 janv.' in t and 'fds' in t and re.search(r'le pdt v3\.0 la prévoyait ven\. 15 janv\.(?!\.)', t), t)
+    check('page séquence : trait plein quand la FDS confirme le jour', await p.evaluate("getComputedStyle(document.querySelector('.tourb')).borderTopStyle") == 'solid')
 
     # nouveau PDT : ce qui a bougé, puis il remplace le précédent
     await g.google('M.avancer(120000)'); await aller(p, 'tournage')
@@ -135,6 +139,8 @@ async def plan_de_travail(g):
 
     c = await g.ouvrir(CONTRIB, TEL); await aller(c, 'tournage'); await c.wait_for_selector('table.tj')
     check('Tournage d’un contributeur : il consulte, sans déposer', await c.locator('#pdtFile').count() == 0 and '20 janv' in await lire(c, '#main'))
+    await aller(c, 'seq-3'); lignes = (await c.locator('.tourb').inner_text()).split('\n')
+    check('page séquence au téléphone : la ville, puis la date dessous', lignes[0] == 'GRENOBLE' and re.fullmatch(r'[a-z]+\. \d+ janv\. · J\d+ PDT', lignes[1]) and len(lignes) == 2, lignes)
 
 
 # ---------- proposition d'un contributeur, validation, annulation ----------
@@ -205,6 +211,43 @@ async def episode_un(g):
     await g.google("{ const D = M.onglets.DEPOUILLEMENT, P = M.onglets.PARAMETRES; D.ecrire(D.dernR(), 1, '250'); for (const l of P.objets()) if (l.PARAMETRE === 'EPISODES') P.ecrire(l._ligne, 2, 'FILM'); }")
     await revenir(p); await p.wait_for_timeout(600); t = await lire(p, '#main')
     check('épisode 1 : jamais pour un film', 'de l’épisode 1' not in t and '« 101 » n’existe pas dans le dépouillement' in t, t)
+
+
+async def ecarts(g):
+    """version 19 : INT/EXT ou JOUR/NUIT différent du scénario : un clic met la valeur du scénario, le reste de la case EFFET ne change pas"""
+    p = await g.ouvrir(ADMIN)
+    CAS = [('EXT / NUIT', 'INT/EXT', 'EXT', 'INT', 'INT / NUIT'), ('Ext. jour', 'INT/EXT', 'EXT', 'INT', 'Int. jour'), ('INT./EXT. JOUR', 'INT/EXT', 'INT/EXT', 'EXT', 'EXT. JOUR'), ('int nuit', 'INT/EXT', 'INT', 'INT/EXT', 'int/ext nuit'),
+           ('INT / JOUR (pluie)', 'JOUR/NUIT', 'JOUR', 'NUIT', 'INT / NUIT (pluie)'), ('EXT N', 'JOUR/NUIT', 'NUIT', 'JOUR', 'EXT J'), ('INT / Après-midi', 'JOUR/NUIT', 'JOUR', 'NUIT', 'INT / Nuit'),
+           ('INT JOUR / NUIT', 'JOUR/NUIT', 'NUIT', 'JOUR', ''), ('INT JOUR, EXT NUIT', 'INT/EXT', 'INT', 'EXT', ''), ('EXT N', 'JOUR/NUIT', 'NUIT', 'SOIR', '')]
+    lus = [await p.evaluate("([t, k, dep, scen]) => window.__web.effetAvec(t, { k, dep, scen })", list(c[:4])) for c in CAS]
+    check('écart : seul le mot en cause est remplacé, dans la même casse ; rien si la case dit les deux', lus == [c[4] for c in CAS], lus)
+
+    # page séquence, administrateur : écrit tout de suite, noté à l'historique
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT, i = D.txt()[0].indexOf('EFFET') + 1; for (const l of D.objets()) if (l.SEQUENCE === '202') D.ecrire(l._ligne, i, 'EXT / JOUR'); else if (l.SEQUENCE === '1' || l.SEQUENCE === '2') D.ecrire(l._ligne, i, 'EXT / JOUR'); }")
+    await revenir(p); await p.wait_for_timeout(600); await aller(p, 'seq-202')
+    b = p.locator('.sband .ecartbox [data-act=ecPrendre]'); noms = await b.all_inner_texts()
+    ecart = await lire(p, '.sband .ecartbox')
+    check('écart : un bouton par différence, sur la page de la séquence', len(noms) == ecart.count('le dépouillement indique') and len(noms) >= 1 and all(re.match(r'mettre (int|ext|int/ext|jour|nuit)$', n.lower()) for n in noms), (noms, ecart))
+    for _ in noms: await p.locator('.sband .ecartbox [data-act=ecPrendre]').first.click(); await p.wait_for_timeout(500)
+    eff = await g.google("M.onglets.DEPOUILLEMENT.objets().find(l => l.SEQUENCE === '202').EFFET"); scen = await g.google("JSON.parse(Object.values(M.fichiers).filter(f => /^scenario-/.test(f.nom)).map(f => String(f.octets)).find(x => /\"id\":\"202\"/.test(x))).scenes.find(s => s.id === '202')")
+    check('écart : la case EFFET prend la valeur du scénario, et l’écart disparaît', eff == f"{scen['intExt']} / {scen['moment']}" and await p.locator('.sband .ecartbox').count() == 0, (eff, scen['intExt'], scen['moment']))
+    j = await g.google("M.onglets.JOURNAL.objets().filter(l => l.SEQUENCE === '202' && l.COLONNE === 'EFFET').map(l => [l.AVANT, l.APRES])")
+    check('écart : l’écriture est dans l’historique, donc annulable', len(j) == len(noms) and j[-1][1] == eff, j)
+
+    # tableau : la pastille ouvre une fenêtre avec le même bouton ; Chiffres : un bouton par ligne
+    await aller(p, 'sequences'); await p.locator('#row-seq-1 button.ecart').click(); await p.wait_for_selector('.wmodal .ecl')
+    t = await lire(p, '.wmodal'); check('écart : dans le tableau, ⚠ montre les deux valeurs et le bouton', 'séq. 1' in t and 'le dépouillement indique ext, le scénario int' in t and 'mettre int' in t and p.url.endswith('#sequences'), t)
+    await p.locator('.wmodal [data-act=ecPrendre]').click(); ok = await g.google_devient("M.onglets.DEPOUILLEMENT.objets().find(l => l.SEQUENCE === '1').EFFET === 'INT / JOUR'"); await p.wait_for_timeout(400)
+    check('écart : écrit depuis le tableau, la fenêtre se ferme', ok and await p.locator('.wmodal').count() == 0 and await p.locator('#row-seq-1 .ecart').count() == 0 and await p.evaluate("document.activeElement.className") == 'rowl', await p.evaluate("document.activeElement.outerHTML.slice(0, 80)"))
+    await aller(p, 'chiffres'); l = p.locator('.ecartpanel .trow:has(a[href="#seq-2"])')
+    await l.locator('[data-act=ecPrendre]').dblclick(); ok = await g.google_devient("M.onglets.DEPOUILLEMENT.objets().find(l => l.SEQUENCE === '2').EFFET === 'INT / JOUR'"); await p.wait_for_timeout(400)
+    check('écart : écrit depuis Chiffres, un double clic ne touche pas la ligne suivante', ok and await l.count() == 0, await lire(p, '.ecartpanel'))
+
+    # contributeur : une demande, pas une écriture
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT, i = D.txt()[0].indexOf('EFFET') + 1; for (const l of D.objets()) if (l.SEQUENCE === '1') D.ecrire(l._ligne, i, 'EXT / JOUR'); }")
+    q = await g.ouvrir(CONTRIB); await aller(q, 'seq-1'); await q.locator('.sband [data-act=ecPrendre]').click(); await q.wait_for_selector('.sband .ecartbox .chip.warn')
+    s = await g.google("[M.onglets.DEPOUILLEMENT.objets().find(l => l.SEQUENCE === '1').EFFET, M.onglets.SOUMISSIONS.objets().filter(l => l.SEQUENCE === '1').map(l => [l.COLONNE, l.STATUT])]")
+    check('écart, contributeur : la valeur du scénario est demandée, un administrateur la valide', s[0] == 'EXT / JOUR' and s[1] == [['EFFET', 'en attente']] and 'proposition en attente' in await lire(q, '.sband .ecartbox'), s)
 
 
 # ---------- import d'un tableau ----------
@@ -387,7 +430,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, episode_un, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
+            for essai in (plan_de_travail, episode_un, ecarts, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])

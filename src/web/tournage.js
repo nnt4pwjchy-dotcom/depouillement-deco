@@ -208,18 +208,20 @@ function tourGroups() {
 }
 
 // ---------- page séquence et page décor ----------
+// « lun. 18 janv. » finit déjà par un point : la phrase n'en a pas deux
+const finPhrase = t => t.replace(/\.?$/, '.');
 const adresseJour = J => (J.fds.length ? 'fds-' + J.fds[0].key : '');
-// lignes du contexte d'une séquence : « GRENOBLE · ven. 15 janv. · J4 [PDT] », une par jour ; '' si aucune source n'en parle
+// lignes du contexte d'une séquence : « GRENOBLE · ven. 15 janv. · J4 PDT » encadré, une par jour ; '' si aucune source n'en parle
 function tournageSeqHTML(s) {
   const T = tournage(), i = infoTour(s), P0 = pdtEnPlace(), nom = P0 ? 'Le PDT V' + esc(P0.version) : 'Le PDT';
   const jours = i.dates.map(d => {
     const quand = esc(jourCourt(d.iso)) + (d.jour ? ' · ' + esc(d.jour) : ''), h = adresseJour(d.J), autre = d.ecrits.filter(e => P.normId(e) !== s.id);
-    return `<li>${d.ville ? `<b>${esc(d.ville)}</b> · ` : ''}<span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand}</span> ${badge(d.src)}${autre.length ? ` <span class="hint">écrit ${autre.map(e => '« ' + esc(e) + ' »').join(', ')}</span>` : ''}</li>`;
+    return `<li><span class="tourb ${d.src}">${d.ville ? `<b>${esc(d.ville)}</b><span class="sep"> · </span>` : ''}<span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand} ${badge(d.src)}</span></span>${autre.length ? ` <span class="hint">écrit ${autre.map(e => '« ' + esc(e) + ' »').join(', ')}</span>` : ''}</li>`;
   });
-  if (!jours.length && s.tour) jours.push(`<li>${esc(tourLabel(s))} ${badge('dep')}</li>`);
+  if (!jours.length && s.tour) jours.push(`<li><span class="tourb dep">${esc(tourLabel(s))} ${badge('dep')}</span></li>`);
   if (!jours.length && T.pdt) jours.push('<li><span class="sansd">Sans date</span></li>');
   const notes = i.absentes.map(iso => `${nom} la prévoit ${esc(jourCourt(iso))}, mais la FDS de ce jour ne la cite pas.`)
-    .concat(i.remplacees.map(iso => `${nom} la prévoyait ${esc(jourCourt(iso))}.`), i.colonne && jours.length ? [`La colonne ${esc(colTournage())} indique ${esc(i.colonne)}.`] : []);
+    .concat(i.remplacees.map(iso => `${nom} la prévoyait ${finPhrase(esc(jourCourt(iso)))}`), i.colonne && jours.length ? [`La colonne ${esc(colTournage())} indique ${finPhrase(esc(i.colonne))}`] : []);
   return jours.length || notes.length ? `<ul class="tourl">${jours.join('')}</ul>${notes.map(n => `<p class="tournote">${n}</p>`).join('')}` : '';
 }
 const colTournage = () => (depCols().find(c => c.key === roles().tournage) || {}).name || 'DATE TOURNAGE';
@@ -548,7 +550,7 @@ function relecturePdt(p, cote) {
   const T = calculer(lignesPdt());
   if (!p) {
     const js = T.jours.filter(J => J.src === 'pdt'), dans = new Set([].concat(...lignesPdt().map(l => seqsPdt(l, {}).map(s => s.id)))), hors = S.all.filter(s => !dans.has(s.id)).length;
-    return h + `<h2 class="ph">Les jours de ce PDT</h2><p class="pfich">${pluriel(PLAN.lu.lignes.length, 'séquence')} sur ${pluriel(PLAN.lu.jours.length, 'jour')}${js.length ? `, du ${esc(jourCourt(js[0].iso))} au ${esc(jourCourt(js[js.length - 1].iso).replace(/\.$/, ''))}` : ''}.${hors ? ` ${pluriel(hors, 'séquence')} du dépouillement n’y ${hors > 1 ? 'sont' : 'est'} pas.` : ''}</p>${tableauJours(T, js)}`;
+    return h + `<h2 class="ph">Les jours de ce PDT</h2><p class="pfich">${pluriel(PLAN.lu.lignes.length, 'séquence')} sur ${pluriel(PLAN.lu.jours.length, 'jour')}${js.length ? `, du ${esc(jourCourt(js[0].iso))} au ${finPhrase(esc(jourCourt(js[js.length - 1].iso)))}` : '.'}${hors ? ` ${pluriel(hors, 'séquence')} du dépouillement n’y ${hors > 1 ? 'sont' : 'est'} pas.` : ''}</p>${tableauJours(T, js)}`;
   }
   const B = quiBouge(), G = new Map();
   B.forEach(x => { const k = x.s.dk + '|' + x.a.join() + '|' + x.b.join(); if (!G.has(k)) G.set(k, { s: x.s, a: x.a, b: x.b, l: [] }); G.get(k).l.push(x.s); });

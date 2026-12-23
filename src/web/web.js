@@ -817,11 +817,9 @@
   const rerenderSeq = () => { const A = W.app; if (A && ['seq', 'propositions', 'journal', 'projet', 'plus'].indexOf(A.view()) >= 0) A.render(); };
 
   // à côté du nom d'un champ (page séquence) : une proposition en attente est signalée (plus de crayon par champ au jalon 4)
-  W.cellBtn = function (s, c) {
-    if (!s.cells || !dep()) return '';
-    const att = attenteDe(seqText(s)).some(a => a.colonne === c.name.replace(/\s+/g, ' ').trim());
-    return att ? ' <span class="chip warn">proposition en attente</span>' : '';
-  };
+  const EN_ATTENTE = '<span class="chip warn">proposition en attente</span>';
+  const caseEnAttente = (s, c) => attenteDe(seqText(s)).some(a => a.colonne === c.name.replace(/\s+/g, ' ').trim());
+  W.cellBtn = (s, c) => (s.cells && dep() && caseEnAttente(s, c) ? ' ' + EN_ATTENTE : '');
   // sous le dépouillement de la page séquence : propositions en attente ; en mode Modifier, ajouter / supprimer la séquence
   W.seqHTML = function (s) {
     if (!s.cells || !dep()) return '';
@@ -2164,11 +2162,35 @@
     setTimeout(() => { const t = document.getElementById('crTexte'); if (t) t.focus(); }, 30);
   });
 
+  // nouveau texte d'une case, sans fenêtre : écrit et affiché tout de suite (administrateur), ou demandé (contributeur). dit : message une fois
+  // écrit. Une seule écriture à la fois ; renvoie vrai si elle est faite ou demandée
+  let ecritCase = false;
+  async function ecrireCase(s, c, texte, dit) {
+    if (ecritCase) return false;
+    ecritCase = true;
+    const seq = seqText(s), actuel = String(s.cells[c.key] || ''), ess = estAdmin() ? essayer(s.row, colIdx(c.key), texte) : null;
+    try {
+      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte }));
+      if (setWho(rep)) publish();
+      if (W.payload && rep.attente) W.payload.attente = rep.attente;
+      renderMsg();
+      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(dit); }
+      else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
+      return true;
+    } catch (e) {
+      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
+      if (!refusal(e)) toast('⚠ ' + esc(e.message) + (e.code === 'CONFLIT' ? ' Rafraîchis puis recommence.' : ''), 'ko');
+      return false;
+    } finally { ecritCase = false; }
+  }
+  // pour les écrans placés dans l'app (ecrans.js, tournage.js)
+  Object.assign(W, { ecrireCase, peutCol, caseEnAttente: (s, c) => (caseEnAttente(s, c) ? EN_ATTENTE : ''), fenetre: { ouvrir: modal, tete: fenTete, fermer: fermerModal } });
+
   // ---------- version 16 : passage du scénario → case du tableau (page séquence) ----------
   // On sélectionne un passage du scénario ; clic droit (ordinateur) ou bouton « Ajouter au tableau » (téléphone) ; on choisit la
   // colonne. Le texte sélectionné, tel quel (espaces du début et de la fin retirés), s'ajoute à la suite de la case, sur une
   // nouvelle ligne. Administrateur : écrit tout de suite ; contributeur : proposition à valider. L'app ne découpe ni n'interprète rien.
-  const SEL = { texte: '', s: null, menu: false, sheet: false, busy: false, avantClic: false, pointeur: 'mouse' };
+  const SEL = { texte: '', s: null, menu: false, sheet: false, avantClic: false, pointeur: 'mouse' };
   W.sel = SEL;
   const tactile = () => SEL.pointeur === 'touch' || SEL.pointeur === 'pen';
   const seqAffichee = () => { const s = W.app && W.app.seq ? W.app.seq() : null; return s && s.cells && s.scene ? s : null; };
@@ -2224,23 +2246,9 @@
   async function selAjouter(key) {
     const s = SEL.s, c = modCols().find(x => x.key === key), ajout = SEL.texte;
     selFermer(); selBouton(false);
-    if (!s || !c || !ajout || SEL.busy) return;
-    const actuel = String(s.cells[c.key] || ''), texte = nettoyer(actuel) ? nettoyer(actuel) + '\n' + ajout : ajout;
-    const admin = estAdmin(), seq = seqText(s);
-    SEL.busy = true;
-    const ess = admin ? essayer(s.row, colIdx(c.key), texte) : null;
-    try {
-      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte }));
-      if (setWho(rep)) publish();
-      if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      renderMsg();
-      try { window.getSelection().removeAllRanges(); } catch (e) {}
-      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Ajouté à ${esc(c.name)}</b> · Séq. ${esc(seq)} · noté dans l’historique`); }
-      else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
-    } catch (e) {
-      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
-      if (!refusal(e)) toast('⚠ ' + esc(e.message) + (e.code === 'CONFLIT' ? ' Rafraîchis puis recommence.' : ''), 'ko');
-    } finally { SEL.busy = false; }
+    if (!s || !c || !ajout) return;
+    const actuel = nettoyer(String(s.cells[c.key] || ''));
+    if (await ecrireCase(s, c, actuel ? actuel + '\n' + ajout : ajout, `✓ <b>Ajouté à ${esc(c.name)}</b> · Séq. ${esc(seqText(s))} · noté dans l’historique`)) try { window.getSelection().removeAllRanges(); } catch (e) {}
   }
   W.selAjouter = selAjouter;
   addEventListener('pointerdown', e => {

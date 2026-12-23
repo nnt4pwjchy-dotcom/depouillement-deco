@@ -533,3 +533,23 @@ a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-vis
   main:has(> .vtfixe) + .appver { padding-block: 8px; }
   html:has(.vtfixe) { scroll-padding-top: calc(var(--headh, 160px) + 76px); }
 }
+/* écart avec le scénario : le bouton qui met la valeur du scénario ; dans le tableau, la pastille ⚠ s'ouvre */
+.ecbtn { min-height: 32px; background: var(--surface); }
+.ecartpanel .trow { align-items: center; }
+button.ecart { font: inherit; font-size: 12px; font-weight: 600; min-width: 26px; min-height: 24px; justify-content: center; cursor: pointer; }
+button.ecart:hover { border-color: #8A4B00; }
+.ecl { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+.ecl li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.ecl .ecbtn { min-height: 44px; }
+.wmodal a.btn { color: var(--fg); text-decoration: none; }
+@media (max-width: 760px) {
+  .ecbtn { min-height: 44px; }
+  /* séquence : l'encadré d'écart prend toute la largeur, sous les flèches */
+  .sband .brow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; padding-bottom: 10px; }
+  .sband .brow > .seqnum { grid-row: 1 / 9; align-self: stretch; margin-bottom: -10px; }
+  .sband .bnav { grid-column: 3; grid-row: 1 / 4; }
+  .sband .bmain { display: contents; }
+  .sband .bmain > * { grid-column: 2; margin: 5px 10px 0 14px; }
+  .sband .bmain > .bdec { margin-top: 10px; }
+  .sband .bmain > .ecartbox { grid-column: 2 / 4; margin: 10px 12px 0 14px; }
+}

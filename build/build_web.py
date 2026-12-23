@@ -236,7 +236,7 @@ rep("<h2>Plan de tournage · d’après la colonne ${esc((depCols().find(c => c.
 rep_bloc("  const days = S.fds && S.fds.bySeq ?", "  const chips = (s.chars.length", "")
 rep_bloc("  const dates = (s.tour ? [", "  const nav = `<div class=\"bnav\">", "")
 rep("          ${dates.length ? `<div class=\"bdates\"><span>Tournage :</span>${dates.join('')}</div>` : ''}\n", "")
-rep("  const ctx = [], needs = [], emptyCols = [];\n", "  const ctx = [], needs = [], emptyCols = [], dates = tournageSeqHTML(s), tourDD = dates && !enMod ? `<dt>Tournage</dt><dd class=\"tourdd\">${dates}</dd>` : '';\n")
+rep("  const ctx = [], needs = [], emptyCols = [];\n", "  const ctx = [], needs = [], emptyCols = [], dates = tournageSeqHTML(s), tourDD = dates && !enMod ? `<dt class=\"tourdt\">Tournage</dt><dd class=\"tourdd\">${dates}</dd>` : '';\n")
 rep("for (const key of ctxKeys) { const c = cols.find(x => x.key === key); if (!c) continue; if", "for (const key of ctxKeys) { const c = cols.find(x => x.key === key); if (key === r.action) ctx.push(tourDD); if (!c) continue; if")
 rep("  const body = !s.cells ? '<p class=\"hint\">Cette séquence n’a pas de ligne dans le dépouillement.</p>'", "  if (!ctx.includes(tourDD)) ctx.push(tourDD);\n  const contexte = ctx.join('') ? `<dl class=\"fields ctxf\">${ctx.join('')}</dl>` : '';\n  const body = !s.cells ? contexte + '<p class=\"hint\">Cette séquence n’a pas de ligne dans le dépouillement.</p>'")
 rep("    : !ctx.length && !needs.length ? '<p class=\"hint\">Ligne présente, aucune colonne remplie.</p>'\n", "    : !ctx.join('') && !needs.length ? '<p class=\"hint\">Ligne présente, aucune colonne remplie.</p>'\n")
@@ -278,6 +278,11 @@ rep(" : ${d.eff[k]}\"></i>`).join('')}</span></span>", " : ${d.eff[k]}\"></i>`).
 rep("      <b class=\"dc num\">${d.seqs.length}</b>\n", "      <b class=\"dc num\">${d.seqs.length}<span class=\"sr\"> séquence${d.seqs.length > 1 ? 's' : ''}</span></b>\n")
 rep("<span class=\"deps\">${eps.map(", "<span class=\"deps\"><span class=\"sr\">Épisodes </span>${eps.map(")
 rep("<span class=\"pips\" aria-label=", "<span class=\"pips\" role=\"img\" aria-label=")
+
+# version 19 : écart avec le scénario corrigé d'un clic (ecrans.js) : page séquence, tableau, Chiffres
+rep("${s.ecart.map(x => `<span>${esc(x.k)} : le dépouillement indique <b>${esc(x.dep)}</b>, le scénario <b>${esc(x.scen)}</b>.</span>`).join(' ')}", "${s.ecart.map(x => ecartPhrase(s, x)).join(' ')}")
+rep("${esc(v)}${(c.key === r.effet || c.key === '_e') ? ecartBadge(s) : ''}</td>`;", "${esc(v)}${(c.key === r.effet || c.key === '_e') ? ecartTableau(s) : ''}</td>`;")
+rep("<span class=\"tl\">${esc(ecartText(s))}</span></div>`", "<span class=\"tl\">${esc(ecartText(s))}</span>${s.ecart.map(x => ecartBtn(s, x)).join('')}</div>`")
 
 # tailles de texte : la règle « 12 px » du téléphone laisse la place à celles de web.css (12,5 px au moins, aides à 13,5)
 rep('''  /* texte : 12 px minimum */
