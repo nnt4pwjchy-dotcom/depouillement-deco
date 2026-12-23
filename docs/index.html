@@ -1184,7 +1184,6 @@ td.telcell { white-space: pre-line; overflow-wrap: anywhere; }
 .xlch .pcols { display: grid; gap: 6px; }
 .xlign { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .xlign ul, ul.xlign { margin: 4px 0 0; padding-left: 18px; }
-.dinter .btn { min-height: 36px; }
 .needqcol { margin: 8px 0 12px; }
 .needqcol summary { cursor: pointer; }
 .needqcol ul { margin: 6px 0 0; padding-left: 0; list-style: none; }
@@ -1196,9 +1195,9 @@ td.telcell { white-space: pre-line; overflow-wrap: anywhere; }
   .brand .proj { font-size: 28px; line-height: 1.1; letter-spacing: .04em; }
   .top .row1 { flex-wrap: wrap; gap: 8px; padding-block: 12px 10px; }
 }
-/* boutons sur la ligne du titre (Excel + crayon, Rafraîchir, Historique) */
+/* boutons sur la ligne du titre (Écrans, Excel et crayon, Rafraîchir, Historique) */
 .view-title .vtbtns { margin-left: auto; display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.view-title .vtbtns .modbtn { width: 36px; height: 36px; min-height: 36px; padding: 0; }
+.view-title .vtbtns .modbtn { margin: 0; }
 .btn.rafr { display: inline-flex; align-items: center; gap: 6px; }
 .btn.rafr svg { flex: none; }
 /* onglet Propositions : titre en rouge, administrateurs seulement */
@@ -1225,14 +1224,10 @@ h1.hprop { color: var(--siren, #D7263D); }
 .wmodal:has(.modfields) { width: min(760px, 100%); }
 #main > .dlegend:last-child { margin-top: 20px; }
 /* ---------- version 14 ---------- */
-/* barre fixe en haut (ordinateur) : recherche, crayon et Excel (vue Dépouillement), Drive ▾ */
+/* barre fixe en haut, la même dans tous les onglets : recherche, épisode, Drive ▾ */
 .hbtns { display: inline-flex; gap: 8px; align-items: stretch; flex: none; }
 .hbtns:empty { display: none; }
-.hbtns .hseq { display: inline-flex; gap: 8px; align-items: stretch; }
 .hbtns .btn { min-height: 40px; }
-.hbtns .tabpen { width: 40px; height: auto; min-height: 40px; margin: 0; border-radius: var(--r); }
-.hbtns .tabpen svg { width: 18px; height: 18px; }
-.hbtns .xlbtn { display: inline-flex; align-items: center; text-decoration: none; }
 .hdrive { position: relative; display: inline-flex; }
 .drivebtn { display: inline-flex; align-items: center; gap: 6px; }
 .drivebtn svg { flex: none; }
@@ -1344,7 +1339,7 @@ table.impraw th { background: var(--sunk); }
 /* ---------- version 17 : simplification ---------- */
 #tabProp { margin-left: auto; }
 /* boutons Modifier : partout le même carré bleu */
-.hbtns .modbtn, .view-title .modbtn, .modrow .modbtn, #infoCard .modbtn, .dinfo .btn.primary[data-act="editDecor"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.view-title .modbtn, .modrow .modbtn, #infoCard .modbtn, .dinfo .btn.primary[data-act="editDecor"] { background: var(--ink); border-color: var(--ink); color: #fff; }
 /* tableau : bouton « Écrans et animations » */
 .ecrbtn { display: inline-flex; align-items: center; gap: 6px; border-color: var(--ink); color: var(--ink); }
 .ecrbtn[aria-pressed="true"] { background: var(--ink); color: #fff; }
@@ -1391,7 +1386,6 @@ table.impraw th { background: var(--sunk); }
 #epColManque { margin: 14px 0 0 !important; }
 @media (max-width: 760px) {
   .view-title .vtbtns { flex-wrap: nowrap; }
-  .view-title .vtbtns .modbtn { width: 44px; height: 44px; min-height: 44px; }
   .view-title .vtbtns .btn.on { border-color: var(--ink); color: var(--ink); background: var(--ink-soft); }
   .ecrbtn { width: 100%; justify-content: center; min-height: 48px; margin-top: 12px; }
   .hits.ecrhits .hit .v { -webkit-line-clamp: 4 !important; }
@@ -1406,7 +1400,6 @@ table.impraw th { background: var(--sunk); }
   .pjlien { flex: none; border-radius: 0; border-left: 0; border-right: 0; border-top: 0; }
   .pjcartes .ro .f { grid-template-columns: 1fr; }
 }
-#webHBtns .btn.tabpen, #webHBtns .btn.tabpen:hover { background: var(--ink); border-color: var(--ink); color: #fff; width: 44px; justify-content: center; }
 @media (min-width: 761px) { .deppanel dl.fields dt .chip { white-space: normal; max-width: 100%; box-sizing: border-box; } }
 
 /* ---------- version 18 : lisibilité et accessibilité ---------- */
@@ -1449,7 +1442,8 @@ table.mtable td.mc.on { padding: 0; }
 .pjrs > summary { min-height: 26px; }
 /* au clavier, un élément atteint en remontant ne reste jamais sous une barre fixe */
 html { scroll-padding-top: calc(var(--headh, 160px) + 12px); }
-.tablewrap.big { scroll-padding-top: 52px; }
+/* position : les textes réservés aux lecteurs d'écran restent dans le tableau, sinon ils allongent la page sous lui */
+.tablewrap.big { position: relative; scroll-padding-top: 52px; }
 section.ville { scroll-margin-top: 0; }
 /* titre de page ou fenêtre qui reçoit le focus sans action possible : pas de cadre */
 .wmodal:focus, h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus, h3[tabindex="-1"]:focus { outline: none; }
@@ -1467,7 +1461,7 @@ a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-vis
 @media (min-width: 761px) {
   .searchbar { padding-block: 0 6px; }
   .searchbox input { min-height: 44px; }
-  select.epsel, .hbtns .btn, .hbtns .tabpen { min-height: 44px; }
+  select.epsel, .hbtns .btn { min-height: 44px; }
   .hbtns .btn, select.epsel { font-size: 16px; letter-spacing: .04em; }
   select.epsel { background-color: var(--surface); }
   nav.tabs a { display: flex; align-items: center; gap: 8px; padding: 12px 16px; font-size: 18px; letter-spacing: .06em; border-bottom-width: 3px; }
@@ -1513,6 +1507,62 @@ a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-vis
   select.epsel { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .hvd > summary::after, .tpasses > summary::before { transition: none; } }
+
+/* ---------- version 19 ---------- */
+/* Dépouillement (ordinateur) : Écrans et animations, Excel et Modifier à côté du titre. La page tient dans la fenêtre, seul le tableau défile :
+   titre, boutons, filtres et titres de colonnes restent en vue. Fenêtre trop basse : la page défile, la ligne du titre reste sous la barre du haut.
+   Son quadrillage et celui de la page sont fixes tous les deux, ils se superposent. */
+.xlbtn { text-decoration: none; }
+@media (min-width: 761px) {
+  .vtfixe { position: sticky; top: calc(var(--headh, 160px) - 8px); z-index: 8; align-items: center; justify-content: flex-start; gap: 8px 22px; margin: -18px -8px 0; padding: 18px 8px 10px;
+    background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 32px 32px fixed, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 32px 32px fixed, var(--bg); }
+  .vtfixe .vtbtns { margin-left: 0; }
+  .vtfixe .btn { min-height: 44px; font-size: 16px; letter-spacing: .04em; border-radius: var(--r); }
+  .vtfixe ~ .tablewrap.big { max-height: calc(100vh - var(--headh, 160px) - 154px); }
+  main:has(> .vtfixe) { padding-bottom: 0; }
+  main:has(> .vtfixe) + .appver { padding-block: 8px; }
+  html:has(.vtfixe) { scroll-padding-top: calc(var(--headh, 160px) + 76px); }
+}
+/* écart avec le scénario : le bouton qui met la valeur du scénario ; dans le tableau, la pastille ⚠ s'ouvre */
+.ecbtn { min-height: 32px; background: var(--surface); }
+.ecartpanel .trow { align-items: center; }
+button.ecart { font: inherit; font-size: var(--t-min); font-weight: 600; min-width: 26px; min-height: 24px; justify-content: center; cursor: pointer; }
+button.ecart:hover { border-color: #8A4B00; }
+.ecl { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+.ecl li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.ecl .ecbtn { min-height: 44px; }
+.wmodal a.btn { color: var(--fg); text-decoration: none; }
+@media (max-width: 760px) {
+  .ecbtn { min-height: 44px; }
+  /* séquence : l'encadré d'écart prend toute la largeur, sous les flèches */
+  .sband .brow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; padding-bottom: 10px; }
+  .sband .brow > .seqnum { grid-row: 1 / 9; align-self: stretch; margin-bottom: -10px; }
+  .sband .bnav { grid-column: 3; grid-row: 1 / 4; }
+  .sband .bmain { display: contents; }
+  .sband .bmain > * { grid-column: 2; margin: 5px 10px 0 14px; }
+  .sband .bmain > .bdec { margin-top: 10px; }
+  .sband .bmain > .ecartbox { grid-column: 2 / 4; margin: 10px 12px 0 14px; }
+}
+
+/* ---------- version 19 : tableau du dépouillement ---------- */
+.wmgauche { margin-right: auto; }
+/* clic sur une case : la modifier ; clic sur le numéro : ouvrir la séquence */
+table.dep td.mod { cursor: text; }
+table.dep tr:hover td.mod:hover { box-shadow: inset 0 0 0 2px var(--ink); }
+table.dep td.first:has(.rowl)::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 2px 2px 8px; border: solid var(--ink); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+table.dep td.first:hover .rowl { color: var(--ink); }
+table.dep td.first { min-width: 92px; }
+/* le tableau prend toute la largeur de la fenêtre ; le titre et les filtres restent alignés sur la barre du haut */
+@media (min-width: 761px) { .tablewrap.big { margin-inline: min(0px, calc(50% - 50vw + 24px)); } }
+
+/* propositions : l'avant et l'après à la suite, l'un sous l'autre s'ils ne tiennent pas sur la ligne */
+.pdiff { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 2px 0 0; font-size: 15px; }
+.pdiff .pav, .pdiff b { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pdiff .pav { color: var(--muted); }
+.pdiff .pap { display: flex; align-items: baseline; gap: 10px; max-width: 100%; }
+.pdiff b { padding: 2px 8px; border-radius: var(--r); background: #E8F3EA; color: #133A1B; font-weight: 600; }
+.pcard .linkbtn { min-height: 44px; padding: 0 10px; }
+@media (max-width: 760px) { .pcard .row { gap: 6px; } .pcard .row .btn { padding-inline: 10px; } .pcard .linkbtn { padding: 0 2px; } }
 /* Onglet Tournage et bandeau des versions (version 18), d'après la maquette validée par Corentin le 22/12/2026.
    Ordinateur : tableaux. Téléphone : les mêmes tableaux deviennent des cartes (un bandeau par jour), sans autre HTML. */
 
@@ -1520,6 +1570,16 @@ a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-vis
 .hvers { display: flex; flex: 1 1 auto; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
 .hv { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 3px 12px; border: 1px solid var(--frame); border-radius: var(--r); background: var(--bg); white-space: nowrap; font-size: 14px; color: var(--muted); }
 .hv b { font-family: var(--f-mono); font-weight: 700; color: var(--fg); }
+/* version 19 : encadré qu'un administrateur ouvre pour taper un numéro de version */
+button.hv { font-family: inherit; background: var(--surface); cursor: pointer; }
+button.hv:hover { border-color: var(--ink); }
+button.hv svg { width: 14px; height: 14px; color: var(--ink); }
+.vtform { display: grid; gap: 10px; }
+.vtform fieldset { display: grid; gap: 8px; margin: 0; padding: 0 0 12px; border: 0; border-bottom: 1px solid var(--line); }
+.vtform legend { padding: 0 0 6px; }
+.vtl { display: grid; grid-template-columns: 132px 96px minmax(0, 1fr); align-items: center; gap: 4px 12px; }
+.vtl input { min-height: 40px; padding: 6px 10px; border: 1px solid var(--edge); border-radius: 8px; background: var(--surface); color: var(--fg); font: inherit; font-family: var(--f-mono); font-size: 16px; font-weight: 700; }
+.vtl .hint { overflow-wrap: anywhere; }
 .hvmaj { margin-left: auto; }
 .hvd { position: relative; }
 /* encadré blanc à chevron : il s'ouvre (le gris est une information) */
@@ -1667,12 +1727,20 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
 .pversion input { width: 110px; }
 
 /* ---------- page séquence et page décor ---------- */
-.deppanel dl.fields dd.tourdd { white-space: normal; }
+.deppanel dl.fields dd.tourdd { white-space: normal; container-type: inline-size; }
+.deppanel dl.fields dt.tourdt { padding-top: 10px; }
 .tourl { margin: 0; padding: 0; list-style: none; }
-.tourl li + li { margin-top: 4px; }
-.tourl .src-b { margin-left: 4px; }
+.tourl li + li { margin-top: 6px; }
+/* version 19 : ville, date et jour de tournage dans un encadré bleu comme l'étiquette PDT, d'un trait plein quand la FDS confirme le jour */
+.tourb { display: inline-block; padding: 6px 12px; border: 1px dashed var(--ink); border-radius: var(--r); background: var(--surface); font-size: 17px; font-weight: 600; line-height: 1.4; }
+.tourb.fds { border-style: solid; }
+.tourb b { color: var(--ink); }
+.tourb .src-b { margin-left: 6px; }
+.tourb.pdt .src-b { padding: 0; border: 0; background: none; font-size: 14px; }
+.tourl .hint { margin-left: 6px; }
+/* place étroite (téléphone) : la ville sur sa ligne, la date dessous */
+@container (max-width: 300px) { .tourb b { display: block; } .tourb .sep { display: none; } }
 .tourl b, .tdjours b { font-weight: 600; }
-.tdh { margin: 22px 0 6px; font-family: var(--f-cond); font-weight: 800; font-size: 18px; letter-spacing: .05em; text-transform: uppercase; }
 .tdjours { margin: 0; padding: 0; list-style: none; font-size: 15px; }
 .tdjours li { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 12px; padding: 7px 0; border-top: 1px solid var(--line); }
 .tdjours .pils { margin-left: auto; }
@@ -1726,6 +1794,99 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
 
   .plien, .plien select, .plien input { width: 100%; max-width: none; }
   .tdjours .pils { flex: 1 1 100%; margin: 0; }
+}
+
+/* ---------- version 19 : page d'un décor en cartes repliables (fiche.js) ---------- */
+.dband:has(.fpdf) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; }
+.dband:has(.fpdf) .bmeta { grid-column: 1; }
+.fpdf { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.fgrid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 0 24px; align-items: start; }
+.fh { margin: 22px 0 10px; font-family: var(--f-cond); font-weight: 800; font-size: 22px; line-height: 1.2; letter-spacing: .05em; text-transform: uppercase; }
+
+/* pile de cartes : un seul cadre, un filet entre deux cartes */
+.fpile, .fquest { margin-top: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
+.fh + .fpile, .fh + .fquest { margin-top: 0; }
+.fpile > .fcarte + .fcarte, .fep + .fep { border-top: 1px solid var(--line); }
+.fcarte > summary { display: grid; grid-template-columns: 12px 118px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 48px; padding: 6px 14px; list-style: none; cursor: pointer; }
+.fcarte > summary::-webkit-details-marker { display: none; }
+.fcarte > summary::before { content: ""; width: 7px; height: 7px; border: solid var(--ink); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.fcarte[open] > summary::before { transform: translateY(-2px) rotate(135deg); }
+.fcarte > summary:hover { background: var(--cell); }
+.fcarte > summary:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+.fct { margin: 0; font-family: var(--f-cond); font-weight: 700; font-size: 17px; line-height: 1.2; letter-spacing: .04em; text-transform: uppercase; overflow-wrap: anywhere; }
+.fca { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fcarte[open] > summary .fca { visibility: hidden; }
+.fcn { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.fcb { padding: 2px 16px 10px 36px; }
+.fcb > .fields { max-width: 760px; margin: 0; }
+.fcb > .hint { margin: 10px 0 0; }
+.fcpied { margin: 12px 0 4px; }
+.fcb .dform { max-width: 760px; padding: 4px 0 6px; }
+.fcb .dform > .hint, .fcb .dform > .log { margin: 0; }
+
+/* textes d'une colonne : à gauche ce qui est écrit, à droite les séquences */
+.fl { margin: 0; padding: 0; list-style: none; }
+.fl > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 46%); gap: 5px 16px; padding: 7px 0; border-top: 1px solid var(--line); }
+.fl > li:first-child { border-top: 0; }
+.fl .nt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fl .ns { display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; align-items: center; gap: 4px; }
+.fl .nsub { margin-left: 0; }
+
+/* questions ouvertes */
+.fquest { background: var(--warn-soft); border-color: var(--warn); }
+.fquest > summary { grid-template-columns: 12px auto minmax(0, 1fr) auto; }
+.fquest > summary:hover { background: none; }
+.fquest .fct, .fquest .fcn { color: var(--warn); font-weight: 700; }
+.fquest .fl > li { grid-template-columns: 46px minmax(0, 1fr); gap: 8px; align-items: center; }
+.fquest .seqlink { justify-self: start; }
+
+/* un épisode : ses numéros quand la carte est fermée, une ligne par séquence quand elle est ouverte */
+.fep .fcarte > summary { grid-template-columns: 12px minmax(0, 1fr) auto; }
+.fep .fca { display: none; }
+.fep .fcb { padding: 0 14px 8px; }
+.fepn { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 14px 12px 36px; }
+.fcarte[open] + .fepn { display: none; }
+.fseq { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 1px 8px; padding: 8px 0; border-top: 1px solid var(--line); color: var(--fg); font-size: 14px; text-decoration: none; }
+.fseq:hover { background: var(--cell); }
+.fseq > .seqlink { grid-row: span 2; align-self: center; justify-self: start; }
+.fs1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; color: var(--muted); font-size: 13px; }
+.fs1 b { color: var(--fg); font-family: var(--f-cond); font-size: 15px; letter-spacing: .04em; }
+.fsd { margin-left: auto; color: var(--ink); font-weight: 600; }
+.fs2 { overflow-wrap: anywhere; }
+
+/* sous-décor choisi pour toute la page */
+.fsous { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.fsous button { min-height: 34px; padding: 4px 11px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); font-family: var(--f-cond); font-weight: 700; font-size: 15px; letter-spacing: .04em; text-transform: uppercase; }
+.fsous button span { color: var(--muted); font-weight: 400; }
+.fsous button:hover { border-color: var(--ink); }
+.fsous button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.fsous button[aria-pressed="true"] span { color: inherit; }
+
+@media (max-width: 760px) {
+  .dband:has(.fpdf) { grid-template-columns: minmax(0, 1fr); }
+  .fpdf { grid-column: 1; grid-row: auto; justify-content: flex-start; }
+  .fpdf .btn, .fcb .btn { min-height: 44px; }
+  .fgrid { display: block; margin: 0 -16px; }
+  .ft-need > .fseqs, .ft-seq > .fneeds { display: none; }
+  .fh { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }   /* déjà écrit sur l'onglet, gardé pour la lecture à la voix */
+  .fpile, .fquest { margin-top: 0; border-width: 0 0 1px; border-radius: 0; }
+  .fseqs > .fpile + .fpile { margin-top: 12px; border-top-width: 1px; }
+  .dband + .fpile { margin: 0 -16px; }
+  .fneeds > .hint { margin: 12px 16px; }
+  .fsoust { display: flex; align-items: center; gap: 10px; margin: 0 -16px; padding: 8px 16px; background: var(--surface); font-size: 15px; font-weight: 600; }
+  .fsoust select { flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); font-size: 16px; }
+  .fcarte > summary, .fquest > summary { grid-template-columns: 12px minmax(0, 1fr) auto; gap: 1px 10px; min-height: 56px; padding: 8px 16px; }
+  .fcarte > summary::before { grid-row: 1; }
+  .fct { grid-column: 2; grid-row: 1; }
+  .fcn { grid-column: 3; grid-row: 1; }
+  .fca { grid-column: 2 / -1; grid-row: 2; }
+  .fcarte[open] > summary .fca, .fca:empty { display: none; }
+  .fcb { padding: 0 16px 12px 38px; }
+  .fep .fcb { padding: 0 16px 8px; }
+  .fepn { gap: 6px; padding: 0 16px 12px 38px; }
+  .fl > li { grid-template-columns: minmax(0, 1fr); padding: 9px 0; }
+  .fl .ns { justify-content: flex-start; }
+  .fquest .fl > li, .fseq { grid-template-columns: 52px minmax(0, 1fr); }
 }
 </style>
 
@@ -2676,6 +2837,109 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
 
 </script>
 <script>
+/* Numéros décalés (version 19). Deux versions d'une même histoire (le tableau et le scénario, l'ancien tableau et le nouveau) se
+   suivent dans le même ordre, même quand des numéros ont changé. Elles sont rapprochées par leurs mots, décor et action : une séquence
+   rapprochée d'une autre qui porte un autre numéro a sans doute changé de numéro.
+   Rien n'est corrigé ici : l'app montre ce rapprochement, un administrateur le valide.
+   Une séquence : {num: numéro comparable (parser.js, normId), lieu: décor et sous-décor, texte: action, ou texte de la scène}. */
+(function (root) {
+  'use strict';
+  const VIDES = new Set(('le la les l de du des d un une et en dans sur sous au aux a qui que quoi qu il ils elle elles on son sa ses leur leurs pour par pas ne se s ce cet cette ces c '
+    + 'est sont etre avec sans lui y plus tout tous puis mais ou int ext jour nuit').split(' '));
+  // SEUIL : ressemblance au-dessous de laquelle deux séquences ne sont pas rapprochées. MEME : à ressemblance égale, le même numéro
+  // l'emporte. LOIN : ressemblance demandée à une séquence déplacée, hors de l'ordre des autres. LIEU : poids du décor à côté du texte.
+  // PEU : un ou deux mots courants en commun (« INT. VOITURE ») ne suffisent pas à rapprocher deux séquences.
+  const SEUIL = 0.3, MEME = 0.25, LOIN = 0.7, LIEU = 0.7, PEU = 3;
+  const fold = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
+  const mots = t => new Set((fold(t).match(/[a-z]{2,}/g) || []).filter(m => !VIDES.has(m)));
+  // 441, 441 A et 441 BIS sont des morceaux de la même séquence : même nombre
+  const nombre = num => { const m = /^\d+/.exec(num || ''); return m ? +m[0] : NaN; };
+
+  // poids d'un mot : fort s'il est rare dans les deux versions, faible s'il est partout (« commissariat », le nom du héros)
+  function poids(listes) {
+    const n = new Map(), total = listes.length || 1;
+    listes.forEach(l => l.forEach(m => n.set(m, (n.get(m) || 0) + 1)));
+    return m => Math.log(1 + total / (n.get(m) || 1));
+  }
+  // part des mots du texte le plus court qui se retrouvent dans l'autre (0 à 1) : A[i] et B[j] sont des ensembles de mots
+  function communs(A, B) {
+    const p = poids(A.concat(B)), somme = l => { let t = 0; l.forEach(m => { t += p(m); }); return t; };
+    const index = new Map(), tB = B.map(somme);
+    B.forEach((l, j) => l.forEach(m => { if (!index.has(m)) index.set(m, []); index.get(m).push(j); }));
+    return A.map(l => {
+      const c = new Float64Array(B.length), tA = somme(l);
+      l.forEach(m => (index.get(m) || []).forEach(j => { c[j] += p(m); }));
+      return c.map((x, j) => x && x / (Math.min(tA, tB[j]) + PEU));
+    });
+  }
+  function notes(A, B) {
+    const T = communs(A.map(x => mots(x.texte)), B.map(x => mots(x.texte))), L = communs(A.map(x => mots(x.lieu)), B.map(x => mots(x.lieu)));
+    return (i, j) => T[i][j] + LIEU * L[i][j] + (nombre(A[i].num) === nombre(B[j].num) ? MEME : 0);
+  }
+  // les séquences rapprochées juste avant et juste après A[i]
+  function voisines(paire, i) {
+    let u = i - 1, v = i + 1;
+    while (u >= 0 && paire[u] < 0) u--;
+    while (v < paire.length && paire[v] < 0) v++;
+    return [u < 0 ? -1 : paire[u], v < paire.length ? paire[v] : -1];
+  }
+
+  /**
+   * Rapproche deux versions d'un même épisode, chacune dans l'ordre de l'histoire : une séquence de A va avec une seule de B.
+   * @returns {number[]} pour chaque séquence de A, l'indice de celle de B, ou -1
+   */
+  function rapprocher(A, B, note) {
+    const na = A.length, nb = B.length, paire = A.map(() => -1), prise = B.map(() => false);
+    if (!na || !nb) return paire;
+    note = note || notes(A, B);
+    const prendre = (i, j) => { paire[i] = j; prise[j] = true; };
+    // 1. la meilleure suite de paires qui garde l'ordre des deux côtés ; une séquence peut rester seule
+    const M = Array.from({ length: na + 1 }, () => new Float64Array(nb + 1)), gain = (i, j) => Math.max(0, note(i, j) - SEUIL);
+    for (let i = na - 1; i >= 0; i--) for (let j = nb - 1; j >= 0; j--) M[i][j] = Math.max(M[i + 1][j], M[i][j + 1], M[i + 1][j + 1] + gain(i, j));
+    for (let i = 0, j = 0; i < na && j < nb;) {
+      if (gain(i, j) && M[i][j] === M[i + 1][j + 1] + gain(i, j)) prendre(i++, j++);
+      else if (M[i][j] === M[i + 1][j]) i++; else j++;
+    }
+    // 2. celles qui ont changé de place dans l'histoire : très ressemblantes, la meilleure d'abord
+    const loin = [];
+    A.forEach((a, i) => { if (paire[i] < 0) B.forEach((b, j) => { if (!prise[j] && note(i, j) >= LOIN) loin.push([note(i, j), i, j]); }); });
+    loin.sort((x, y) => y[0] - x[0]).forEach(([, i, j]) => { if (paire[i] < 0 && !prise[j]) prendre(i, j); });
+    // 3. restées seules des deux côtés avec le même numéro, à leur place dans l'ordre : la même séquence, réécrite
+    A.forEach((a, i) => {
+      if (paire[i] >= 0 || !a.num) return;
+      const j = B.findIndex((b, k) => !prise[k] && b.num === a.num), [avant, apres] = voisines(paire, i);
+      if (j >= 0 && avant < j && (apres < 0 || apres > j)) prendre(i, j);
+    });
+    return paire;
+  }
+
+  /**
+   * Le tableau T comparé à une référence R (scénario, sinon plan de travail) qui peut écrire en une séquence ce que le tableau coupe en
+   * plusieurs lignes (441, 441 A, 441 B…) : seul le nombre compte.
+   * @returns {Array<{j: number, decale: boolean}>} pour chaque ligne : la séquence de R qui lui ressemble (-1 : aucune), et si son numéro
+   * mène ailleurs. Une ligne sans correspondance n'est décalée que si son numéro ne tient pas entre ceux de ses voisines.
+   */
+  function comparer(T, R) {
+    if (!T.length || !R.length) return T.map(() => ({ j: -1, decale: false }));
+    const note = notes(T, R), paire = rapprocher(T, R, note), n = j => nombre(R[j].num);
+    return T.map((t, i) => {
+      const moi = nombre(t.num);
+      if (paire[i] >= 0) return { j: paire[i], decale: n(paire[i]) !== moi };
+      const [avant, apres] = voisines(paire, i);
+      if ((avant < 0 || n(avant) <= moi) && (apres < 0 || n(apres) >= moi)) return { j: -1, decale: false };
+      // morceau d'une séquence voisine : la plus ressemblante, de la précédente à la suivante
+      let j = -1, mieux = SEUIL;
+      for (let k = Math.max(avant, 0); k <= (apres < 0 ? R.length - 1 : apres); k++) if (note(i, k) > mieux) { mieux = note(i, k); j = k; }
+      return { j, decale: true };
+    });
+  }
+
+  const api = { rapprocher, comparer, nombre };
+  if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.NUMEROS = api;
+})(typeof self !== 'undefined' ? self : this);
+
+</script>
+<script>
 /* App web (jalons 1 à 3) : remplace la base de claude.ai par le Google Sheet du projet, lu par le script Google.
    - Connexion Google par redirection, jeton vérifié par le script ; le script renvoie ensuite un laissez-passer de 30 jours.
    - Affiche tout de suite la dernière copie gardée sur l'appareil, puis relit le dépouillement en arrière-plan.
@@ -2857,7 +3121,7 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
   const ECRITURES = new Set(['ajouterPersonne', 'modifierPersonne', 'retirerPersonne', 'accepterAcces', 'refuserAcces', 'proposer', 'proposerLot',
     'retirerProposition', 'commenterProposition', 'decider', 'deciderLot', 'annuler', 'poserQuestion', 'repondreQuestion', 'ficheDecor', 'remarque',
     'modifierInfos', 'mesEmails', 'deposerFds', 'deposerPdt', 'appliquerPdt', 'garderPdt', 'importer', 'envoyerTableau', 'importerTableau',
-    'annulerImport', 'rattacherFiche', 'rattacherQuestion']);
+    'annulerImport', 'rattacherFiche', 'rattacherQuestion', 'noterVersions']);
   const AVEC_FICHIER = new Set(['scenarioPdf', 'scenarioLu', 'fdsPdf', 'fdsLues', 'pdtPdf', 'pdtLus', 'ficheInterventionPdf', 'lireDrive', 'tableauImport', 'photo']);
   const ATTENTE_MAX = 390000;    // Google arrête une opération au bout de 6 minutes
   const enSuspens = new Map();   // écritures restées sans réponse : contenu → clé, reprise si la personne recommence à l'identique
@@ -3137,7 +3401,7 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
       // PDF numéroté à partir de 1 alors que le dépouillement suit la règle des centaines : « 1 » de l'ép. 7 = séquence 701
       const nums = s.scenes.map(x => P.leadNum(x.id)).filter(n => isFinite(n));
       const dec = mode === 'CENTAINES' && epNom >= 2 && nums.length && nums.every(n => n < 100) ? epNom * 100 : 0;
-      parts.push({ ep, name: s.nom, numPages: s.numPages, count: s.scenes.length, removed: s.removed, epNom: !!epNom,
+      parts.push({ ep, name: s.nom, cle: s.id + '-' + s.maj, numPages: s.numPages, count: s.scenes.length, removed: s.removed, epNom: !!epNom,
         decalage: dec ? { de: Math.min(...nums), a: Math.max(...nums) } : null });
       // jalon 4b : aucune estimation (durée en huitièmes, personnages repérés dans le PDF) : l'outil ne devine rien
       scenes.push(...s.scenes.map(x => Object.assign({}, x, { ep, eighths: 0, characters: [] }, dec ? { id: decaler(x.id, ep), label: decaler(x.label, ep), numPdf: x.label } : {})));
@@ -3495,11 +3759,9 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
   const rerenderSeq = () => { const A = W.app; if (A && ['seq', 'propositions', 'journal', 'projet', 'plus'].indexOf(A.view()) >= 0) A.render(); };
 
   // à côté du nom d'un champ (page séquence) : une proposition en attente est signalée (plus de crayon par champ au jalon 4)
-  W.cellBtn = function (s, c) {
-    if (!s.cells || !dep()) return '';
-    const att = attenteDe(seqText(s)).some(a => a.colonne === c.name.replace(/\s+/g, ' ').trim());
-    return att ? ' <span class="chip warn">proposition en attente</span>' : '';
-  };
+  const EN_ATTENTE = '<span class="chip warn">proposition en attente</span>';
+  const caseEnAttente = (s, c) => attenteDe(seqText(s)).some(a => a.colonne === c.name.replace(/\s+/g, ' ').trim());
+  W.cellBtn = (s, c) => (s.cells && dep() && caseEnAttente(s, c) ? ' ' + EN_ATTENTE : '');
   // sous le dépouillement de la page séquence : propositions en attente ; en mode Modifier, ajouter / supprimer la séquence
   W.seqHTML = function (s) {
     if (!s.cells || !dep()) return '';
@@ -3702,7 +3964,7 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
       if (rep.questions && W.payload) { W.payload.questions = rep.questions; put('projet', W.payload); }
       delete PROP.conflits[id]; delete PROP.armed[id];
       PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le dépouillement.' : 'Validée : écrite dans le dépouillement.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
-      if (rep.fait === 'commentee') PROP.comments[id] = '';
+      delete PROP[rep.fait === 'commentee' ? 'comments' : 'edits'][id];
       if (rep.fait === 'validee' && !appliquer(rep) && !ess) refresh(true);
     } catch (e) {
       if (ancien && p) { p.statut = ancien; if (W.payload) W.payload.attente = (W.payload.attente || []).concat([{ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email }]); }
@@ -3715,45 +3977,41 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     } finally { delete PROP.enCours[id]; renderMsg(); quandLibre(rerenderSeq); }
   }
   const STAT = { 'en attente': 'warn', 'validée': 'ink', 'validée avec correction': 'ink', 'refusée': '', 'retirée': '' };
+  const TYPE_CEL = ['cellule', 'réponse à une question'];
+  const avantApres = (avant, apres) => `<p class="pdiff"><span class="pav">${avant ? esc(avant) : '(vide)'}</span><span class="pap"><span aria-hidden="true">→</span><span class="sr">devient</span><b>${apres ? esc(apres) : '(vide)'}</b></span></p>`;
+  // version 19 : l'avant et l'après à la suite, puis Valider, Corriger, Refuser ; le texte à corriger (PROP.edits) et le commentaire
+  // (PROP.comments) s'ouvrent à la demande
   function carte(p) {
-    const admin = estAdmin(), moi = p.email === W.email, att = p.statut === 'en attente', dis = PROP.enCours[p.id] ? ' disabled' : '';
+    const admin = estAdmin(), att = p.statut === 'en attente', dis = PROP.enCours[p.id] ? ' disabled' : '';
     const conf = PROP.conflits[p.id] != null ? PROP.conflits[p.id] : p.conflit ? (p.actuel != null ? p.actuel : true) : null;
-    const rq = p.type === 'réponse à une question', cel = p.type === 'cellule' || rq;
+    const rq = p.type === 'réponse à une question', tableau = p.type === TYPE_TABLEAU, corr = PROP.edits[p.id], com = PROP.comments[p.id];
     const quoi = p.type === 'cellule' ? esc(p.colonne) : rq ? 'Réponse à une question' : esc(p.type);
-    let h = `<div class="pcard" data-pid="${esc(p.id)}"><div class="phead"><span>Séq. ${seqLink(p.seq)} · <b>${quoi}</b></span><span class="chip ${STAT[p.statut] || ''}">${esc(p.statut)}</span></div>
+    const bouton = (act, nom, cls) => `<button class="${cls || 'btn'}" type="button" data-act="${act}" data-id="${esc(p.id)}"${dis}>${nom}</button>`;
+    let h = `<div class="pcard" data-pid="${esc(p.id)}"><div class="phead"><span>${tableau ? '<b>Tableau à importer</b>' : `Séq. ${seqLink(p.seq)} · <b>${quoi}</b>`}</span><span class="chip ${STAT[p.statut] || ''}">${esc(p.statut)}</span></div>
       <p class="hint" style="margin:4px 0 0">${esc(p.email)} · ${esc(quand(p.date))}${p.motif ? ' · motif : ' + esc(p.motif) : ''}${p.decidePar ? ' · décidé par ' + esc(p.decidePar) + (p.decideLe ? ' le ' + esc(quand(p.decideLe)) : '') : ''}</p>`;
-    if (rq) h += `<div><span class="label">Question</span>${bloc(p.question || p.colonne.replace(/^Question : /, ''))}</div>`;
     // version 14 : tableau envoyé par un contributeur ; l'administrateur relie les colonnes, voit l'aperçu, choisit
-    if (p.type === TYPE_TABLEAU) {
-      h = h.replace(`Séq. ${seqLink(p.seq)} · <b>${quoi}</b>`, '<b>Tableau à importer</b>');
-      h += `<div>${bloc(p.texte)}</div>`;
-      if (p.ecrit) h += `<p class="hint" style="margin:0">${esc(p.ecrit)}</p>`;
-      if (PROP.msg[p.id]) h += `<p class="log${/^⚠/.test(PROP.msg[p.id]) ? ' err' : ''}" style="margin:8px 0 0">${esc(PROP.msg[p.id])}</p>`;
-      if (att && admin) h += `<div class="row"><button class="btn primary" type="button" data-act="webPTableau" data-id="${esc(p.id)}"${dis}>Préparer l’import ›</button><button class="btn" type="button" data-act="webPRefuser" data-id="${esc(p.id)}"${dis}>Refuser</button></div>`;
-      if (att && W.peut('commenter')) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(PROP.comments[p.id] || '')}" placeholder="Commenter…" autocomplete="off"><button class="btn small" type="button" data-act="webPCommenter" data-id="${esc(p.id)}"${dis}>Commenter</button></div>`;
-      return h + '</div>';
-    }
-    const imp = p.donnees && p.donnees.import;
-    if (cel && imp && att && admin) {
-      // jalon 4b : réimport Excel, trois versions ; la version importée se corrige avant validation
-      h += `<div class="pcols p3"><div><span class="label">Téléchargée</span>${bloc(p.avant)}</div><div><span class="label">Importée</span>${bloc(p.texte, 'new')}</div><div><span class="label">Actuelle dans le dépouillement</span>${p.actuel != null ? bloc(p.actuel) : '<span class="hint">?</span>'}</div></div>`;
-    } else if (cel) {
-      h += `<div class="pcols"><div><span class="label">${rq ? 'Réponse actuelle' : imp ? 'Téléchargée' : 'Avant (au moment de la proposition)'}</span>${bloc(p.avant)}</div><div><span class="label">${rq ? 'Réponse proposée' : imp ? 'Importée' : 'Proposé'}</span>${bloc(p.texte, 'new')}</div></div>`;
-      if (p.ecrit && p.ecrit !== p.texte) h += `<div><span class="label">Écrit après correction</span>${bloc(p.ecrit, 'new')}</div>`;
-    } else h += `<div><span class="label">${p.type === 'ajout de séquence' ? esc(p.avant) : 'Ligne à supprimer'}</span>${bloc(p.type === 'ajout de séquence' ? p.texte : p.avant, p.type === 'ajout de séquence' ? 'new' : '')}</div>`;
+    if (tableau) h += `<div>${bloc(p.texte)}</div>${p.ecrit ? `<p class="hint" style="margin:0">${esc(p.ecrit)}</p>` : ''}`;
+    else if (rq) h += `<div><span class="label">Question</span>${bloc(p.question || p.colonne.replace(/^Question : /, ''))}</div>` + (p.avant ? avantApres(p.avant, p.ecrit || p.texte) : `<div><span class="label">Réponse proposée</span>${bloc(p.ecrit || p.texte, 'new')}</div>`);
+    else if (p.type === 'cellule') h += avantApres(p.avant, p.ecrit || p.texte);
+    else h += `<div><span class="label">${p.type === 'ajout de séquence' ? esc(p.avant) : 'Ligne à supprimer'}</span>${bloc(p.type === 'ajout de séquence' ? p.texte : p.avant, p.type === 'ajout de séquence' ? 'new' : '')}</div>`;
     if (att && conf != null) h += `<div class="ecartbox pconf" role="note"><b>⚠ Conflit</b> <span>${esc(p.conflit || 'Le dépouillement a changé depuis la proposition.')}</span>${conf !== true ? `<span class="label" style="display:block;margin-top:6px">État actuel de la cellule</span>${bloc(conf)}` : ''}</div>`;
     if (p.commentaires) h += `<div class="pcom">${p.commentaires.split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>`;
     if (PROP.msg[p.id]) h += `<p class="log${/^⚠/.test(PROP.msg[p.id]) ? ' err' : ''}" style="margin:8px 0 0">${esc(PROP.msg[p.id])}</p>`;
-    if (att && admin) {
-      const val = PROP.edits[p.id] != null ? PROP.edits[p.id] : p.texte;
-      if (cel) h += `<label class="pl"><span class="label">Texte à écrire (corrigeable)</span><textarea rows="3" data-pedit="${esc(p.id)}"${dis}>${esc(val)}</textarea></label>`;
-      h += `<div class="row"><button class="btn primary" type="button" data-act="webPValider" data-id="${esc(p.id)}"${dis}>Valider</button>
-        ${conf != null ? `<button class="btn" type="button" data-act="webPForcer" data-id="${esc(p.id)}"${dis}>${PROP.armed[p.id] ? 'Confirmer : écrire quand même' : 'Valider quand même'}</button>` : ''}
-        <button class="btn" type="button" data-act="webPRefuser" data-id="${esc(p.id)}"${dis}>Refuser</button></div>`;
-    }
-    if (att && moi && !admin) h += `<div class="row"><button class="btn small" type="button" data-act="webPRetirer" data-id="${esc(p.id)}"${dis}>Retirer ma proposition</button></div>`;
-    if (att && W.peut('commenter')) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(PROP.comments[p.id] || '')}" placeholder="Commenter…" autocomplete="off"><button class="btn small" type="button" data-act="webPCommenter" data-id="${esc(p.id)}"${dis}>Commenter</button></div>`;
+    if (!att) return h + '</div>';
+    if (corr != null) h += `<label class="pl"><span class="label">Ta correction</span><textarea rows="${Math.min(10, Math.max(2, corr.split('\n').length + 1))}" data-pedit="${esc(p.id)}"${dis}>${esc(corr)}</textarea></label>`;
+    const commenter = !W.peut('commenter') || com != null ? '' : bouton('webPCommOuvrir', 'Commenter', 'linkbtn');
+    h += `<div class="row">${!admin ? '' : tableau ? bouton('webPTableau', 'Préparer l’import ›', 'btn primary') + bouton('webPRefuser', 'Refuser')
+      : bouton('webPValider', corr != null ? 'Valider la correction' : 'Valider', 'btn primary') + (conf != null ? bouton('webPForcer', PROP.armed[p.id] ? 'Confirmer : écrire quand même' : 'Valider quand même') : '')
+        + (TYPE_CEL.includes(p.type) ? corr != null ? bouton('webPCorrFermer', 'Annuler la correction') : bouton('webPCorriger', 'Corriger') : '') + bouton('webPRefuser', 'Refuser')}${commenter}</div>`;
+    if (com != null) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(com)}" placeholder="Commentaire…" aria-label="Commentaire" autocomplete="off">${bouton('webPCommenter', 'Envoyer', 'btn small')}</div>`;
     return h + '</div>';
+  }
+  // ouvre (texte) ou ferme (null) la correction ou le commentaire d'une proposition
+  function propOuvrir(quoi, id, texte) {
+    if (texte == null) delete PROP[quoi][id]; else PROP[quoi][id] = texte;
+    rerenderSeq();
+    const x = document.querySelector(`[data-${quoi === 'edits' ? 'pedit' : 'pcom'}="${CSS.escape(id)}"]`) || document.querySelector(`[data-act="webPCorriger"][data-id="${CSS.escape(id)}"]`);
+    if (x) { x.focus(); if (x.setSelectionRange) x.setSelectionRange(x.value.length, x.value.length); }
   }
   // jalon 4b : les propositions d'un même réimport Excel sont regroupées (« Tout valider (sauf conflits) », « Tout refuser »)
   function groupes(L) {
@@ -3876,10 +4134,12 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
         : act === 'séquence ajoutée' ? `Annulé : la séquence ${e0.seq} est retirée du dépouillement.`
         : act === 'séquence supprimée' ? `Annulé : la séquence ${e0.seq} est remise dans le dépouillement, à sa place.`
         : act === 'informations du projet' ? 'Annulé : les informations du projet reprennent leur texte d’avant.'
+        : rep.versions ? 'Annulé : le numéro de version d’avant est remis.'
         : rep.pdt !== undefined ? 'Annulé : le plan de travail d’avant est remis en place.'
         : 'Annulé : le texte d’avant est remis dans le dépouillement' + (e0.onglet && !surDep ? ' (onglet ' + e0.onglet + ')' : '') + '.';
       // jalon 4b : fiches décors (onglet DECORS) et questions (onglet QUESTIONS) annulables aussi
-      if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
+      if (rep.versions) versionsRecues(rep);
+      else if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
       else if (rep.questions && W.payload) { W.payload.questions = rep.questions; majLocale(); }
       else if (rep.pdt !== undefined && W.payload) { W.payload.pdt = rep.pdt; majLocale(); }
       else if (rep.parametres && W.payload) { W.payload.parametres = rep.parametres; majLocale(); }
@@ -3953,17 +4213,19 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     else if (a === 'webPropClose') { PROP.open = null; PROP.err = ''; rerenderSeq(); }
     else if (a === 'webPropSend') envoyer();
     else if (a === 'webPList') { PROP.msg = {}; PROP.lotMsg = ''; chargerPropositions(true); }
-    else if (a === 'webPValider' && p) agir('decider', { id, decision: 'valider', texte: PROP.edits[id] != null ? PROP.edits[id] : undefined }, id);
+    else if (a === 'webPValider' && p) agir('decider', { id, decision: 'valider', texte: PROP.edits[id] }, id);
+    else if (a === 'webPCorriger' && p) propOuvrir('edits', id, p.texte);
+    else if (a === 'webPCorrFermer') propOuvrir('edits', id, null);
+    else if (a === 'webPCommOuvrir') propOuvrir('comments', id, '');
     else if (a === 'webPForcer' && p) {
       if (!PROP.armed[id]) { PROP.armed[id] = 1; rerenderSeq(); return; }
-      agir('decider', { id, decision: 'valider', force: true, texte: PROP.edits[id] != null ? PROP.edits[id] : undefined }, id);
+      agir('decider', { id, decision: 'valider', force: true, texte: PROP.edits[id] }, id);
     }
     else if (a === 'webPRefuser' && p) agir('decider', { id, decision: 'refuser' }, id);
     else if (a === 'webPLot') {
       if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = b.dataset.decision === 'valider' ? 'Confirmer : tout valider' : 'Confirmer : tout refuser'; b.classList.add('primary'); return; }
       deciderLot(b.dataset.imp, b.dataset.decision);
     }
-    else if (a === 'webPRetirer' && p) agir('retirerProposition', { id }, id);
     else if (a === 'webPCommenter' && p) { if ((PROP.comments[id] || '').trim()) agir('commenterProposition', { id, texte: PROP.comments[id] }, id); }
     else if (a === 'webJList') { PROP.jmsg = ''; PROP.jerr = ''; chargerJournal(true); rerenderSeq(); }
     else if (a === 'webJSuite') journalAncien();
@@ -4294,16 +4556,16 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     direMessages();
   }
   // ailleurs : on part vers un autre endroit de l'app, le focus n'est pas rendu au bouton d'origine
-  function fermerModal(ailleurs) { if (ailleurs) FEN.origine = null; QM.mode = ''; CM.open = false; CM.s = null; MOD = null; modal(''); }
-  const aSaisie = () => MOD ? modChanges().length > 0 : QM.mode ? nettoyer(QM.texte) !== nettoyer(QM.avant)
+  function fermerModal(ailleurs) { if (ailleurs) FEN.origine = null; QM.mode = ''; CM.open = false; CM.s = null; MOD = null; VT.docs = null; modal(''); }
+  const aSaisie = () => MOD ? modChanges().length > 0 : VT.docs ? versionsTapees().length > 0 : QM.mode ? nettoyer(QM.texte) !== nettoyer(QM.avant)
     : !!(CM.open && CM.s && CM.col) && nettoyer(CM.texte) !== nettoyer(CM.actuel != null ? CM.actuel : CM.s.cells[CM.col]);
-  const occupee = () => QM.busy || CM.busy;
+  const occupee = () => QM.busy || CM.busy || VT.busy;
   // suite : ce qui était demandé en plus de fermer (page d'avant, ajout d'une séquence…), fait seulement si la saisie est abandonnée
   function quitterFenetre(suite) {
     if (!fenOuverte() || occupee()) return;
     if (!aSaisie()) { fermerModal(!!suite); if (suite) suite(); return; }
     FEN.suite = suite || null; if (FEN.confirme) return;
-    FEN.tenu = tenir(fen); FEN.confirme = true; fen.firstElementChild.inert = true;
+    FEN.tenu = tenir(fen) || FEN.tenu; FEN.confirme = true; fen.firstElementChild.inert = true;
     fen.insertAdjacentHTML('beforeend', `<div class="wmconf"><div class="wmconfb" role="alertdialog" aria-modal="true" aria-labelledby="wmConfT" aria-describedby="wmConfP"><b id="wmConfT">Abandonner la saisie ?</b><p id="wmConfP">Ton texte n’est pas enregistré.</p>
       <div class="row"><button class="btn" type="button" data-act="webFenAbandon">Abandonner</button><button class="btn primary" type="button" data-act="webFenGarder" id="wmGarder">Continuer la saisie</button></div></div></div>`);
     document.getElementById('wmGarder').focus();
@@ -4313,9 +4575,10 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     FEN.confirme = false; FEN.suite = null; fen.firstElementChild.inert = false;
     if (!FEN.tenu || !FEN.tenu()) fen.firstElementChild.focus({ preventScroll: true });
   }
-  // un texte sélectionné jusqu'au bord ne ferme pas la fenêtre : le clic doit commencer et finir à côté
+  // un texte sélectionné jusqu'au bord ne ferme pas la fenêtre : le clic doit commencer et finir à côté. Le champ en cours est noté
+  // avant que ce clic ne le quitte : « Continuer la saisie » y revient.
   let clicDehors = false;
-  fen.addEventListener('pointerdown', e => { clicDehors = e.target === fen || e.target.classList.contains('wmconf'); });
+  fen.addEventListener('pointerdown', e => { clicDehors = e.target === fen || e.target.classList.contains('wmconf'); if (e.target === fen) FEN.tenu = tenir(fen) || FEN.tenu; });
   fen.addEventListener('click', e => {
     const b = e.target.closest('[data-act^="webFen"]'), dehors = clicDehors; clicDehors = false;
     if (b ? b.dataset.act === 'webFenGarder' : dehors && e.target.classList.contains('wmconf')) garderSaisie();
@@ -4385,7 +4648,9 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
   // render() refait toute la page : après un filtre, un envoi, une relecture du dépouillement. Ce que la personne avait sous la main est
   // noté avant et remis après : élément actif et curseur, texte tapé dans une fiche décor, parties ouvertes ou fermées à la main,
   // défilement des tableaux, comparaison affichée. Page changée : rien n'est repris, le focus va au titre, que le lecteur d'écran annonce.
-  const DESSIN = { page: null, tenu: null, attente: null, vues: false, plis: {}, defauts: {}, saisie: null, defile: [], filtre: '', cmp: '', resume: '' };
+  // Version 19 : une page quittée pour une séquence, un décor ou un jour de FDS est retrouvée au retour comme elle était (retour), sauf si un
+  // filtre a changé entre-temps ; passer par un autre onglet l'oublie.
+  const DESSIN = { page: null, tenu: null, attente: null, vues: false, plis: {}, defauts: {}, saisie: null, defile: [], filtre: '', cmp: '', resume: '', quittees: {}, retour: null };
   const DEFILENT = '.tablewrap, .xllist, .emdeclist';
   // parties repliables, par identifiant, sinon par classe, titre (sans ses nombres) et rang
   function plisDe(main) {
@@ -4396,7 +4661,9 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     });
     return out;
   }
-  const filtreDe = main => { const f = main.querySelector('.activef'); return (f ? f.textContent.replace(/\d+/g, '') : '') + '|' + document.getElementById('epSel').value; };
+  const filtreDe = main => { const f = main.querySelector('.activef'); return [f ? f.textContent.replace(/\d+/g, '') : '', document.getElementById('epSel').value, document.getElementById('q').value].join('|'); };
+  const detail = page => (/^#(seq|decor|fds)-/.exec(page) || [''])[0];
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';   // retour du navigateur : la place est reprise ici, pas par lui
   function viserTitre(h) { if (!h) return; h.tabIndex = -1; h.focus({ preventScroll: true }); }
   // la ligne activée va disparaître (fiche rattachée…) : le focus ira à cet élément au prochain dessin, sinon au titre de la page
   function viserApres(id) {
@@ -4418,46 +4685,71 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     D.saisie = f ? { cle: f.dataset.key, champs: [...f.querySelectorAll('input[id], textarea[id]')].filter(x => x.value !== x.defaultValue).map(x => [x.id, x.value]) } : null;
     D.defile = [...main.querySelectorAll(DEFILENT)].map(x => [x.scrollLeft, x.scrollTop]);
     D.filtre = filtreDe(main); D.cmp = c ? c.innerHTML : '';
+    const page = pageOuverte(), de = D.page; D.retour = null; if (de === null || page === de) return;
+    D.quittees[de] = { de, y: window.scrollY, plis: D.plis, defauts: D.defauts, defile: D.defile, filtre: D.filtre };
+    if (detail(de) && detail(de) !== detail(page) && D.quittees[page]) D.retour = Object.assign({}, D.quittees[page], { de });
+    if (!detail(page)) D.quittees = {};
   };
   W.apresRendu = function () {
     const main = document.getElementById('main'), D = DESSIN, page = pageOuverte(), meme = page === D.page, ouverture = D.page === null, L = !meme && LISTES[page];
     D.page = page; majBarre(); renderMsg(); if (L && L[0][L[1]]) setTimeout(() => L[3](false), 0);
     const cmp = document.getElementById('cmp'); if (meme && cmp && D.cmp) cmp.innerHTML = D.cmp;
-    const plis = plisDe(main), defauts = {};
-    Object.keys(plis).forEach(k => { const d = plis[k]; defauts[k] = d.open; if (meme && k in D.plis && D.defauts[k] === d.open) d.open = D.plis[k]; });
+    if (D.retour && D.retour.filtre !== filtreDe(main)) D.retour = null;
+    const plis = plisDe(main), defauts = {}, R = meme ? D : D.retour;
+    Object.keys(plis).forEach(k => { const d = plis[k]; defauts[k] = d.open; if (R && k in R.plis && R.defauts[k] === d.open) d.open = R.plis[k]; });
     D.defauts = defauts;
     const f = document.getElementById('decorForm');
     if (meme && f && D.saisie && D.saisie.cle === f.dataset.key) D.saisie.champs.forEach(([id, v]) => { const x = document.getElementById(id); if (x) x.value = v; });
-    if (meme && D.filtre === filtreDe(main)) { const L = main.querySelectorAll(DEFILENT); D.defile.forEach(([x, y], i) => { if (L[i] && (x || y)) { L[i].scrollLeft = x; L[i].scrollTop = y; } }); }
+    if (R && R.filtre === filtreDe(main)) { const L = main.querySelectorAll(DEFILENT); R.defile.forEach(([x, y], i) => { if (L[i] && (x || y)) { L[i].scrollLeft = x; L[i].scrollTop = y; } }); }
     const h = main.querySelector('h1'), s = W.app && W.app.seq(), titre = params().title || 'Dépouillement déco';
     const nom = s ? ['Séq. ' + s.label, s.decor].filter(Boolean).join(' · ') : h ? h.textContent.replace(/\s+/g, ' ').trim() : '';
     document.title = nom ? nom + ' · ' + titre : titre;
     const a = document.activeElement, perdu = !a || a === document.body;
     if (!ouverture && !fenOuverte() && (meme || D.vues) && D.tenu) { const repris = D.tenu(); if (repris === null) D.attente = D.tenu; else if (!repris) viserTitre(h); }
-    else if (!ouverture && !fenOuverte() && !meme) { if (perdu) viserTitre(h); else if (a.id !== 'q') annoncer(nom); }
+    else if (!ouverture && !fenOuverte() && !meme) { if (!perdu && a.id !== 'q') annoncer(nom); else if (perdu && !D.retour) viserTitre(h); }
     const r = main.querySelector('.summary'), t = r ? r.textContent.replace(/\s+/g, ' ').trim() : '';
     if (t && t !== D.resume && document.activeElement && document.activeElement.id === 'q') annoncer(t);
     D.resume = t; direMessages();
   };
+  // appelé par route() une fois la page dessinée ; vrai si elle est reprise où elle en était. La dernière séquence vue (ou le décor, ou le jour)
+  // est à l'écran, sa ligne s'allume un instant et son lien a le focus
+  W.reprendre = function () {
+    const R = DESSIN.retour, main = document.getElementById('main'); DESSIN.retour = null; if (!R) return false;
+    window.scrollTo(0, R.y);
+    const haut = barreHaut.getBoundingClientRect().bottom, L = [...main.querySelectorAll('a[href]')].filter(x => x.getAttribute('href') === R.de && x.getClientRects().length && !x.closest('details:not([open]) > :not(summary)'));
+    const lien = L.find(x => { const r = x.getBoundingClientRect(); return r.top >= haut && r.bottom <= innerHeight; }) || L[0], a = document.activeElement;
+    if (!fenOuverte() && (!a || a === document.body)) { if (lien) lien.focus({ preventScroll: true }); else viserTitre(main.querySelector('h1')); }
+    const tr = lien && lien.closest('tr[id]'); if (lien) (tr || lien).scrollIntoView({ block: 'nearest' });
+    if (tr) { tr.classList.add('flash'); setTimeout(() => tr.classList.remove('flash'), 1600); }
+    return true;
+  };
 
   // ---------- en-tête (ordinateur) : titre du projet, puis un encadré par document avec sa version (version 18) ----------
-  // Scénario et PDT : version lue dans le nom du fichier, ou tapée au dépôt. Dépouillement : PARAMETRES › VERSION DEPOUILLEMENT, notée à
-  // l'import d'un tableau. Rien n'est deviné : « V? » quand elle n'est écrite nulle part. Encadré blanc : il s'ouvre ; gris : il informe.
+  // Scénario et PDT : version lue dans le nom du fichier, ou tapée. Dépouillement : PARAMETRES › VERSION DEPOUILLEMENT, notée à l'import
+  // d'un tableau, ou tapée. Rien n'est deviné : « V? » quand elle n'est écrite nulle part. Encadré blanc : il s'ouvre ; gris : il informe.
   const jourHeure = iso => { const d = new Date(iso); return isNaN(d) ? '?' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' à ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); };
-  const V = v => (v ? 'V' + esc(v) : 'V?');
+  const V = v => !v ? 'V?' : /^\d/.test(v) ? 'V' + esc(v) : esc(v);   // « V3.1 », mais « bleue » tel quel
+  W.nomV = V;
   const ordreV = (a, b) => a.localeCompare(b, 'fr', { numeric: true });
   function versionsScen() {
-    const sc = lastSnap && lastSnap.scen, F = sc ? sc.parts : ((W.payload.scenarios && W.payload.scenarios.fichiers) || []).map(x => ({ ep: epDuNom(x.nom), name: x.nom }));
-    return F.map(x => ({ ep: x.ep, v: versionDuNom(x.name) })).sort((a, b) => a.ep - b.ep);
+    const sc = lastSnap && lastSnap.scen, tapees = W.payload.versions || {};
+    const F = sc ? sc.parts : ((W.payload.scenarios && W.payload.scenarios.fichiers) || []).map(x => ({ ep: epDuNom(x.nom), name: x.nom, cle: x.id + '-' + x.maj }));
+    return F.map(x => { const lue = versionDuNom(x.name); return { ep: x.ep, nom: x.name, cle: x.cle, lue, v: tapees[x.cle] || lue }; }).sort((a, b) => a.ep - b.ep);
   }
+  const nomEp = x => x.ep ? 'Épisode ' + x.ep : 'Sans épisode';
+  // version 19 : un administrateur ouvre la fenêtre des numéros depuis n'importe quel encadré (il faut le script de la version 19)
+  const peutTaper = () => W.peut('infosProjet') && !!W.payload.versions;
   function versionsHTML() {
     const p = W.payload; if (!p) return '';
-    const boite = (nom, val, aide) => `<span class="hv"${aide ? ` title="${esc(aide)}"` : ''}><span>${nom}</span> <b>${val}</b></span>`;
+    const taper = peutTaper();
+    const boite = (nom, val, aide, k) => taper && k ? `<button class="hv" type="button" data-act="webVersions" data-k="${k}" aria-haspopup="dialog" title="${esc(aide || 'Changer le numéro de version')}"><span>${nom}</span> <b>${val}</b>${crayon}</button>`
+      : `<span class="hv"${aide ? ` title="${esc(aide)}"` : ''}><span>${nom}</span> <b>${val}</b></span>`;
     const L = versionsScen(), vs = [...new Set(L.map(x => x.v))], connues = vs.filter(Boolean).sort(ordreV), der = connues[connues.length - 1];
-    const scen = !L.length ? boite('Scénario', 'aucun') : vs.length === 1 ? boite('Scénario', V(vs[0]), vs[0] ? '' : 'La version n’est pas dans le nom du PDF')
-      : `<details class="hvd"><summary class="hv"><span>Scénario</span> <b>${V(connues[0])}${connues.length > 1 ? ' à ' + V(der) : ''}</b></summary><ul>${L.map(x => `<li><span>${x.ep ? 'Épisode ' + x.ep : 'Sans épisode'}</span><b>${V(x.v)}</b></li>`).join('')}</ul></details>`;
+    const absent = 'Le numéro n’est pas dans le nom du PDF' + (taper ? ' : clique pour le taper' : ''), de = V(connues[0]) + (connues.length > 1 ? ' à ' + V(der) : '') + (connues.length && L.some(x => !x.v) ? ', V?' : '');
+    const scen = !L.length ? boite('Scénario', 'aucun') : vs.length === 1 || taper ? boite('Scénario', de, L.some(x => !x.v) ? absent : '', 'scenario')
+      : `<details class="hvd"><summary class="hv"><span>Scénario</span> <b>${de}</b></summary><ul>${L.map(x => `<li><span>${nomEp(x)}</span><b>${V(x.v)}</b></li>`).join('')}</ul></details>`;
     const vd = versionTapee(params().versionDep), pdt = p.pdt;
-    return scen + boite('PDT', pdt ? V(pdt.version) : 'aucun', pdt ? pdt.fichier : '') + boite('Dépouillement', V(vd), vd ? '' : 'La version sera notée au prochain import d’un tableau, ou dans PARAMETRES, ligne VERSION DEPOUILLEMENT')
+    return scen + (pdt ? boite('PDT', V(pdt.version), pdt.fichier, 'pdt') : boite('PDT', 'aucun')) + boite('Dépouillement', V(vd), vd ? '' : taper ? 'Clique pour taper le numéro' : 'Numéro de version pas encore noté', 'dep')
       + `<span class="hvmaj">${p.maj ? boite('Dernière MAJ', jourHeure(p.maj), 'Dernière modification du dépouillement') : boite('Lu le', jourHeure(p.lu))}</span>`;
   }
   let entete0 = null;
@@ -4470,6 +4762,54 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     const d = el.querySelector('details'); if (d) d.open = ouvert;
     if (tenu) tenu();
   };
+  // ---------- version 19 : numéros de version tapés par un administrateur ----------
+  // Une seule fenêtre pour tous les documents, au numéro de l'encadré cliqué. Un numéro tapé ne vaut que pour le fichier en place : le
+  // fichier suivant prend celui de son nom. Un champ de scénario vidé, ou qui redit le nom du fichier, retire le numéro tapé.
+  const VT = { docs: null, val: {}, busy: false, err: '' };
+  function versionsDocs() {
+    const L = versionsScen(), pdt = W.payload.pdt;
+    return L.map((x, i) => ({ id: 'vtS' + i, quoi: 'scenario', cle: x.cle, nom: x.nom, titre: L.length > 1 ? nomEp(x) : 'Scénario', v: x.v, lue: x.lue }))
+      .concat(pdt ? { id: 'vtP', quoi: 'pdt', cle: pdt.cle, nom: pdt.fichier, titre: 'PDT', v: pdt.version } : [], { id: 'vtD', quoi: 'dep', titre: 'Dépouillement', v: versionTapee(params().versionDep) });
+  }
+  const versionsTapees = () => VT.docs.map(d => Object.assign({}, d, { tape: versionTapee(VT.val[d.id]) })).filter(d => d.tape !== d.v);
+  function versionsFenetre(premier) {
+    const dis = VT.busy ? ' disabled' : '', S = VT.docs.filter(d => d.quoi === 'scenario');
+    const champ = d => `<label class="vtl" for="${d.id}"><span class="label">${esc(d.titre)}</span><input id="${d.id}" data-vt="${d.id}" value="${esc(VT.val[d.id])}" placeholder="?" autocomplete="off" maxlength="20"${dis}><span class="hint">${esc(d.nom || '')}</span></label>`;
+    modal(`${fenTete('Numéros de version', 'Lus dans le nom des fichiers. Tape un numéro s’il manque ou s’il est faux.', 'webVersionsFermer')}
+      <form id="vtForm" class="vtform">${S.length > 1 ? `<fieldset><legend class="label">Scénario</legend>${S.map(champ).join('')}</fieldset>` : ''}${VT.docs.filter(d => S.length < 2 || d.quoi !== 'scenario').map(champ).join('')}
+        <p class="hint">Au prochain fichier importé, le numéro écrit dans son nom remplace celui-ci.</p>${VT.err ? `<p class="log err" id="vtErr">${esc(VT.err)}</p>` : ''}
+        <div class="row wmfoot"><button class="btn" type="button" data-act="webVersionsFermer"${dis}>Annuler</button><button class="btn primary" type="submit" id="vtOk"${dis}>${VT.busy ? 'Enregistrement…' : 'Enregistrer'}</button></div></form>`, premier);
+  }
+  function versionsOuvrir(quoi) {
+    const docs = versionsDocs(), D = docs.filter(d => d.quoi === quoi), d = D.find(x => !x.v) || D[0]; if (!d) return;
+    Object.assign(VT, { docs, val: Object.fromEntries(docs.map(x => [x.id, x.v])), busy: false, err: '' });
+    versionsFenetre('#' + d.id);
+  }
+  function versionsRecues(rep) {
+    if (!W.payload) return;
+    ['versions', 'pdt', 'parametres'].forEach(k => { if (rep[k] !== undefined) W.payload[k] = rep[k]; });
+    majLocale();
+  }
+  async function versionsEcrire() {
+    if (VT.busy) return;
+    const L = versionsTapees(), sans = L.find(d => d.quoi === 'pdt' && !d.tape); if (!L.length) return fermerModal();
+    if (sans) { VT.err = 'Indique la version de ce PDT (exemple : 3.1).'; return versionsFenetre(); }
+    VT.busy = true; VT.err = ''; versionsFenetre();
+    try {
+      const rep = await enchainer(() => call('noterVersions', { versions: L.map(d => ({ quoi: d.quoi, cle: d.cle, nom: d.nom, version: d.quoi === 'scenario' && d.tape === d.lue ? '' : d.tape })) }));
+      VT.busy = false; fermerModal(); versionsRecues(rep); renderMsg();
+      toast('✓ <b>' + (L.length > 1 ? L.length + ' numéros de version enregistrés' : esc(L[0].titre) + ' ' + V(L[0].tape || L[0].lue)) + '</b> · noté dans l’historique');
+    } catch (e) {
+      VT.busy = false; if (refusal(e) && !W.payload) return;
+      VT.err = e.message; versionsFenetre();
+    }
+  }
+  document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.vt; if (k && VT.docs) VT.val[k] = e.target.value; });
+  document.addEventListener('submit', e => { if (e.target.id === 'vtForm') { e.preventDefault(); versionsEcrire(); } });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-act^="webVersions"]'); if (!b) return;
+    if (b.dataset.act === 'webVersions') versionsOuvrir(b.dataset.k); else quitterFenetre();
+  });
   // hauteur de l'en-tête, pour tout ce qui se cale dessous (--hdrh au téléphone, --headh sur ordinateur)
   const barreHaut = document.querySelector('header.top'), petitEcran = matchMedia('(max-width: 760px)');
   const direHauteur = () => {
@@ -4711,10 +5051,7 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
   // retours du 07/12/2026 : questions ouvertes = onglet QUESTIONS sans réponse + colonnes QUESTIONS remplies (même niveau)
   const qOuvertesDe = L => { const set = new Set((L || []).map(s => normSeq(seqText(s) || s.label))); return questions().filter(q => !q.reponse && set.has(normSeq(q.seq))).concat(colQs(L || [])); };
   W.qOuvertes = L => qOuvertesDe(L).length;
-  W.needQ = function (seqs) {
-    const qs = qOuvertesDe(seqs);
-    return qs.length ? `<div class="needq"><h3>Questions ouvertes · ${qs.length}</h3><ul>${qs.map(q => `<li><span class="nt">${q.pour ? pourTags(q) : ''} ${esc(q.question)}</span><span class="ns">${seqLink(q.seq)}</span></li>`).join('')}</ul></div>` : '';
-  };
+  Object.assign(W, { questionsDe: qOuvertesDe, pourTags, lienSeq: seqLink });   // page décor (fiche.js)
 
   // ---------- retours du 07/12/2026 : plan de tournage (Chiffres) replié ----------
   // Le jour même (ou, à défaut, le prochain jour de tournage) est ouvert ; les jours passés et à venir sont repliés.
@@ -4738,11 +5075,6 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     const cle = ficheCle((d.ville ? d.ville + ' - ' : '') + (d.name || d.decor || ''));
     return { dossier: F.dossier, liste: (F.fichiers || []).filter(f => ficheCle(f.nom) === cle) };
   };
-  W.interventionHTML = function (d) {
-    const r = W.fichesDe(d); if (!r) return '';
-    return `<div class="dfiche dinter"><span class="lt">Fiche d’intervention</span>${r.liste.length ? r.liste.map(f => `<button class="btn small" type="button" data-act="webFicheInt" data-id="${esc(f.id)}">${esc(f.nom)}</button>`).join('')
-      : `<span class="hint">Aucune fiche d’intervention${r.dossier ? '' : ' (pas de dossier FICHES INTERVENTION à côté du dépouillement)'}</span>`}</div>`;
-  };
   async function ouvrirFiche(id) {
     const w = window.open('', '_blank');
     try { if (w) w.document.write('<p style="font-family:sans-serif">Chargement de la fiche d’intervention…</p>'); } catch (e) {}
@@ -4756,21 +5088,25 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
 
   // ---------- crayon du tableau (retours du 07/12/2026 : un seul, à côté du bouton Excel) ----------
   // « Modifier une cellule » (admin, écrit tout de suite) / « Demander une modification » (contributeur, validée par un admin) :
-  // on choisit la séquence, puis la colonne.
-  const CM = { open: false, s: null, seqTxt: '', col: '', texte: '', actuel: null, busy: false, err: '' };
+  // on choisit la séquence, puis la colonne. Version 19 : un clic sur une case du tableau ouvre la même fenêtre, séquence et colonne déjà choisies (deCase).
+  const CM = { open: false, deCase: false, s: null, seqTxt: '', col: '', texte: '', actuel: null, busy: false, err: '' };
   W.cm = CM;
-  // version 14 : le crayon et Excel sont dans la barre fixe en haut (ordinateur) ; sur téléphone, sur la ligne du titre (sans id)
-  W.crayonTab = function (sansId) {
+  // version 19 : à côté du titre « Dépouillement », Écrans et animations, Excel et le crayon (ordinateur), Filtres et le crayon (téléphone, où
+  // Écrans et animations est dans la feuille des filtres) ; la barre du haut est la même dans tous les onglets
+  W.crayonTab = function () {
     if (!dep() || !modCols().length) return '';
     const lab = estAdmin() ? 'Modifier une cellule' : 'Demander une modification';
-    return `<button class="btn modbtn tabpen" type="button" data-act="webCrayon"${sansId ? '' : ' id="crOpen"'} aria-label="${esc(lab)}" title="${esc(lab)}">${crayon}</button>`;
+    return `<button class="btn modbtn tabpen" type="button" data-act="webCrayon" id="crOpen" aria-label="${esc(lab)}" title="${esc(lab)}">${crayon}</button>`;
   };
+  W.ecransBtn = (actif, tel) => `<button class="btn ecrbtn ${tel ? 'smonly' : 'nosm'}" type="button" data-act="ecrF" id="${tel ? 'fEcrTel' : 'fEcr'}" aria-pressed="${actif}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>Écrans et animations</button>`;
   const seqsAvecLigne = () => ((W.app && W.app.seqs()) || []).filter(x => x.cells);
-  function crayonOuvrir(hash) {
-    const s = hash ? seqsAvecLigne().find(x => x.hash === hash) || null : null;
-    Object.assign(CM, { open: true, s, seqTxt: s ? seqText(s) || s.label : '', col: '', texte: '', actuel: null, busy: false, err: '' });
+  function crayonOuvrir(hash, col) {
+    const s = hash ? seqsAvecLigne().find(x => x.hash === hash) || null : null, deCase = !!(s && col);
+    Object.assign(CM, { open: true, deCase, s, seqTxt: s ? seqText(s) || s.label : '', col: deCase ? col : '', texte: deCase ? String(s.cells[col] || '') : '', actuel: null, busy: false, err: '' });
     dessinerCrayon();
+    if (deCase) setTimeout(() => { const t = document.getElementById('crTexte'); if (t && document.activeElement === t) t.setSelectionRange(t.value.length, t.value.length); }, 40);   // curseur à la fin du texte
   }
+  W.modifierCase = crayonOuvrir;
   function choisirSeq(t) {
     const v = normSeq(t), s = v ? seqsAvecLigne().find(x => normSeq(seqText(x) || x.label) === v) || null : null;
     if (s === CM.s) return;
@@ -4784,17 +5120,19 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     const s = CM.s, cols = modCols(), c = cols.find(x => x.key === CM.col);
     const actuel = !s || !c ? '' : CM.actuel != null ? CM.actuel : String(s.cells[c.key] || '');
     const dis = CM.busy ? ' disabled' : '', admin = estAdmin();
-    const saisie = c && estSugg(c) ? `<input id="crTexte" list="sg-${esc(c.key)}" value="${esc(CM.texte)}" autocomplete="off"${dis}>${datalist(c)}` : `<textarea id="crTexte" rows="4"${dis}>${esc(CM.texte)}</textarea>`;
+    const saisie = c && estSugg(c) ? `<input id="crTexte" list="sg-${esc(c.key)}" value="${esc(CM.texte)}" autocomplete="off"${dis}>${datalist(c)}` : `<textarea id="crTexte" rows="${Math.min(12, Math.max(4, Math.ceil(CM.texte.length / 60), CM.texte.split('\n').length))}"${dis}>${esc(CM.texte)}</textarea>`;
     const lie = (vide, plus) => CM.err ? ` aria-describedby="crErr"${vide ? ' aria-invalid="true"' : ''}` : plus ? ` aria-describedby="${plus}"` : '';
-    modal(`${fenTete(admin ? 'Modifier une cellule' : 'Demander une modification', s ? `Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}` : 'Choisis la séquence et la colonne', 'webCrClose')}
-      <label class="pl"><span class="label">Séquence</span><input id="crSeq"${lie(!s, CM.seqTxt && !s ? 'crSeqKo' : '')} list="crSeqs" value="${esc(CM.seqTxt)}" placeholder="N° de séquence" autocomplete="off" inputmode="text"${dis}><datalist id="crSeqs">${seqsAvecLigne().map(x => `<option value="${esc(seqText(x) || x.label)}">${esc(x.decor || '')}</option>`).join('')}</datalist></label>
+    const choix = CM.deCase ? '' : `<label class="pl"><span class="label">Séquence</span><input id="crSeq"${lie(!s, CM.seqTxt && !s ? 'crSeqKo' : '')} list="crSeqs" value="${esc(CM.seqTxt)}" placeholder="N° de séquence" autocomplete="off" inputmode="text"${dis}><datalist id="crSeqs">${seqsAvecLigne().map(x => `<option value="${esc(seqText(x) || x.label)}">${esc(x.decor || '')}</option>`).join('')}</datalist></label>
       ${CM.seqTxt && !s ? `<p class="hint" id="crSeqKo" style="margin:0">Aucune séquence « ${esc(CM.seqTxt)} » dans le dépouillement.</p>` : ''}
-      <label class="pl"><span class="label">Colonne</span><select id="crCol"${lie(!!s && !c)}${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-      ${c && s ? `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>
+      <label class="pl"><span class="label">Colonne</span><select id="crCol"${lie(!!s && !c)}${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`;
+    const quoi = s ? `Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}` : 'Choisis la séquence et la colonne';
+    modal(`${fenTete(CM.deCase ? `${admin ? 'Modifier' : 'Demander une modification'} · ${esc(c.name)}` : admin ? 'Modifier une cellule' : 'Demander une modification', quoi, 'webCrClose')}
+      ${choix}
+      ${c && s ? `${CM.deCase && CM.actuel == null ? '' : `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>`}
       <label class="pl"><span class="label">Nouveau texte</span>${saisie}</label>${alerteHTML(c, CM.texte, 'id="crWarn"')}` : ''}
       <p class="hint">${admin ? 'Tu es administrateur : le changement est effectif immédiatement.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS et du PDT : elle ne se modifie pas.'}</p>
       ${CM.err ? `<p class="log err" id="crErr">${esc(CM.err)}</p>` : ''}
-      <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`, s ? '#crCol' : '#crSeq');
+      <div class="row wmfoot">${CM.deCase ? `<button class="btn wmgauche" type="button" data-act="webCrSeq"${dis}>Ouvrir la séquence</button>` : ''}<button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`, CM.deCase ? '#crTexte' : s ? '#crCol' : '#crSeq');
   }
   async function crayonEnvoyer() {
     const s = CM.s, c = modCols().find(x => x.key === CM.col);
@@ -4840,11 +5178,35 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     setTimeout(() => { const t = document.getElementById('crTexte'); if (t) t.focus(); }, 30);
   });
 
+  // nouveau texte d'une case, sans fenêtre : écrit et affiché tout de suite (administrateur), ou demandé (contributeur). dit : message une fois
+  // écrit. Une seule écriture à la fois ; renvoie vrai si elle est faite ou demandée
+  let ecritCase = false;
+  async function ecrireCase(s, c, texte, dit) {
+    if (ecritCase) return false;
+    ecritCase = true;
+    const seq = seqText(s), actuel = String(s.cells[c.key] || ''), ess = estAdmin() ? essayer(s.row, colIdx(c.key), texte) : null;
+    try {
+      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte }));
+      if (setWho(rep)) publish();
+      if (W.payload && rep.attente) W.payload.attente = rep.attente;
+      renderMsg();
+      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(dit); }
+      else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
+      return true;
+    } catch (e) {
+      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
+      if (!refusal(e)) toast('⚠ ' + esc(e.message) + (e.code === 'CONFLIT' ? ' Rafraîchis puis recommence.' : ''), 'ko');
+      return false;
+    } finally { ecritCase = false; }
+  }
+  // pour les écrans placés dans l'app (ecrans.js, tournage.js)
+  Object.assign(W, { ecrireCase, peutCol, caseEnAttente: (s, c) => (caseEnAttente(s, c) ? EN_ATTENTE : ''), fenetre: { ouvrir: modal, tete: fenTete, fermer: fermerModal } });
+
   // ---------- version 16 : passage du scénario → case du tableau (page séquence) ----------
   // On sélectionne un passage du scénario ; clic droit (ordinateur) ou bouton « Ajouter au tableau » (téléphone) ; on choisit la
   // colonne. Le texte sélectionné, tel quel (espaces du début et de la fin retirés), s'ajoute à la suite de la case, sur une
   // nouvelle ligne. Administrateur : écrit tout de suite ; contributeur : proposition à valider. L'app ne découpe ni n'interprète rien.
-  const SEL = { texte: '', s: null, menu: false, sheet: false, busy: false, avantClic: false, pointeur: 'mouse' };
+  const SEL = { texte: '', s: null, menu: false, sheet: false, avantClic: false, pointeur: 'mouse' };
   W.sel = SEL;
   const tactile = () => SEL.pointeur === 'touch' || SEL.pointeur === 'pen';
   const seqAffichee = () => { const s = W.app && W.app.seq ? W.app.seq() : null; return s && s.cells && s.scene ? s : null; };
@@ -4900,23 +5262,9 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
   async function selAjouter(key) {
     const s = SEL.s, c = modCols().find(x => x.key === key), ajout = SEL.texte;
     selFermer(); selBouton(false);
-    if (!s || !c || !ajout || SEL.busy) return;
-    const actuel = String(s.cells[c.key] || ''), texte = nettoyer(actuel) ? nettoyer(actuel) + '\n' + ajout : ajout;
-    const admin = estAdmin(), seq = seqText(s);
-    SEL.busy = true;
-    const ess = admin ? essayer(s.row, colIdx(c.key), texte) : null;
-    try {
-      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte }));
-      if (setWho(rep)) publish();
-      if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      renderMsg();
-      try { window.getSelection().removeAllRanges(); } catch (e) {}
-      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Ajouté à ${esc(c.name)}</b> · Séq. ${esc(seq)} · noté dans l’historique`); }
-      else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
-    } catch (e) {
-      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
-      if (!refusal(e)) toast('⚠ ' + esc(e.message) + (e.code === 'CONFLIT' ? ' Rafraîchis puis recommence.' : ''), 'ko');
-    } finally { SEL.busy = false; }
+    if (!s || !c || !ajout) return;
+    const actuel = nettoyer(String(s.cells[c.key] || ''));
+    if (await ecrireCase(s, c, actuel ? actuel + '\n' + ajout : ajout, `✓ <b>Ajouté à ${esc(c.name)}</b> · Séq. ${esc(seqText(s))} · noté dans l’historique`)) try { window.getSelection().removeAllRanges(); } catch (e) {}
   }
   W.selAjouter = selAjouter;
   addEventListener('pointerdown', e => {
@@ -5211,7 +5559,7 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     finally { XL.busy = false; rerenderXl(); }
   }
   const rerenderXl = () => { const A = W.app; if (A && A.view() === 'excel') quandLibre(() => A.render()); };
-  W.excelLien = () => W.payload ? '<a class="btn small xlbtn" href="#excel" id="xlLien">Excel</a>' : '';
+  W.excelLien = () => W.payload ? '<a class="btn xlbtn nosm" href="#excel" id="xlLien">Excel</a>' : '';
   // réimport d'un fichier téléchargé depuis l'app (feuille cachée APP_ORIGINE) : changements cochés, envoyés en propositions
   function reimportHTML(dis) {
     const a = XL.analyse; let h = '';
@@ -5647,10 +5995,8 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     let el = document.getElementById('webHBtns');
     const sb = document.querySelector('header.top .searchbar'); if (!sb) return;
     if (!el) { el = document.createElement('span'); el.id = 'webHBtns'; el.className = 'hbtns'; sb.appendChild(el); }
-    const A = W.app, v = A ? A.view() : '', dv = W.payload && W.payload.drive && W.payload.drive.dossier;
-    const drive = dv ? `<span class="hdrive"><button class="btn drivebtn" type="button" data-act="webDrive" id="driveBtn" aria-expanded="${driveOuvert}" aria-controls="driveMenu" aria-label="Dossiers Drive du projet" title="Dossiers Drive du projet">${DOSSIER}<span class="nosm">Drive ▾</span></button>${driveOuvert ? driveMenuHTML() : ''}</span>` : '';
-    const outils = v === 'sequences' && W.payload ? `<span class="nosm hseq">${W.crayonTab()}${W.excelLien()}</span>` : '';
-    const html = outils + drive;
+    const dv = W.payload && W.payload.drive && W.payload.drive.dossier;
+    const html = dv ? `<span class="hdrive"><button class="btn drivebtn" type="button" data-act="webDrive" id="driveBtn" aria-expanded="${driveOuvert}" aria-controls="driveMenu" aria-label="Dossiers Drive du projet" title="Dossiers Drive du projet">${DOSSIER}<span class="nosm">Drive ▾</span></button>${driveOuvert ? driveMenuHTML() : ''}</span>` : '';
     if (majBarre.html !== html) { const tenu = tenir(el); el.innerHTML = majBarre.html = html; if (tenu) tenu(); }
     document.body.classList.toggle('drive-open', driveOuvert);
     // version 17 : texte d'aide court sur téléphone (il était coupé)
@@ -5676,6 +6022,7 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     const a = b.dataset.act;
     if (a === 'webCrayon') { e.preventDefault(); e.stopPropagation(); crayonOuvrir(b.dataset.h); }
     else if (a === 'webCrClose') quitterFenetre();
+    else if (a === 'webCrSeq') { const h = CM.s.hash; quitterFenetre(() => { location.hash = h; }); }
     else if (a === 'webCrEnvoyer') crayonEnvoyer();
     else if (a === 'webEmSave') emailsEnregistrer();
     else if (a === 'webEmCancel') { EM.form = null; rerender(); }
@@ -5990,14 +6337,13 @@ function route() {
   S.seqHash = S.view === 'seq' ? h : null;
   S.dayKey = S.view === 'fdsday' ? h.slice(4) : null;
   const slug = S.view === 'decor' ? h.slice(6) : null;
-  if (slug !== S.decorSlug) { S.needSub = ''; S.ficheTab = 'seq'; }
-  S.decorSlug = slug;
+  ficheArrivee(slug);
   if (S.view !== 'decor') S.editDecor = false;
   const active = S.view === 'seq' || S.view === 'excel' ? 'sequences' : ['tournage-decor', 'fds', 'fdsday', 'pdt'].includes(S.view) ? 'tournage' : S.view === 'decor' ? 'decors' : ['personnes', 'chiffres', 'journal'].includes(S.view) ? 'projet' : S.view;
   document.querySelectorAll('#tabs a').forEach(a => { if (a.dataset.v === active) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current'); });
   S.sheet = ''; document.body.classList.remove('hhide');
   render();
-  if (S.view !== 'sequences' || !S.flashId) window.scrollTo(0, 0);
+  if (!window.__web.reprendre()) window.scrollTo(0, 0);
 }
 // app web : accès de src/web/web.js à la vue affichée, au rendu et aux séquences
 window.__web.app = { view: () => S.view, render: () => render(), seqs: () => S.all || [], seqsEp: () => S.seqs || [], loadFDS: () => loadFDS(), oublier: toutOublier, seq: () => (S.view === 'seq' && S.byId ? S.byId[S.seqHash] || null : null) };
@@ -6033,7 +6379,7 @@ function bindUI() {
     const act = b.dataset.act;
     if (act === 'scope') { S.scope = b.dataset.val; store.set('scope', S.scope); render(); }
     else if (act === 'try') { q.value = b.dataset.val; S.q = b.dataset.val; $('#qclear').hidden = false; render(); }
-    else if (act === 'row') { if (!e.target.closest('a')) go(b.dataset.h); }
+    else if (act === 'row') ligneCliquee(e, b);
     else if (act === 'intable') { e.preventDefault(); S.flashId = b.dataset.h; go('sequences'); }
     else if (act === 'saveProj') saveProject();
     else if (act === 'addField') addField();
@@ -6053,7 +6399,6 @@ function bindUI() {
     else if (act === 'seqTab') { S.seqTab = b.dataset.val; render(); }
     else if (act === 'ecrMode') { S.ecrMode = b.dataset.val; store.set('ecrMode', S.ecrMode); render(); }
     else if (act === 'decMode') { S.decMode = b.dataset.val; store.set('decMode', S.decMode); render(); }
-    else if (act === 'openAll') { S.openAll = !!b.dataset.val; render(); }
     else if (act === 'needSub') { S.needSub = b.dataset.val; render(); }
     else if (act === 'lieu') { S.decLieu = b.dataset.val || ''; render(); }
     else if (act === 'chUnit') { if (!b.disabled) { S.chUnit = b.dataset.val; render(); } }
@@ -6371,7 +6716,7 @@ function seqBand(s, prev, next) {
       <div class="brow"><span class="seqnum num"${cellStyle(dcol)}>${esc(s.label)}</span>
         <div class="bmain"><h1 class="bdec">${d ? `<a href="#${decorHash(d)}">${esc(s.decor)}<span class="smonly" aria-hidden="true"> ›</span></a>` : esc(s.decor || 'Décor non renseigné')}</h1>${s.sous ? `<div class="bsub">↳ ${esc(s.sous)}</div>` : ''}
           ${meta.length ? `<div class="bmeta">${meta.map(m => `<span>${m}</span>`).join('')}</div>` : ''}
-          ${s.ecart && s.ecart.length ? `<div class="ecartbox" role="note"><b>⚠ Écart avec le scénario</b> ${s.ecart.map(x => `<span>${esc(x.k)} : le dépouillement indique <b>${esc(x.dep)}</b>, le scénario <b>${esc(x.scen)}</b>.</span>`).join(' ')} <span class="hint">L’outil affiche le dépouillement.</span></div>` : ''}
+          ${s.ecart && s.ecart.length ? `<div class="ecartbox" role="note"><b>⚠ Écart avec le scénario</b> ${s.ecart.map(x => ecartPhrase(s, x)).join(' ')} <span class="hint">L’outil affiche le dépouillement.</span></div>` : ''}
           ${s.epAlert && s.epAlert.length ? `<div class="ecartbox epbox" role="note"><b>⚠ Règle des épisodes</b> ${s.epAlert.map(t => `<span>${esc(t)}.</span>`).join(' ')} <span class="hint">Rattachée à l’${esc(epName(s.ep).replace('Ép.', 'épisode'))}. Vérifie le numéro ou la règle dans PARAMETRES.</span></div>` : ''}
           ${chips ? `<div class="chars">${chips}</div>` : ''}</div>
         ${nav}</div></div>`;
@@ -6388,7 +6733,7 @@ function viewSeq() {
   const skip = enMod ? new Set() : new Set([r.seq, r.decor, r.sousDecor, r.effet, r.chrono, r.tournage].filter(Boolean));
   const ctxKeys = (enMod ? [r.seq, r.decor, r.sousDecor, r.effet, r.chrono, r.tournage, r.ville, r.region, r.action] : [r.ville, r.region, r.action]).filter(Boolean);
   const dd = c => window.__web.modDD(s, c) || `<dt>${esc(c.name)}${window.__web.cellBtn(s, c)}</dt><dd class="${/question/i.test(c.name) ? 'q' : ''}">${hl(s.cells[c.key], ts)}</dd>`;
-  const ctx = [], needs = [], emptyCols = [], dates = tournageSeqHTML(s), tourDD = dates && !enMod ? `<dt>Tournage</dt><dd class="tourdd">${dates}</dd>` : '';
+  const ctx = [], needs = [], emptyCols = [], dates = tournageSeqHTML(s), tourDD = dates && !enMod ? `<dt class="tourdt">Tournage</dt><dd class="tourdd">${dates}</dd>` : '';
   if (s.cells) {
     for (const key of ctxKeys) { const c = cols.find(x => x.key === key); if (key === r.action) ctx.push(tourDD); if (!c) continue; if (s.cells[key] || enMod) ctx.push(dd(c)); else emptyCols.push(c.name); }
     for (const c of cols) {
@@ -6448,7 +6793,7 @@ function viewTable() {
   if (S.tourFilter) af.push('Tournage : ' + (S.tourFilter === '_none' ? 'sans date' : ((tgs.find(g => g.key === S.tourFilter) || {}).label || '')));
   if (ecrOn) af.push('Écrans et animations');
   const afBar = af.length ? `<div class="activef"><span><b>Filtré</b> · ${af.map(esc).join(' · ')} · <b class="num">${rows.length}</b> séquence${rows.length > 1 ? 's' : ''} sur ${S.seqs.length}</span><button class="btn small primary" type="button" data-act="clearFilters">Tout afficher</button></div>` : '';
-  let h = `<div class="view-title"><h1>Dépouillement</h1><span class="vtbtns smonly"><button class="btn${af.length ? ' on' : ''}" type="button" data-act="sheet" data-val="table">Filtres${af.length ? ' · ' + af.length : ''}</button>${window.__web.crayonTab(true)}</span></div>
+  let h = `<div class="view-title vtfixe"><h1>Dépouillement</h1><span class="vtbtns"><button class="btn smonly${af.length ? ' on' : ''}" type="button" data-act="sheet" data-val="table">Filtres${af.length ? ' · ' + af.length : ''}</button>${aEcr ? window.__web.ecransBtn(ecrOn) : ''}${window.__web.excelLien()}${window.__web.crayonTab()}</span></div>
     ${S.sheet === 'table' ? '<div class="sheetbg smonly" data-act="sheet" data-val=""></div>' : ''}
     <div class="filters fsheet${S.sheet === 'table' ? ' open' : ''}">${sheetHead('Filtres', af.length ? 'clearFilters' : '')}
       ${rsAll.length > 1 ? `<label class="fl"><span class="smonly">Région</span><select class="sel" id="fRegion" aria-label="Filtrer par région"><option value="">Toutes les régions</option>${rsAll.map(g => `<option value="${esc(regionVal(g))}" ${S.regionFilter === regionVal(g) ? 'selected' : ''}>${esc(g.name)} · ${g.n} séq.</option>`).join('')}</select></label>` : ''}
@@ -6456,10 +6801,10 @@ function viewTable() {
       <label class="fl"><span class="smonly">Décor</span><select class="sel" id="fDecor" aria-label="Filtrer par décor"><option value="">Tous les décors</option>${(hasVille() ? vsAll.filter(v => lieuMatch(v.key, S.villeFilter)).map(v => `<optgroup label="${esc(v.name)}">${v.decors.filter(d => d.name !== '(sans décor)').map(d => `<option value="${esc(d.dk)}" ${d.dk === S.decorFilter ? 'selected' : ''}>${esc(d.name)}</option>`).join('')}</optgroup>`).join('') : decorStats().filter(d => d.name !== '(sans décor)').sort((a, b) => a.name.localeCompare(b.name, 'fr')).map(d => `<option value="${esc(d.dk)}" ${d.dk === S.decorFilter ? 'selected' : ''}>${esc(d.name)}</option>`).join(''))}</select></label>
       <label class="fl"><span class="smonly">Effet</span><select class="sel" id="fEff" aria-label="Filtrer par effet">${effOpts.map(([v, l]) => `<option value="${v}" ${v === S.effFilter ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       ${tgs.length ? `<label class="fl"><span class="smonly">Date de tournage</span><select class="sel" id="fTour" aria-label="Filtrer par date de tournage"><option value="">Toutes les dates de tournage</option>${tgs.map(g => `<option value="${esc(g.key)}" ${g.key === S.tourFilter ? 'selected' : ''}>${esc(g.label)} · ${g.seqs.length} séq.</option>`).join('')}<option value="_none" ${S.tourFilter === '_none' ? 'selected' : ''}>Sans date de tournage</option></select></label>` : ''}
-      ${aEcr ? `<button class="btn ecrbtn" type="button" data-act="ecrF" id="fEcr" aria-pressed="${ecrOn}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>Écrans et animations</button>` : ''}
+      ${aEcr ? window.__web.ecransBtn(ecrOn, true) : ''}
     ${sheetFoot('Voir ' + rows.length + ' séquence' + (rows.length > 1 ? 's' : ''))}</div>
     ${afBar}
-    <div class="tablewrap big"><table class="dep"><thead><tr><th class="first${hc[r.seq] ? ' colored' : ''}"${cellStyle(hc[r.seq])}>Séq.</th>${shown.map(c => `<th class="${hc[c.key] ? 'colored' : ''}"${cellStyle(hc[c.key])}>${esc(c.name)}</th>`).join('')}</tr></thead><tbody>`;
+    <div class="tablewrap big"><table class="dep"><thead><tr><th class="first${hc[r.seq] ? ' colored' : ''}"${cellStyle(hc[r.seq])}>Séq.</th>${shown.map(c => `<th${caseModifiable(c) ? ` data-col="${esc(c.key)}"` : ''} class="${hc[c.key] ? 'colored' : ''}"${cellStyle(hc[c.key])}>${esc(c.name)}</th>`).join('')}</tr></thead><tbody>`;
   const sep = multiEp() && S.ep === '';
   const nCols = shown.length + 1;
   let curEp = null;
@@ -6470,8 +6815,8 @@ function viewTable() {
       let v = s.cells ? s.cells[c.key] : (s.cells0 ? s.cells0[c.key] || '' : '');
       if (!s.cells && c.key === r.decor) v = s.decor; if (!s.cells && c.key === r.sousDecor) v = s.sous;
       const col = rc[c.key];
-      const cl = [/question/i.test(c.name) && v && !col ? 'q' : '', col ? 'colored' : '', c.key === r.action ? 'wide' : '', c.key === r.effet || c.key === r.chrono || c.key === r.tournage ? 'narrow' : ''].join(' ').trim();
-      return `<td class="${cl}"${cellStyle(col)}>${esc(v)}${(c.key === r.effet || c.key === '_e') ? ecartBadge(s) : ''}</td>`;
+      const cl = [/question/i.test(c.name) && v && !col ? 'q' : '', col ? 'colored' : '', c.key === r.action ? 'wide' : '', c.key === r.effet || c.key === r.chrono || c.key === r.tournage ? 'narrow' : '', s.cells && caseModifiable(c) ? 'mod' : ''].join(' ').trim();
+      return `<td class="${cl}"${cellStyle(col)}>${esc(v)}${(c.key === r.effet || c.key === '_e') ? ecartTableau(s) : ''}</td>`;
     }).join('')}</tr>`;
   }
   h += `<tr class="end"><td colspan="${shown.length + 1}">Fin du dépouillement · ${rows.length} ligne${rows.length > 1 ? 's' : ''}</td></tr>`;
@@ -6585,7 +6930,7 @@ function decorRow(d) {
   const nsub = d.subList.filter(x => x.key).length;
   const eps = multiEp() && S.ep === '' ? [...new Set(d.seqs.map(s => s.ep))].sort((a, b) => a - b) : [];
   const effs = ['sq-ij', 'sq-in', 'sq-ej', 'sq-en'].filter(k => d.eff[k]);
-  return `<details class="drow2"${S.openAll ? ' open' : ''}><summary>
+  return `<details class="drow2"><summary>
       <span class="dn">${esc(d.name)}</span>
       <span class="dm">${nsub ? `<span>${nsub} sous-décor${nsub > 1 ? 's' : ''}</span>` : ''}${eps.length ? `<span class="deps"><span class="sr">Épisodes </span>${eps.map(e => `<i>${e || '?'}</i>`).join('')}</span>` : ''}<span class="deff">${effs.map(k => `<i class="${k}" title="${({ 'sq-ij': 'INT · JOUR', 'sq-in': 'INT · NUIT', 'sq-ej': 'EXT · JOUR', 'sq-en': 'EXT · NUIT' })[k]} : ${d.eff[k]}"></i>`).join('')}<span class="sr">${effs.map(k => FX4.find(x => x[0] === k)[1] + ' : ' + d.eff[k]).join(', ')}</span></span></span>
       <b class="dc num">${d.seqs.length}<span class="sr"> séquence${d.seqs.length > 1 ? 's' : ''}</span></b>
@@ -6594,12 +6939,10 @@ function decorRow(d) {
 }
 function viewDecors() { S.decLeg = ''; const h = viewDecors0(); return h + (S.decLeg || ''); }
 function viewDecors0() {
-  const modes = [['ville', hasVille() ? 'Par lieu' : 'Cartes'], ['liste', 'Décors et sous-décors'], ...(multiEp() ? [['ep', 'Par épisode']] : [])];
+  const modes = [['ville', hasVille() ? 'Par lieu' : 'Cartes'], ...(multiEp() ? [['ep', 'Par épisode']] : [])];
   let mode = S.decMode || store.get('decMode') || 'ville';
   if (!modes.some(m => m[0] === mode)) mode = 'ville';
-  // téléphone : pas de tableau « Décors et sous-décors » (illisible en 390 px)
   const mob = window.matchMedia('(max-width: 760px)').matches;
-  if (mob && mode === 'liste') mode = 'ville';
   const rs = hasRegion() ? regionStats() : [];
   if (S.decRegion && !rs.some(g => regionVal(g) === S.decRegion)) S.decRegion = '';
   const vsAll = hasVille() ? villeStats() : [];
@@ -6615,9 +6958,9 @@ function viewDecors0() {
   const nl = scope.filter(x => x.type === 'lieu' && x.v.key).length;
   const hint = [regionName, lieuName, !lieuName && hasVille() ? nl + ' lieu' + (nl > 1 ? 'x' : '') : '', nd + ' décor' + (nd > 1 ? 's' : ''), S.ep !== '' ? epName(+S.ep) : ''].filter(Boolean).map(esc).join(' · ');
   const head = `<div class="view-title"><h1>Décors</h1><span class="hint num">${hint}</span></div>
-    <div class="filters"><div class="seg" role="group" aria-label="Présentation">${modes.map(([v, l]) => `<button data-act="decMode" data-val="${v}" aria-pressed="${mode === v}"${v === 'liste' ? ' class="nosm"' : ''}>${l}</button>`).join('')}</div>
+    <div class="filters">${modes.length > 1 ? `<div class="seg" role="group" aria-label="Présentation">${modes.map(([v, l]) => `<button data-act="decMode" data-val="${v}" aria-pressed="${mode === v}">${l}</button>`).join('')}</div>` : ''}
       <label class="decq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="decQ" type="search" placeholder="Filtrer les décors…" aria-label="Filtrer les décors par nom" value="${esc(S.decQ || '')}" autocomplete="off"></label>
-      ${rs.length > 1 ? `<select class="sel nosm" id="decRegSel" aria-label="Filtrer par région"><option value="">Toutes les régions</option>${rs.map(g => `<option value="${esc(regionVal(g))}" ${S.decRegion === regionVal(g) ? 'selected' : ''}>${esc(g.name)} · ${g.n} séq.</option>`).join('')}</select>` : ''}${hasVille() && vs.length > 1 ? `<select class="sel nosm" id="decLieuSel" aria-label="Filtrer par lieu"><option value="">Tous les lieux</option>${vs.map(v => `<option value="${esc(lieuVal(v))}" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}${mode === 'ville' && hasVille() ? `<button class="btn small nosm" type="button" data-act="openAll" data-val="${S.openAll ? '' : '1'}">${S.openAll ? 'Tout replier' : 'Tout déplier'}</button>` : ''}</div>
+      ${rs.length > 1 ? `<select class="sel nosm" id="decRegSel" aria-label="Filtrer par région"><option value="">Toutes les régions</option>${rs.map(g => `<option value="${esc(regionVal(g))}" ${S.decRegion === regionVal(g) ? 'selected' : ''}>${esc(g.name)} · ${g.n} séq.</option>`).join('')}</select>` : ''}${hasVille() && vs.length > 1 ? `<select class="sel nosm" id="decLieuSel" aria-label="Filtrer par lieu"><option value="">Tous les lieux</option>${vs.map(v => `<option value="${esc(lieuVal(v))}" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}</div>
     ${S.sheet === 'decors' ? '<div class="sheetbg smonly" data-act="sheet" data-val=""></div>' : ''}
     <div class="mtools smonly">${rs.length > 1 || vs.length > 1 ? `<button class="btn${nfd ? ' on' : ''}" type="button" data-act="sheet" data-val="decors">Filtres${nfd ? ' · ' + nfd : ''}</button>` : ''}</div>
     <div class="dfilt fsheet${S.sheet === 'decors' ? ' open' : ''}">${sheetHead('Filtres', nfd ? 'clearDec' : '')}
@@ -6629,13 +6972,10 @@ function viewDecors0() {
   S.decLeg = mode !== 'ep' ? decLegend(mode) : '';
   const noHit = S.decQ && !nd ? `<div class="empty" style="padding:28px 0"><h2>Aucun décor ne contient « ${esc(S.decQ)} »</h2><p>Le filtre cherche dans les noms des décors et des sous-décors${S.decRegion || S.decLieu ? ', dans la région ou le lieu choisi' : ''}.</p></div>` : '';
   if (noHit) return head + noHit;
-  if (mode === 'ville' && hasVille()) S.openAll = !!S.openAll;
-  const tools = mode === 'ville' && hasVille() ? `<div class="dtools smonly"><button class="btn small" type="button" data-act="openAll" data-val="${S.openAll ? '' : '1'}">${S.openAll ? 'Tout replier' : 'Tout déplier'}</button></div>` : '';
-  if (mode === 'liste') return head + decorTable();
   if (mode === 'ep') return head + (mob ? decorEpList() : decorMatrix());
   if (!hasVille()) return head + `<div class="grid2">${decorStats().filter(decQMatch).map(decorCard).join('')}</div>`;
   const epSplit = l => multiEp() && S.ep === '' ? `<span class="epsplit">${S.eps.filter(e => l.some(s => s.ep === e)).map(e => `<span>${esc(epName(e))} <b class="num">${l.filter(s => s.ep === e).length}</b></span>`).join('')}</span>` : '';
-  return head + tools + scope.map(x => x.type === 'region'
+  return head + scope.map(x => x.type === 'region'
     ? `<div class="rhead"><span class="lvl reg">Région</span><h2>${esc(x.g.name)}</h2><span class="num">${x.nl} lieu${x.nl > 1 ? 'x' : ''} · ${x.nd} décor${x.nd > 1 ? 's' : ''} · ${x.n} séq.</span>${epSplit(x.lx.flatMap(v => v.decors.flatMap(d => d.seqs)))}</div>`
     : `<section class="ville${hasRegion() ? ' inreg' : ''}" id="v-${esc(slugify(x.v.name))}">
       <div class="vhead"><span class="lvl">Lieu</span><h2>${esc(x.v.name)}</h2><span class="num">${x.v.decors.filter(d => d.name !== '(sans décor)').length} décor${x.v.decors.length > 1 ? 's' : ''} · ${x.v.n} séq.${x.v.e ? ' · ' + estLabel(x.v.e) : ''}</span>
@@ -6646,30 +6986,7 @@ function viewDecors0() {
 function decLegend(mode) {
   const fx = [['sq-ij', 'INT · JOUR'], ['sq-in', 'INT · NUIT'], ['sq-ej', 'EXT · JOUR'], ['sq-en', 'EXT · NUIT']];
   const eps = multiEp() && S.ep === '';
-  return `<div class="dlegend"><span class="lt">Légende</span>${mode === 'liste'
-    ? fx.map(([k, l]) => `<span><span class="seqlink ${k}" aria-hidden="true">12</span>${l}</span>`).join('') + '<span>numéro de séquence, couleur de l’effet</span>'
-    : fx.map(([k, l]) => `<span><i class="fx ${k}"></i>${l}</span>`).join('') + '<span>effets présents dans le décor</span>'}${eps ? `<span><i class="epb">2</i>épisodes où le décor apparaît</span>` : ''}</div>`;
-}
-// toutes les villes, décors et sous-décors dans un seul tableau
-function decorTable() {
-  const groups = hasVille() ? scopedLieux() : [{ type: 'lieu', v: { key: '', name: '', decors: decorStats().filter(decQMatch) } }];
-  const multi = multiEp() && S.ep === '';
-  const pg = false;
-  const epCell = l => multi ? `<td class="eps">${[...new Set(l.map(s => s.ep))].sort((a, b) => a - b).map(e => `<span>${e || '?'}</span>`).join('')}</td>` : '';
-  const chips = l => `<td class="chipcell">${l.map(s => `<a class="seqlink ${s.cls}" href="#${s.hash}">${esc(s.label)}</a>`).join('')}</td>`;
-  let h = `<div class="tablewrap"><table class="dep dtable"><thead><tr><th class="first">${hasRegion() ? 'Région › ' : ''}Lieu › Décor › Sous-décor</th><th>Séq.</th>${pg ? '<th title="Estimé d’après la position des intitulés dans le PDF">Pages (estimé)</th>' : ''}${multi ? '<th>Épisodes</th>' : ''}<th>Séquences</th></tr></thead><tbody>`;
-  const cols = 3 + (pg ? 1 : 0) + (multi ? 1 : 0);
-  for (const x of groups) {
-    if (x.type === 'region') { h += `<tr class="rrow"><td colspan="${cols}"><span class="lvl reg">Région</span><span class="vn">${esc(x.g.name)}</span> <span class="num">${x.nl} lieu${x.nl > 1 ? 'x' : ''} · ${x.nd} décor${x.nd > 1 ? 's' : ''} · ${x.n} séq.</span></td></tr>`; continue; }
-    const g = x.v;
-    if (g.name) h += `<tr class="vrow"><td colspan="${cols}"><span class="lvl">Lieu</span><span class="vn">${esc(g.name)}</span> <span class="num">${g.decors.length} décor${g.decors.length > 1 ? 's' : ''} · ${g.n} séq.</span></td></tr>`;
-    for (const d of g.decors) {
-      const named = d.subList.filter(x => x.key);
-      h += `<tr class="drow"><td class="first"><a href="#${decorHash(d)}">${esc(d.name)}</a></td><td class="num">${d.seqs.length}</td>${pg ? `<td class="num">${d.e ? esc(eighthsLabel(d.e)) : '—'}</td>` : ''}${epCell(d.seqs)}${named.length ? '<td></td>' : chips(d.seqs)}</tr>`;
-      if (named.length) for (const x of d.subList) h += `<tr class="srow"><td class="first">${x.key ? esc(x.name) : '<i>Sans sous-décor</i>'}</td><td class="num">${x.seqs.length}</td>${pg ? `<td class="num">${x.e ? esc(eighthsLabel(x.e)) : '—'}</td>` : ''}${epCell(x.seqs)}${chips(x.seqs)}</tr>`;
-    }
-  }
-  return h + '</tbody></table></div>';
+  return `<div class="dlegend"><span class="lt">Légende</span>${fx.map(([k, l]) => `<span><i class="fx ${k}"></i>${l}</span>`).join('') + '<span>effets présents dans le décor</span>'}${eps ? `<span><i class="epb">2</i>épisodes où le décor apparaît</span>` : ''}</div>`;
 }
 // décors et sous-décors (lignes) x épisodes (colonnes) : nombre de séquences, toujours sur toute la série
 function decorMatrix() {
@@ -6738,94 +7055,11 @@ async function loadDecorInfo() {
   try { S.decorInfo = await S.srv.getDecors(); } catch (e) { S.decorInfo = S.decorInfo || {}; }
   if (['decors', 'decor', 'seq', 'fdsday'].includes(S.view)) render();
 }
-// besoins déco d'un décor : chaque colonne du dépouillement, textes identiques regroupés, avec leurs séquences
-function decorNeeds(d) {
-  const r = roles();
-  const cols = depCols().filter(c => !c.role || c.role === 'action');
-  const subs = d.subList.filter(x => x.key);
-  const sf = S.needSub && (S.needSub === '_none' || subs.some(x => x.key === S.needSub)) ? S.needSub : '';
-  const seqs = d.seqs.filter(s => !sf || (sf === '_none' ? !s.sk : s.sk === sf));
-  const qcols = cols.filter(c => /question/i.test(c.name)), other = cols.filter(c => !/question/i.test(c.name) && c.role !== 'action');
-  const group = c => {
-    const map = {};
-    for (const s of seqs) {
-      const v = s.cells && (s.cells[c.key] || '').trim(); if (!v) continue;
-      const k = normKey(v).replace(/[\s.;,]+$/, '');
-      (map[k] || (map[k] = { text: v, seqs: [] })).seqs.push(s);
-    }
-    return Object.values(map);
-  };
-  const item = it => `<li><span class="nt">${esc(it.text)}</span><span class="ns">${it.seqs.map(s => `<a class="seqlink ${s.cls}" href="#${s.hash}" title="${esc([s.sous, s.cells && r.action ? s.cells[r.action] : ''].filter(Boolean).join(' · '))}">${esc(s.label)}</a>`).join('')}${subs.length > 1 && !sf ? [...new Set(it.seqs.map(s => s.sous ? s.sous.toUpperCase() : ''))].filter(Boolean).map(n => `<span class="nsub" title="${esc(n)}">${esc(n)}</span>`).join('') : ''}</span></li>`;
-  const qs = qcols.flatMap(c => group(c).map(it => Object.assign(it, { col: c.name })));
-  const blocks = other.map(c => ({ c, items: group(c) }));
-  const filled = blocks.filter(b => b.items.length), empty = blocks.filter(b => !b.items.length);
-  const subBtns = subs.length > 1 || (subs.length && d.subList.some(x => !x.key))
-    ? `<div class="seg" role="group" aria-label="Sous-décor"><button data-act="needSub" data-val="" aria-pressed="${!sf}">Tout le décor</button>${d.subList.map(x => `<button data-act="needSub" data-val="${x.key ? esc(x.key) : '_none'}" aria-pressed="${sf === (x.key || '_none')}">${x.key ? esc(x.name) : 'Sans sous-décor'} · ${x.seqs.length}</button>`).join('')}</div>` : '';
-  return `<section class="needs">
-      <div class="needs-head"><h2>Besoins déco</h2><span class="hint">D’après ton dépouillement · ${seqs.length} séquence${seqs.length > 1 ? 's' : ''}${S.ep !== '' ? ' · ' + esc(epName(+S.ep)) : ''}. Les textes identiques sont regroupés.</span></div>
-      ${subBtns ? `<div class="filters subseg">${subBtns}</div>` : ''}
-      ${window.__web.needQ(seqs, qs.map(it => item(Object.assign({}, it, { text: it.col + ' : ' + it.text }))))}
-      ${filled.length ? `<div class="needgrid">${filled.map(b => `<div class="need"><h3>${esc(b.c.name)} <span class="num">${b.items.length} texte${b.items.length > 1 ? 's' : ''}</span></h3><ul>${b.items.map(item).join('')}</ul></div>`).join('')}</div>` : '<p class="hint">Aucune colonne déco remplie pour ces séquences.</p>'}
-      ${empty.length ? `<p class="hint" style="margin:10px 0 0">Rien de noté : ${empty.map(b => esc(b.c.name)).join(', ')}</p>` : ''}
-    </section>`;
-}
 // décors dans l'ordre de la liste de l'onglet Décors (mêmes filtres), pour précédent / suivant
 function decorOrder() {
   const flat = l => l.filter(x => x.type === 'lieu').flatMap(x => x.v.decors).filter(d => d.name !== '(sans décor)');
   if (!hasVille()) return decorStats().filter(d => d.name !== '(sans décor)' && decQMatch(d));
   return flat(scopedLieux());
-}
-function viewDecor() {
-  const d = decorStats().find(x => decorHash(x) === 'decor-' + S.decorSlug) || decorStats(S.all).find(x => decorHash(x) === 'decor-' + S.decorSlug);
-  if (!d) return `<div class="empty"><h2>Décor introuvable</h2><p>Il n’existe pas dans la version actuelle du dépouillement.</p><div class="tips"><a class="btn" href="#decors">Tous les décors</a></div></div>`;
-  const r = roles();
-  addRecent(d.name, decorHash(d));
-  const info = infoFor(d) || {};
-  let infoHTML;
-  if (S.editDecor && S.srv) {
-    infoHTML = `<div class="dform" id="decorForm" data-key="${esc(ficheKey(d.name, d.ville))}" data-decor="${esc(d.name)}" data-ville="${esc(d.ville || '')}">
-      ${DECOR_FIELDS.map(([k, l]) => `<label><span class="label">${l}</span>${k === 'notes' || k === 'acces' ? `<textarea id="df-${k}"${k === 'notes' && !window.__web.peut('noteFiche') ? ' readonly title="Notes : contributeurs et administrateurs"' : ''}>${esc(info[k] || '')}</textarea>` : `<input id="df-${k}" value="${esc(info[k] || '')}">`}</label>`).join('')}
-      <p class="hint" style="margin:0">Écrit dans l’onglet DECORS du dépouillement, à ton nom, noté dans l’historique.</p>
-      ${S.decorMsg ? `<p class="log${S.decorErr ? ' err' : ''}" id="dfMsg" style="margin:0">${esc(S.decorMsg)}</p>` : ''}
-      <div style="display:flex;gap:8px;justify-content:flex-end"><button class="btn" type="button" data-act="cancelDecor">Annuler</button><button class="btn primary" type="button" data-act="saveDecor" id="dfSave">Enregistrer</button></div></div>`;
-  } else {
-    const rows = DECOR_FIELDS.filter(([k]) => info[k]).map(([k, l]) => `<dt>${l}</dt><dd>${esc(info[k])}${k === 'adresse' ? '<br>' + mapLinks(info[k]) : ''}</dd>`).join('');
-    infoHTML = rows
-      ? `<dl class="fields">${rows}</dl>${info.updatedAt ? `<p class="meta">Modifié${info.updatedBy ? ' par ' + esc(info.updatedBy) : ''} le ${new Date(info.updatedAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}</p>` : ''}${S.decorMsg ? `<p class="log" style="margin:10px 0 0">${esc(S.decorMsg)}</p>` : ''}${S.srv ? `<p style="margin:12px 0 0"><button class="btn primary small" type="button" data-act="editDecor">Modifier</button></p>` : ''}`
-      : '';
-  }
-  // ligne compacte quand la fiche est vide
-  const compact = !S.editDecor && !infoHTML;
-  const ficheLine = compact ? `<div class="dfiche"><span class="lt">Fiche décor</span><span>Pas encore d’adresse, d’accès ni de contact.</span>${S.srv ? '<button class="btn small" type="button" data-act="editDecor">Ajouter</button>' : '<span class="hint">À remplir dans l’onglet DECORS du dépouillement.</span>'}${S.decorMsg ? `<span class="log">${esc(S.decorMsg)}</span>` : ''}</div>` : '';
-  // précédent / suivant dans l'ordre de la liste
-  const order = decorOrder(); let k = order.findIndex(x => x.dk === d.dk);
-  const ord = k >= 0 ? order : decorStats().filter(x => x.name !== '(sans décor)'); if (k < 0) k = ord.findIndex(x => x.dk === d.dk);
-  const prev = k > 0 ? ord[k - 1] : null, next = k >= 0 && k < ord.length - 1 ? ord[k + 1] : null;
-  const nb = (x, dir) => x ? `<a class="btn small" href="#${decorHash(x)}" title="Décor ${dir === 'p' ? 'précédent' : 'suivant'} dans la liste">${dir === 'p' ? '‹ ' : ''}${esc(x.name)}${x.ville && x.ville !== d.ville ? ' · ' + esc(x.ville) : ''}${dir === 'n' ? ' ›' : ''}</a>` : '';
-  // infos du bandeau : seulement ce qui est écrit dans le dépouillement
-  const regions = [...new Set(d.seqs.map(s => (s.region || '').trim()).filter(Boolean))];
-  const eps = [...new Set(d.seqs.map(s => s.ep))].sort((a, b) => a - b);
-  const nsub = d.subList.filter(x => x.key).length;
-  const ieCount = {}; d.seqs.forEach(s => { const v = (s.ie || '').trim() + (s.ie && s.ieSrc === 'scen' ? ' (scénario)' : ''); if (v) ieCount[v] = (ieCount[v] || 0) + 1; });
-  const nEcart = d.seqs.filter(s => s.ecart && s.ecart.length).length;
-  const meta = [d.ville ? `<b>${esc(d.ville)}</b>` : '', ...regions.map(esc), multiEp() ? eps.map(e => esc(epName(e).toUpperCase())).join(' ') : '',
-    d.seqs.length + ' séquence' + (d.seqs.length > 1 ? 's' : ''), nsub ? nsub + ' sous-décor' + (nsub > 1 ? 's' : '') : '',
-    Object.entries(ieCount).map(([k2, n]) => esc(k2) + ' ' + n).join(' · '), d.e ? esc(estLabel(d.e)) : '',
-    nEcart ? `<span class="ecart">⚠ ${nEcart} écart${nEcart > 1 ? 's' : ''} avec le scénario</span>` : ''].filter(Boolean);
-  // séquences : une ligne par séquence, groupées par épisode
-  const anyTour = d.seqs.some(tourCourt);
-  const srow = s => `<div class="dsrow${anyTour ? ' t' : ''}"><a class="seqlink ${s.cls}" href="#${s.hash}">${esc(s.label)}</a><span class="e">${esc(effLabel(s))}${ecartBadge(s)}</span><span class="sd">${s.sous ? esc(s.sous.toUpperCase()) : '<i>sans sous-décor</i>'}</span><span class="act">${s.cells && r.action ? esc(s.cells[r.action] || '') : ''}</span>${anyTour ? `<span class="e tr">${esc(tourCourt(s))}</span>` : ''}</div>`;
-  const byEp = eps.map(e => ({ e, l: d.seqs.filter(s => s.ep === e) }));
-  const seqHTML = byEp.map(g => `${multiEp() ? `<div class="dsep"><span>${esc(epName(g.e).replace('Ép.', 'Épisode'))}</span><span class="num">${g.l.length} séq.</span></div>` : ''}${g.l.map(srow).join('')}`).join('');
-  return `<div class="pager dpager"><a class="btn small" href="#decors">← Décors</a><span class="dnav">${nb(prev, 'p')}${nb(next, 'n')}</span></div>
-    <div class="dband frame"><h1>${esc(d.name)}</h1>${meta.length ? `<div class="bmeta">${meta.map(m => `<span>${m}</span>`).join('')}</div>` : ''}${ficheLine}${window.__web.interventionHTML(d)}</div>
-    ${compact ? '' : `<section class="panel decorinfo" style="margin-top:14px"><h2>Fiche décor</h2>${infoHTML}</section>`}
-    <div class="mtabs smonly"><button type="button" data-act="ficheTab" data-val="seq" aria-pressed="${S.ficheTab !== 'need'}">Séquences · ${d.seqs.length}</button><button type="button" data-act="ficheTab" data-val="need" aria-pressed="${S.ficheTab === 'need'}">Besoins déco</button></div>
-    <div class="fbody ft-${S.ficheTab === 'need' ? 'need' : 'seq'}">
-    <section class="panel dseqs" style="margin-top:14px"><h2>Séquences</h2>${seqHTML}
-      ${tournageDecorHTML(d)}
-    </section>
-    ${decorNeeds(d)}</div>`;
 }
 // ---------- feuilles de service ----------
 const WEEKDAYS = ['dimanche', 'lundi', 'mardi', 'mercredi', 'jeudi', 'vendredi', 'samedi'];
@@ -7073,7 +7307,7 @@ function viewChiffres() {
   // ---- v4.1 : écarts INT/EXT, JOUR/NUIT entre le dépouillement (affiché) et le scénario
   const ecarts = L.filter(s => s.ecart && s.ecart.length);
   const ecartHTML = !S.snap.scen ? '' : `<section class="panel ecartpanel"><h2>Écarts avec le scénario${ecarts.length ? ' · ' + ecarts.length : ''}</h2>${ecarts.length
-    ? `<p class="hint" style="margin:0 0 8px">INT/EXT ou JOUR/NUIT différent entre le dépouillement et le PDF. Les chiffres suivent le dépouillement.</p>${ecarts.map(s => `<div class="trow"><span class="tn"><a class="seqlink ${s.cls}" href="#${s.hash}">${esc(s.label)}</a> ${esc(s.decor)}</span><span class="tl">${esc(ecartText(s))}</span></div>`).join('')}`
+    ? `<p class="hint" style="margin:0 0 8px">INT/EXT ou JOUR/NUIT différent entre le dépouillement et le PDF. Les chiffres suivent le dépouillement.</p>${ecarts.map(s => `<div class="trow"><span class="tn"><a class="seqlink ${s.cls}" href="#${s.hash}">${esc(s.label)}</a> ${esc(s.decor)}</span><span class="tl">${esc(ecartText(s))}</span>${s.ecart.map(x => ecartBtn(s, x)).join('')}</div>`).join('')}`
     : '<p class="hint" style="margin:0">Aucun écart : INT/EXT et JOUR/NUIT du dépouillement concordent avec le scénario.</p>'}</section>`;
   // ---- jalon 1 : séquences hors de la règle des épisodes (sur toute la série, quel que soit le filtre)
   const epAl = (S.all || []).filter(s => s.epAlert && s.epAlert.length);
@@ -7174,6 +7408,64 @@ async function saveDecorRecord(key, fields) {
 function useFdsAddress(key, addr) {
   const d = decorStats(S.all).find(x => ficheKey(x.name, x.ville) === key); if (!d) return;
   saveDecorRecord(key, { _decor: d.name, _ville: d.ville || '', adresse: addr });
+}
+
+// ---------- écart avec le scénario : la valeur du scénario, d'un clic (version 19) ----------
+// Mots de la case EFFET, tels que parseEffet() les lit (src/app/js/02-metier.js). Seul celui qui contredit le scénario est remplacé, dans la même
+// casse : « EXT. / NUIT » devient « INT. / NUIT », « Ext jour » devient « Int jour », « J » devient « N ».
+const MOTS_EFFET = { 'INT/EXT': /\b(?:int\s*\.?\s*\/\s*ext|ext\s*\.?\s*\/\s*int)\b/i, INT: /\bint\b/i, EXT: /\bext\b/i,
+  NUIT: /\bnuit\b|\bn\b/i, JOUR: /\bjour(?:n[ée]e)?|\bj\b|\bmatin(?:[ée]e)?|\bapr[èe]s[\s-]*midi\b|\bmidi\b/i, SOIR: /\bsoir(?:[ée]e)?|\bcr[ée]pusc[a-z]*/i, AUBE: /\baube\b/i };
+// x : un écart de la séquence, { k: 'INT/EXT' ou 'JOUR/NUIT', dep, scen }. Rend le nouveau texte, ou '' si la case dit autre chose encore (« JOUR / NUIT ») :
+// la remplacer demanderait de deviner, elle se corrige alors avec le crayon
+function effetAvec(texte, x) {
+  texte = String(texte || '');
+  const quoi = x.k === 'INT/EXT' ? 'ie' : 'mo', autre = quoi === 'ie' ? 'mo' : 'ie', m = MOTS_EFFET[x.dep] && MOTS_EFFET[x.dep].exec(texte);
+  if (!m) return '';
+  const mot = m[0], avant = texte.slice(0, m.index), apres = texte.slice(m.index + mot.length), v = mot.length === 1 ? x.scen[0] : x.scen;
+  const neuf = avant + (mot === mot.toUpperCase() ? v : mot === mot.toLowerCase() ? v.toLowerCase() : v.replace(/[^/]+/g, w => w[0] + w.slice(1).toLowerCase())) + apres;
+  return !parseEffet(avant + ' ' + apres)[quoi] && parseEffet(neuf)[quoi] === x.scen && parseEffet(neuf)[autre] === parseEffet(texte)[autre] ? neuf : '';
+}
+window.__web.effetAvec = effetAvec;
+const colEffet = () => depCols().find(c => c.key === roles().effet);
+function ecartBtn(s, x) {
+  const W = window.__web, c = s.cells && colEffet(), admin = W.peut('valider');
+  if (!c || !W.peutCol(c) || !effetAvec(s.cells[c.key], x)) return '';
+  return !admin && W.caseEnAttente(s, c) || `<button class="btn small ecbtn" type="button" data-act="ecPrendre" data-h="${s.hash}" data-k="${x.k}" aria-label="${esc(`${admin ? 'Mettre' : 'Demander'} ${x.scen} à la place de ${x.dep}, séquence ${s.label}`)}">${admin ? 'Mettre' : 'Demander'} ${esc(x.scen)}</button>`;
+}
+// dans le tableau, la pastille ⚠ ouvre une petite fenêtre avec le même bouton
+function ecartTableau(s) {
+  if (!s.ecart.some(x => ecartBtn(s, x))) return ecartBadge(s);
+  return `<button class="ecart" type="button" data-act="ecOuvrir" data-h="${s.hash}" aria-haspopup="dialog" title="${esc('Écart avec le scénario · ' + ecartText(s))}">⚠<span class="sr"> écart avec le scénario, séquence ${esc(s.label)}</span></button>`;
+}
+const ecartPhrase = (s, x) => `<span>${esc(x.k)} : le dépouillement indique <b>${esc(x.dep)}</b>, le scénario <b>${esc(x.scen)}</b>.</span>${ecartBtn(s, x)}`;
+function ecartFenetre(s) {
+  const F = window.__web.fenetre;
+  F.ouvrir(`${F.tete('Écart avec le scénario', `Séq. ${esc(s.label)}${s.decor ? ' · ' + esc(s.decor) : ''}`, 'ecFermer')}<ul class="ecl" data-h="${s.hash}">${s.ecart.map(x => `<li>${ecartPhrase(s, x)}</li>`).join('')}</ul>
+    <div class="row wmfoot"><a class="btn" href="#${s.hash}" data-act="ecFermer">Ouvrir la séquence</a></div>`, '[data-act=ecPrendre]');
+}
+async function ecartPrendre(b) {
+  const W = window.__web, s = S.byId[b.dataset.h], x = s && s.ecart.find(e => e.k === b.dataset.k), c = colEffet(), fenetre = !!b.closest('.ecl');
+  if (!x || !c) return;
+  const fait = await W.ecrireCase(s, c, effetAvec(s.cells[c.key], x), `✓ <b>${esc(x.scen)} à la place de ${esc(x.dep)}</b> · Séq. ${esc(s.label)} · noté dans l’historique`);
+  render(); if (!fait || !fenetre || !document.querySelector(`.ecl[data-h="${s.hash}"]`)) return;
+  const s2 = S.byId[s.hash]; if (s2 && s2.ecart.length && W.peut('valider')) return ecartFenetre(s2);
+  W.fenetre.fermer(); const l = document.querySelector(`#row-${s.hash} .rowl`); if (l) setTimeout(() => l.focus({ preventScroll: true }), 0);
+}
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-act="ecPrendre"],[data-act="ecOuvrir"],[data-act="ecFermer"]'); if (!b) return;
+  if (b.dataset.act === 'ecFermer') window.__web.fenetre.fermer(b.tagName === 'A');
+  else if (b.dataset.act === 'ecOuvrir') { const s = S.byId[b.dataset.h]; if (s) ecartFenetre(s); }
+  else if (e.detail < 2) ecartPrendre(b);   // le deuxième clic d'un double clic tomberait sur la ligne suivante, remontée entre-temps
+});
+
+// ---------- tableau : un clic sur le numéro ouvre la séquence, un clic sur une case la modifie (version 19) ----------
+// Une case qu'on ne peut pas modifier (date de tournage, séquence sans ligne) ouvre la séquence, comme avant. Un texte qu'on vient de
+// sélectionner pour le copier n'ouvre rien.
+const caseModifiable = c => !!S.snap.dep && window.__web.peutCol(c);
+function ligneCliquee(e, tr) {
+  if (e.target.closest('a') || String(getSelection())) return;
+  const td = e.target.closest('td'), s = S.byId[tr.dataset.h], col = td && tr.closest('table').tHead.rows[0].cells[td.cellIndex].dataset.col;
+  if (col && s && s.cells) window.__web.modifierCase(s.hash, col); else go(tr.dataset.h);
 }
 
 // ---------- comparer avec une photo du dépouillement : colonnes reconnues par leur nom ----------
@@ -7300,7 +7592,10 @@ function buildDays(results) {
 }
 // séquences d'une FDS, retrouvées dans le dépouillement affiché (refait quand il change)
 function itemsDu(day) {
-  if (day.all !== S.all) { day.all = S.all; day.items = (day.kind === 'fds' ? day.fds.sequences : day.prev.sequences).map(t => Object.assign({ tok: t }, matchSeq(t))); }
+  if (day.all !== S.all) {
+    const un = epUnEn100(), trouver = t => { const r = matchSeq(t); return r.s || !un ? r : matchSeq(sansCent(t)); };
+    day.all = S.all; day.items = (day.kind === 'fds' ? day.fds.sequences : day.prev.sequences).map(t => Object.assign({ tok: t }, trouver(t)));
+  }
   return day.items;
 }
 
@@ -7312,11 +7607,35 @@ function seqNumero(t) {
   return NUMS.map[P.normId(t)] || null;
 }
 const pdtEnPlace = () => (WEB.payload && WEB.payload.pdt) || null;
-// séquences d'une ligne du PDT : celles choisies à l'import (« - » : laissée de côté), sinon celle du même numéro
-function seqsPdt(l) {
+// Version 19, épisode 1 : la production écrit 101, 102… (PDT, FDS) ce que le scénario et le dépouillement écrivent 1, 2… Seulement avec la
+// règle des centaines, et si le dépouillement n'a aucune séquence 100 à 199 : 110 ne peut alors être que la 10. Les numéros restent tels quels.
+const sansCent = t => P.normId(t).replace(/^1(\d\d)(?!\d)/, (m, n) => String(+n));
+const entre = (id, de, a) => P.leadNum(id) >= de && P.leadNum(id) <= a;
+const epUnEn100 = () => episodeRule(S.snap.params || {}, roles(), depCols()).mode === 'CENTAINES' && !S.all.some(s => entre(s.id, 100, 199));
+// deux décors sans aucun mot en commun (un mot coupé par la largeur de la colonne du PDT compte) ; un décor vide ne contredit rien
+function decorsEtrangers(a, b) {
+  const mots = t => P.fold(t).split(/[^a-z0-9]+/).filter(m => m.length > 2), A = mots(a), B = mots(b);
+  return A.length > 0 && B.length > 0 && !A.some(x => B.some(y => x === y || (Math.min(x.length, y.length) > 3 && (x.startsWith(y) || y.startsWith(x)))));
+}
+/**
+ * Numéros 101, 102… d'un PDT qui sont les séquences 1, 2… : { « 110 » : { s, doute } }. doute : le décor du PDT n'est pas celui de la séquence,
+ * elle n'est alors pas reliée toute seule. Rien si ce PDT écrit aussi des séquences 1 à 99 : les deux façons d'écrire seraient mélangées.
+ */
+function epUnDuPdt(lignes) {
+  const U = {};
+  if (!lignes.length || !epUnEn100() || lignes.some(l => entre(P.normId(l.numero), 1, 99) && seqNumero(l.numero))) return U;
+  for (const l of lignes) {
+    const k = P.normId(l.numero), s = entre(k, 100, 199) ? seqNumero(sansCent(k)) : null; if (!s) continue;
+    U[k] = { s, doute: !!(U[k] && U[k].doute) || decorsEtrangers(l.decor || '', s.decor + ' ' + s.sous) };
+  }
+  return U;
+}
+// séquences d'une ligne du PDT : celles choisies à l'import (« - » : laissée de côté), sinon celle du même numéro, sinon celle de l'épisode 1
+function seqsPdt(l, U) {
   if (l.seq === '-') return [];
-  const choisies = String(l.seq || '').split(',').map(seqNumero).filter(Boolean), meme = choisies.length ? null : seqNumero(l.numero);
-  return sansDoublon(choisies.concat(meme || []));
+  const choisies = String(l.seq || '').split(',').map(seqNumero).filter(Boolean); if (choisies.length) return sansDoublon(choisies);
+  const u = U[P.normId(l.numero)], s = seqNumero(l.numero) || (u && !u.doute ? u.s : null);
+  return s ? [s] : [];
 }
 /**
  * Jours et dates, d'après les lignes d'un PDT (null : aucun PDT) et les FDS lues.
@@ -7335,7 +7654,7 @@ function calculer(lignes) {
     itemsDu(d).forEach(it => { if (!J.items.some(x => (it.s ? x.s === it.s : x.ecrit === it.tok))) J.items.push({ s: it.s, ecrit: it.tok, approx: it.approx, decor: '', ville: '' }); });
   }
   // PDT : relié séquence par séquence, puis comparé aux FDS
-  const plan = (lignes || []).filter(l => l.seq !== '-').map(l => ({ l, iso: isoDe(l.date), seqs: seqsPdt(l) }));
+  const U = epUnDuPdt(lignes || []), plan = (lignes || []).filter(l => l.seq !== '-').map(l => ({ l, iso: isoDe(l.date), seqs: seqsPdt(l, U) }));
   plan.forEach(x => x.seqs.forEach(s => info(s).lignes.push(x)));
   Object.keys(infos).forEach(id => {
     const i = infos[id], tournee = iso => jours[iso].items.some(x => x.s && x.s.id === id);
@@ -7401,31 +7720,33 @@ function tourGroups() {
 }
 
 // ---------- page séquence et page décor ----------
+// « lun. 18 janv. » finit déjà par un point : la phrase n'en a pas deux
+const finPhrase = t => t.replace(/\.?$/, '.');
 const adresseJour = J => (J.fds.length ? 'fds-' + J.fds[0].key : '');
-// lignes du contexte d'une séquence : « GRENOBLE · ven. 15 janv. · J4 [PDT] », une par jour ; '' si aucune source n'en parle
+// lignes du contexte d'une séquence : « GRENOBLE · ven. 15 janv. · J4 PDT » encadré, une par jour ; '' si aucune source n'en parle
 function tournageSeqHTML(s) {
-  const T = tournage(), i = infoTour(s), P0 = pdtEnPlace(), nom = P0 ? 'Le PDT V' + esc(P0.version) : 'Le PDT';
+  const T = tournage(), i = infoTour(s), P0 = pdtEnPlace(), nom = P0 ? 'Le PDT ' + WEB.nomV(P0.version) : 'Le PDT';
   const jours = i.dates.map(d => {
     const quand = esc(jourCourt(d.iso)) + (d.jour ? ' · ' + esc(d.jour) : ''), h = adresseJour(d.J), autre = d.ecrits.filter(e => P.normId(e) !== s.id);
-    return `<li>${d.ville ? `<b>${esc(d.ville)}</b> · ` : ''}<span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand}</span> ${badge(d.src)}${autre.length ? ` <span class="hint">écrit ${autre.map(e => '« ' + esc(e) + ' »').join(', ')}</span>` : ''}</li>`;
+    return `<li><span class="tourb ${d.src}">${d.ville ? `<b>${esc(d.ville)}</b><span class="sep"> · </span>` : ''}<span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand} ${badge(d.src)}</span></span>${autre.length ? ` <span class="hint">écrit ${autre.map(e => '« ' + esc(e) + ' »').join(', ')}</span>` : ''}</li>`;
   });
-  if (!jours.length && s.tour) jours.push(`<li>${esc(tourLabel(s))} ${badge('dep')}</li>`);
+  if (!jours.length && s.tour) jours.push(`<li><span class="tourb dep">${esc(tourLabel(s))} ${badge('dep')}</span></li>`);
   if (!jours.length && T.pdt) jours.push('<li><span class="sansd">Sans date</span></li>');
   const notes = i.absentes.map(iso => `${nom} la prévoit ${esc(jourCourt(iso))}, mais la FDS de ce jour ne la cite pas.`)
-    .concat(i.remplacees.map(iso => `${nom} la prévoyait ${esc(jourCourt(iso))}.`), i.colonne && jours.length ? [`La colonne ${esc(colTournage())} indique ${esc(i.colonne)}.`] : []);
+    .concat(i.remplacees.map(iso => `${nom} la prévoyait ${finPhrase(esc(jourCourt(iso)))}`), i.colonne && jours.length ? [`La colonne ${esc(colTournage())} indique ${finPhrase(esc(i.colonne))}`] : []);
   return jours.length || notes.length ? `<ul class="tourl">${jours.join('')}</ul>${notes.map(n => `<p class="tournote">${n}</p>`).join('')}` : '';
 }
 const colTournage = () => (depCols().find(c => c.key === roles().tournage) || {}).name || 'DATE TOURNAGE';
 // jours de tournage d'un décor : un par ligne, avec ses séquences
-function tournageDecorHTML(d) {
-  const T = tournage(), ids = new Set(d.seqs.map(s => s.id));
+function tournageDecor(seqs) {
+  const T = tournage(), ids = new Set(seqs.map(s => s.id));
   const jours = T.jours.map(J => ({ J, l: J.items.filter(x => x.s && ids.has(x.s.id)) })).filter(x => x.l.length);
-  const sans = T.pdt ? d.seqs.filter(s => !infoTour(s).dates.length && !s.tour) : [];
-  if (!jours.length && !sans.length) return '';
-  return `<h3 class="tdh">Jours de tournage</h3><ul class="tdjours">${jours.map(({ J, l }) => {
+  const sans = T.pdt ? seqs.filter(s => !infoTour(s).dates.length && !s.tour) : [];
+  if (!jours.length && !sans.length) return null;
+  return { jours: jours.map(({ J }) => jourCourt(J.iso)), html: `<ul class="tdjours">${jours.map(({ J, l }) => {
     const villes = sansDoublon(l.map(x => x.ville).filter(Boolean)), quand = `${esc(jourCourt(J.iso))}${J.jour ? ' · ' + esc(J.jour) : ''}`, h = adresseJour(J);
     return `<li><span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand}</span> ${badge(J.src)} ${villes.length ? `<b>${esc(villes.join(' / '))}</b>` : ''}<span class="pils">${l.map(pilule).join('')}</span></li>`;
-  }).join('')}${sans.length ? `<li><span class="sansd">Sans date</span><span class="pils">${sans.map(s => pilule({ s, ecrit: s.label })).join('')}</span></li>` : ''}</ul>`;
+  }).join('')}${sans.length ? `<li><span class="sansd">Sans date</span><span class="pils">${sans.map(s => pilule({ s, ecrit: s.label })).join('')}</span></li>` : ''}</ul>` };
 }
 
 // ---------- onglet Tournage : vues « Par jour » et « Par décor » ----------
@@ -7465,7 +7786,7 @@ function annoncePdt() {
   if (WEB.peut('deposerFds')) {
     if (PLAN.recu && PLAN.lu && !PLAN.etat) {
       const n = pdtEnPlace() ? quiBouge().length : 0;
-      out.push(`<div class="tavis"><p><b>Nouveau PDT${PLAN.version ? ' V' + esc(PLAN.version) : ''} reçu.</b> ${pdtEnPlace() ? (n ? pluriel(n, 'séquence') + (n > 1 ? ' ont' : ' a') + ' bougé.' : 'Aucune date ne change.') : 'Il n’est pas encore appliqué.'}</p><a class="btn" href="#pdt">${pdtEnPlace() ? 'Voir les changements' : 'Le relire'}</a></div>`);
+      out.push(`<div class="tavis"><p><b>Nouveau PDT${PLAN.version ? ' ' + WEB.nomV(PLAN.version) : ''} reçu.</b> ${pdtEnPlace() ? (n ? pluriel(n, 'séquence') + (n > 1 ? ' ont' : ' a') + ' bougé.' : 'Aucune date ne change.') : 'Il n’est pas encore appliqué.'}</p><a class="btn" href="#pdt">${pdtEnPlace() ? 'Voir les changements' : 'Le relire'}</a></div>`);
     } else if (PLAN.recu && PLAN.etat) out.push(`<div class="tavis"><p><b>Un PDF du dossier PDT ne peut pas être lu.</b> ${esc(PLAN.nom)}</p><a class="btn" href="#pdt">Voir pourquoi</a></div>`);
     else {
       const n = sansDoublon(nonReliees().map(l => l.numero)).length;
@@ -7474,7 +7795,7 @@ function annoncePdt() {
   }
   return out.join('');
 }
-const nonReliees = () => { const p = pdtEnPlace(); return p ? p.lignes.filter(l => l.seq !== '-' && !seqsPdt(l).length) : []; };
+const nonReliees = () => { const p = pdtEnPlace(), U = epUnDuPdt(p ? p.lignes : []); return p ? p.lignes.filter(l => l.seq !== '-' && !seqsPdt(l, U).length) : []; };
 
 function tableauJours(T, jours) {
   const auj = todayISO(), avecVille = T.pdt;
@@ -7571,7 +7892,7 @@ function fdsAVerifier(day) {
 // ce qui est à vérifier, puis ce qui bouge. etat : '' | lecture | version | envoi | image | illisible | erreur
 const planNeuf = o => Object.assign({ etat: '', nom: '', page: 0, pages: 0, err: '', version: '', recu: null, lu: null, octets: null, choix: {}, autre: {}, busy: '' }, o);
 let PLAN = planNeuf();
-const TEXTE_VERSION = v => (v ? ' V' + esc(v) : '');
+const TEXTE_VERSION = v => (v ? ' ' + WEB.nomV(v) : '');
 const cleNum = t => P.fold(String(t || '')).toUpperCase().replace(/\s+/g, '');
 WEB.oublierPdt = () => { PLAN = planNeuf(); };
 
@@ -7634,24 +7955,28 @@ async function envoyerPdt(plan) {
   } catch (e) { plan.etat = 'erreur'; plan.err = (e && e.message) || String(e); }
   if (PLAN === plan) render();
 }
-// lien d'une ligne avec le dépouillement : choix fait sur cet écran, même numéro, sinon choix fait pour ce numéro au PDT d'avant ; '' = à relier
-function lienPdt(l) {
+// lien d'une ligne avec le dépouillement : choix fait sur cet écran, même numéro, choix fait pour ce numéro au PDT d'avant, sinon numéro de
+// l'épisode 1 (U : epUnDuPdt) ; '' = à relier
+function lienPdt(l, U) {
   const k = cleNum(l.numero), p = pdtEnPlace();
   if (PLAN.choix[k] != null) return PLAN.choix[k];
   if (!PLAN.lu && l.seq) return l.seq;
   const s = seqNumero(l.numero); if (s) return s.id;
   const a = PLAN.lu && p ? p.lignes.find(x => x.seq && cleNum(x.numero) === k) : null;
-  return a && (a.seq === '-' || seqsPdt(a).length) ? a.seq : '';
+  if (a && (a.seq === '-' || seqsPdt(a, {}).length)) return a.seq;
+  const u = U[P.normId(l.numero)];
+  return u && !u.doute ? u.s.id : '';
 }
 function lignesPdt() {
   const p = pdtEnPlace();
   const l = PLAN.lu ? PLAN.lu.lignes.map(x => ({ date: jmaDe(x.date), jour: x.jour, ville: x.ville, numero: x.numero, decor: x.decor, pages: x.pages, note: x.note })) : p ? p.lignes : [];
-  return l.map(x => Object.assign({}, x, { seq: lienPdt(x) }));
+  const U = epUnDuPdt(l);
+  return l.map(x => Object.assign({}, x, { seq: lienPdt(x, U) }));
 }
 // dates d'une séquence en une phrase courte, pour comparer deux PDT : « ven. 15 janv. · GRENOBLE » ; le numéro du PDT devant s'il n'est pas le sien
 function datesTexte(i, s) {
   if (!i || !i.dates.length) return ['Sans date'];
-  const lettres = i.dates.some(d => d.ecrits.some(e => P.normId(e) !== s.id));
+  const lettres = i.dates.some(d => d.ecrits.some(e => P.normId(e) !== s.id && sansCent(e) !== s.id));
   return i.dates.map(d => (lettres && d.src === 'pdt' ? d.ecrits.join(', ') + ' : ' : '') + jourCourt(d.iso) + (d.ville ? ' · ' + d.ville : ''));
 }
 function quiBouge() {
@@ -7676,24 +8001,39 @@ function alertesPdt() {
   }
   return out;
 }
-function choixLien(num, i) {
-  const k = cleNum(num), v = lienPdt({ numero: num, seq: PLAN.lu ? '' : ((pdtEnPlace() || { lignes: [] }).lignes.find(l => cleNum(l.numero) === k) || {}).seq }), id = 'pdtL' + i;
+function choixLien(num, v, i, lieSeul) {
+  const k = cleNum(num), id = 'pdtL' + i;
   if (PLAN.autre[k] != null) return `<form class="plien" data-pdtnum="${esc(k)}"><label for="${id}">Séquence</label><input id="${id}" value="${esc(PLAN.autre[k])}" placeholder="Ex. 431A, 431B" autocomplete="off"${PLAN.errLien === k ? ` aria-invalid="true" aria-describedby="${id}e"` : ''}><button class="btn" type="submit">Relier</button>${PLAN.errLien === k ? `<span class="log err" id="${id}e" role="alert">Aucune séquence du dépouillement ne porte ce numéro.</span>` : ''}</form>`;
-  const n = P.leadNum(P.normId(num)), proches = S.all.filter(s => P.leadNum(s.id) === n).slice(0, 40), choisi = v && v !== '-' && !proches.some(s => s.id === v) ? v : '';
-  return `<label class="plien" for="${id}">Relier à <select class="sel" id="${id}" data-pdtnum="${esc(k)}"><option value="">Choisir une séquence</option>${choisi ? `<option value="${esc(choisi)}" selected>Séquence ${esc(choisi)}</option>` : ''}${proches.map(s => `<option value="${esc(s.id)}"${v === s.id ? ' selected' : ''}>Séquence ${esc(s.label)}${s.decor ? ' · ' + esc(s.decor.slice(0, 40)) : ''}</option>`).join('')}<option value="+">Autre séquence…</option><option value="-"${v === '-' ? ' selected' : ''}>Laisser de côté</option></select></label>`;
+  const n = [num].concat(epUnEn100() ? sansCent(num) : []).map(t => P.leadNum(P.normId(t))), proches = S.all.filter(s => n.includes(P.leadNum(s.id))).slice(0, 40), choisi = v && v !== '-' && !proches.some(s => s.id === v) ? v : '';
+  return `<label class="plien" for="${id}">Relier à <select class="sel" id="${id}" data-pdtnum="${esc(k)}">${lieSeul ? '' : '<option value="">Choisir une séquence</option>'}${choisi ? `<option value="${esc(choisi)}" selected>Séquence ${esc(choisi)}</option>` : ''}${proches.map(s => `<option value="${esc(s.id)}"${v === s.id ? ' selected' : ''}>Séquence ${esc(s.label)}${s.decor ? ' · ' + esc(s.decor.slice(0, 40)) : ''}</option>`).join('')}<option value="+">Autre séquence…</option><option value="-"${v === '-' ? ' selected' : ''}>Laisser de côté</option></select></label>`;
 }
+// numéros du PDT absents du dépouillement : à relier (ouverts), reliés au PDT d'avant (faits), ou séquences de l'épisode 1 (un)
 function relierHTML() {
-  const vus = {}, L = [];
-  lignesPdt().forEach(l => { if (seqNumero(l.numero)) return; const k = cleNum(l.numero); if (!vus[k]) L.push(vus[k] = { num: l.numero, l: [], fait: !!l.seq && PLAN.choix[k] == null }); vus[k].l.push(l); });
-  const bloc = (x, i) => `<li class="pver"><div><b>« ${esc(x.num)} » n’existe pas dans le dépouillement</b><span>${sansDoublon(x.l.map(l => [l.date ? jourCourt(isoDe(l.date)) : 'sans date', l.ville, l.decor].filter(Boolean).map(esc).join(' · '))).join('<br>')}</span></div>${choixLien(x.num, i)}</li>`;
-  return { ouverts: L.filter(x => !x.fait).map((x, i) => bloc(x, i)), faits: L.filter(x => x.fait).map((x, i) => bloc(x, 'f' + i)), reste: L.filter(x => !lignesPdt().some(l => cleNum(l.numero) === cleNum(x.num) && l.seq)).length };
+  const vus = {}, L = [], lignes = lignesPdt(), U = epUnDuPdt(lignes);
+  lignes.forEach(l => {
+    if (seqNumero(l.numero)) return;
+    const k = cleNum(l.numero), u = U[P.normId(l.numero)];
+    if (!vus[k]) L.push(vus[k] = { num: l.numero, seq: l.seq, l: [], u, un: !!u && !u.doute && l.seq === u.s.id, fait: !!l.seq && PLAN.choix[k] == null });
+    vus[k].l.push(l);
+  });
+  const titre = x => (x.un ? `« ${esc(x.num)} » est la séquence ${esc(x.u.s.label)}` : x.u && x.u.doute ? `« ${esc(x.num)} » n’a pas le même décor que la séquence ${esc(x.u.s.label)}` : `« ${esc(x.num)} » n’existe pas dans le dépouillement`);
+  const ecrit = x => sansDoublon(x.l.map(l => [l.date ? jourCourt(isoDe(l.date)) : 'sans date', l.ville, l.decor].filter(Boolean).map(esc).join(' · '))).join('<br>');
+  const autre = x => (x.u && x.u.doute ? `<br>Séquence ${esc(x.u.s.label)} dans le dépouillement : ${esc([x.u.s.decor, x.u.s.sous].filter(Boolean).join(', '))}` : '');
+  const bloc = (x, i) => `<li class="pver"><div><b>${titre(x)}</b><span>${ecrit(x)}${autre(x)}</span></div>${choixLien(x.num, x.seq, i, x.un)}</li>`;
+  const un = L.filter(x => x.un), autres = L.filter(x => !x.un);
+  return { ouverts: autres.filter(x => !x.fait).map(bloc), faits: autres.filter(x => x.fait).map((x, i) => bloc(x, 'f' + i)), un: un.map((x, i) => bloc(x, 'u' + i)), unTitre: un.length ? titreEpUn(un) : '', reste: L.filter(x => !x.seq).length };
+}
+// « 48 numéros de l'épisode 1 reliés : 101 à 154 dans le PDT = 1 à 54 dans le dépouillement »
+function titreEpUn(un) {
+  const n = un.map(x => P.leadNum(x.u.s.id)), de = Math.min(...n), a = Math.max(...n), suite = d => (de === a ? d + de : `${d + de} à ${d + a}`);
+  return `${pluriel(un.length, 'numéro')} de l’épisode 1 relié${un.length > 1 ? 's' : ''} : ${suite(100)} dans le PDT = ${suite(0)} dans le dépouillement`;
 }
 const lienPdf = f => (f && f.url ? `<a class="btn" href="${esc(f.url)}" target="_blank" rel="noopener">Ouvrir le PDF</a>` : '');
 const panneauPdt = (titre, corps) => `<p class="pretour"><a href="#tournage">‹ Tournage</a></p>${champPdt()}<section class="panel tvide" aria-live="polite"><h1>${titre}</h1>${corps}</section>`;
 function viewPdt() {
   const p = pdtEnPlace(), reste = p ? ` Le PDT${TEXTE_VERSION(p.version)} reste en place.` : '';
   if (!WEB.peut('deposerFds')) return panneauPdt('Réservé aux administrateurs', '<p>Seul un administrateur dépose et applique un plan de travail.</p>');
-  const cote = PLAN.recu ? `<button class="btn" type="button" data-act="pdtGarder"${PLAN.busy ? ' disabled' : ''}>${p ? 'Garder la V' + esc(p.version) : 'Laisser ce PDF de côté'}</button>` : '';
+  const cote = PLAN.recu ? `<button class="btn" type="button" data-act="pdtGarder"${PLAN.busy ? ' disabled' : ''}>${p ? 'Garder la ' + WEB.nomV(p.version) : 'Laisser ce PDF de côté'}</button>` : '';
   if (PLAN.etat === 'lecture') return panneauPdt('Lecture du PDT', `<p>${esc(PLAN.nom)}, <span id="pdtPage">${PLAN.pages ? `page ${PLAN.page} sur ${PLAN.pages}` : 'ouverture du fichier'}</span></p><progress id="pdtProg" aria-label="Lecture du PDT"${PLAN.pages ? ` max="${PLAN.pages}" value="${PLAN.page}"` : ''}></progress><button class="btn" type="button" data-act="pdtStop">Annuler</button>`);
   if (PLAN.etat === 'envoi') return panneauPdt('Envoi du PDT', `<p>${esc(PLAN.nom)} est rangé dans le dossier PDT du Drive.</p><progress aria-label="Envoi du PDT"></progress>`);
   if (PLAN.etat === 'version') return panneauPdt('Quelle est la version de ce PDT ?', `<p>Le nom du fichier, « ${esc(PLAN.nom)} », ne l’indique pas.</p>${formVersion('Continuer')}<button class="btn" type="button" data-act="pdtStop">Annuler</button>`);
@@ -7715,13 +8055,14 @@ function relecturePdt(p, cote) {
     <p class="pfich">${neuf ? `${esc(PLAN.nom)}${recu && !isNaN(recu) ? `, reçu le ${recu.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${recu.toLocaleTimeString('fr-FR', { hour: 'numeric', minute: '2-digit' })}` : ''}. Rien ne change tant qu’il n’est pas appliqué.` : `En place : ${esc(p.fichier)}.`}</p>
     ${PLAN.err ? `<p class="log err" role="alert">${esc(PLAN.err)}</p>` : ''}`;
   if (manqueVersion || R.ouverts.length || A.length) h += `<h2 class="ph${points ? ' av' : ''}">À vérifier${points ? ' · ' + pluriel(points, 'point') : ''}</h2><ul class="panel pvers">${manqueVersion ? `<li class="pver"><div><b>La version n’est pas dans le nom du fichier</b><span>Elle s’affiche en haut de l’app.</span></div>${formVersion('Valider')}</li>` : ''}${R.ouverts.join('')}${A.map(([t, d]) => `<li class="pver"><div><b>${t}</b><span>${d}</span></div>${lienPdf(f)}</li>`).join('')}</ul>`;
-  else if (!neuf) h += '<div class="empty"><h2>Tout est relié</h2><p>Chaque numéro de ce PDT est dans le dépouillement.</p></div>';
+  else if (!neuf) h += '<div class="empty"><h2>Tout est relié</h2><p>Chaque numéro de ce PDT est relié au dépouillement, ou laissé de côté.</p></div>';
+  if (R.un.length) h += `<details class="tpasses"><summary>${R.unTitre}</summary><ul class="pvers">${R.un.join('')}</ul></details>`;
   if (R.faits.length) h += `<details class="tpasses"><summary>${pluriel(R.faits.length, 'numéro')} relié${R.faits.length > 1 ? 's' : ''} comme dans le PDT${TEXTE_VERSION(p && p.version)}</summary><ul class="pvers">${R.faits.join('')}</ul></details>`;
   if (!neuf) return h;
   const T = calculer(lignesPdt());
   if (!p) {
-    const js = T.jours.filter(J => J.src === 'pdt'), dans = new Set([].concat(...lignesPdt().map(l => seqsPdt(l).map(s => s.id)))), hors = S.all.filter(s => !dans.has(s.id)).length;
-    return h + `<h2 class="ph">Les jours de ce PDT</h2><p class="pfich">${pluriel(PLAN.lu.lignes.length, 'séquence')} sur ${pluriel(PLAN.lu.jours.length, 'jour')}${js.length ? `, du ${esc(jourCourt(js[0].iso))} au ${esc(jourCourt(js[js.length - 1].iso))}` : ''}.${hors ? ` ${pluriel(hors, 'séquence')} du dépouillement n’y ${hors > 1 ? 'sont' : 'est'} pas.` : ''}</p>${tableauJours(T, js)}`;
+    const js = T.jours.filter(J => J.src === 'pdt'), dans = new Set([].concat(...lignesPdt().map(l => seqsPdt(l, {}).map(s => s.id)))), hors = S.all.filter(s => !dans.has(s.id)).length;
+    return h + `<h2 class="ph">Les jours de ce PDT</h2><p class="pfich">${pluriel(PLAN.lu.lignes.length, 'séquence')} sur ${pluriel(PLAN.lu.jours.length, 'jour')}${js.length ? `, du ${esc(jourCourt(js[0].iso))} au ${finPhrase(esc(jourCourt(js[js.length - 1].iso)))}` : '.'}${hors ? ` ${pluriel(hors, 'séquence')} du dépouillement n’y ${hors > 1 ? 'sont' : 'est'} pas.` : ''}</p>${tableauJours(T, js)}`;
   }
   const B = quiBouge(), G = new Map();
   B.forEach(x => { const k = x.s.dk + '|' + x.a.join() + '|' + x.b.join(); if (!G.has(k)) G.set(k, { s: x.s, a: x.a, b: x.b, l: [] }); G.get(k).l.push(x.s); });
@@ -7737,7 +8078,7 @@ async function appliquerPdt() {
   plan.busy = 'appliquer'; plan.err = ''; render();
   try {
     await S.srv.appliquerPdt(f, version, lignesPdt());
-    PLAN = planNeuf(); WEB.toast(neuf ? '✓ <b>PDT V' + esc(version) + ' appliqué</b>. Toute l’équipe voit les nouvelles dates.' : '✓ <b>Liens enregistrés</b>');
+    PLAN = planNeuf(); WEB.toast(neuf ? '✓ <b>PDT ' + WEB.nomV(version) + ' appliqué</b>. Toute l’équipe voit les nouvelles dates.' : '✓ <b>Liens enregistrés</b>');
     if (S.view === 'pdt') go('tournage'); else render();
   } catch (e) { plan.busy = ''; plan.err = (e && e.message) || String(e); render(); }
 }
@@ -7746,7 +8087,7 @@ async function garderPdt() {
   plan.busy = 'garder'; plan.err = ''; render();
   try {
     await S.srv.garderPdt(plan.recu);
-    PLAN = planNeuf(); WEB.toast(p ? 'Le PDT V' + esc(p.version) + ' reste en place.' : 'Ce PDF est laissé de côté.');
+    PLAN = planNeuf(); WEB.toast(p ? 'Le PDT ' + WEB.nomV(p.version) + ' reste en place.' : 'Ce PDF est laissé de côté.');
     if (S.view === 'pdt') go('tournage'); else render();
   } catch (e) { plan.busy = ''; plan.err = (e && e.message) || String(e); render(); }
 }
@@ -7783,6 +8124,118 @@ document.addEventListener('submit', e => {
     PLAN.errLien = ''; delete PLAN.autre[k]; PLAN.choix[k] = ids.map(s => s.id).join(', '); render();
   }
 });
+
+// ---------- page d'un décor : cartes repliables (version 19) ----------
+// Placé par build/build_web.py dans le script de l'app, à la place de viewDecor() et decorNeeds() (src/app/js/15-fiche-decor.js : l'outil hors
+// ligne et la page équipe gardent les leurs). Une carte fermée montre le début de ce qui est écrit, jamais un résumé. Au départ : les
+// questions sont ouvertes jusqu'à 3, et tout est ouvert quand il n'y a que 3 séquences. Ensuite, le choix de la personne passe avant, tant
+// qu'elle reste sur ce décor ou qu'elle y revient d'une séquence.
+const FICHE = { cartes: {} };
+const PEU = 3;
+// appelé par route() (src/app/js/04-routes-ui.js) à chaque changement de page ; slug : le décor ouvert, ou null
+function ficheArrivee(slug) {
+  S.decorMsg = ''; S.decorErr = false;
+  if (S.view === 'seq' || slug === S.decorSlug) return;
+  Object.assign(S, { decorSlug: slug, needSub: '', ficheTab: 'need' }); FICHE.cartes = {};
+}
+// k : nom de la carte ; ouvert : son état au départ
+function carte(k, titre, { apercu = '', compte = '', corps, ouvert = false, cls = '' }) {
+  const o = k in FICHE.cartes ? FICHE.cartes[k] : ouvert;
+  return `<details class="fcarte ${cls}" id="fc-${esc(k)}"${ouvert ? ' data-depart' : ''}${o ? ' open' : ''}><summary><h3 class="fct">${esc(titre)}</h3><span class="fca">${esc(apercu)}</span><span class="fcn">${esc(compte)}</span></summary><div class="fcb">${corps}</div></details>`;
+}
+const lienSeq = s => `<a class="seqlink ${s.cls}" href="#${s.hash}" title="${esc([s.sous, s.cells && s.cells[roles().action]].filter(Boolean).join(' · '))}">${esc(s.label)}</a>`;
+
+// adresse, accès, contact… et fiche d'intervention absente
+function ficheLieu(d) {
+  const info = infoFor(d) || {}, F = window.__web.fichesDe(d), msg = S.decorMsg ? `<p class="log${S.decorErr ? ' err' : ''}" id="dfMsg">${esc(S.decorMsg)}</p>` : '';
+  let corps;
+  if (S.editDecor) corps = `<div class="dform" id="decorForm" data-key="${esc(ficheKey(d.name, d.ville))}" data-decor="${esc(d.name)}" data-ville="${esc(d.ville || '')}">
+      ${DECOR_FIELDS.map(([k, l]) => `<label><span class="label">${l}</span>${k === 'notes' || k === 'acces' ? `<textarea id="df-${k}"${k === 'notes' && !window.__web.peut('noteFiche') ? ' readonly title="Notes : contributeurs et administrateurs"' : ''}>${esc(info[k] || '')}</textarea>` : `<input id="df-${k}" value="${esc(info[k] || '')}">`}</label>`).join('')}
+      <p class="hint">Écrit dans l’onglet DECORS du dépouillement, à ton nom, noté dans l’historique.</p>${msg}
+      <div class="row wmfoot"><button class="btn" type="button" data-act="cancelDecor">Annuler</button><button class="btn primary" type="button" data-act="saveDecor" id="dfSave">Enregistrer</button></div></div>`;
+  else {
+    const champs = DECOR_FIELDS.filter(([k]) => info[k]).map(([k, l]) => `<dt>${l}</dt><dd>${esc(info[k])}${k === 'adresse' ? '<br>' + mapLinks(info[k]) : ''}</dd>`).join('');
+    corps = (champs ? `<dl class="fields">${champs}</dl>` : '<p class="hint">Pas encore d’adresse, d’accès ni de contact.</p>')
+      + (champs && info.updatedAt ? `<p class="hint">Modifié${info.updatedBy ? ' par ' + esc(info.updatedBy) : ''} le ${new Date(info.updatedAt).toLocaleString('fr-FR', { dateStyle: 'medium', timeStyle: 'short' })}</p>` : '')
+      + (F && !F.liste.length ? `<p class="hint">Aucune fiche d’intervention${F.dossier ? '' : ' (pas de dossier FICHES INTERVENTION à côté du dépouillement)'}</p>` : '')
+      + `${msg}<p class="fcpied"><button class="btn primary small" type="button" data-act="editDecor">${champs ? 'Modifier' : 'Ajouter'}</button></p>`;
+  }
+  const apercu = info.adresse ? info.adresse.split('\n')[0] : 'Pas encore d’adresse';
+  if (S.editDecor || S.decorMsg) FICHE.cartes.lieu = true;
+  return `<div class="fpile">${carte('lieu', 'Fiche décor', { apercu, corps })}</div>`;
+}
+
+// ce que dit le dépouillement pour ces séquences : questions sans réponse, puis une carte par colonne, textes identiques réunis
+function ficheBesoins(seqs, avecSous) {
+  const W = window.__web, qs = W.questionsDe(seqs), vides = [], peu = seqs.length <= PEU;
+  const cartes = depCols().filter(c => !c.role && !/question/i.test(c.name)).map(c => {
+    const m = new Map();
+    for (const s of seqs) {
+      const v = s.cells && (s.cells[c.key] || '').trim(); if (!v) continue;
+      const k = normKey(v).replace(/[\s.;,]+$/, '');
+      if (!m.has(k)) m.set(k, { v, l: [] });
+      m.get(k).l.push(s);
+    }
+    if (!m.size) { vides.push(c.name); return ''; }
+    const T = [...m.values()], sous = l => (avecSous ? [...new Set(l.map(s => (s.sous || '').toUpperCase()).filter(Boolean))].map(n => `<span class="nsub">${esc(n)}</span>`).join('') : '');
+    return carte('c-' + c.key, c.name, { apercu: T.map(t => t.v.replace(/\s+/g, ' ')).join(' · '), compte: pluriel(T.length, 'texte'), ouvert: peu,
+      corps: `<ul class="fl">${T.map(t => `<li><span class="nt">${esc(t.v)}</span><span class="ns">${t.l.map(lienSeq).join('')}${sous(t.l)}</span></li>`).join('')}</ul>` });
+  }).join('');
+  return (qs.length ? carte('questions', 'Questions ouvertes', { apercu: qs.map(q => q.question).join(' · '), compte: String(qs.length), ouvert: peu || qs.length <= PEU, cls: 'fquest',
+    corps: `<ul class="fl">${qs.map(q => `<li>${W.lienSeq(q.seq)}<span class="nt">${q.pour ? W.pourTags(q) + ' ' : ''}${esc(q.question)}</span></li>`).join('')}</ul>` }) : '')
+    + (cartes ? `<div class="fpile">${cartes}</div>` : '<p class="hint">Aucune colonne déco remplie pour ces séquences.</p>')
+    + (vides.length ? `<p class="hint">Rien de noté : ${vides.map(esc).join(', ')}</p>` : '');
+}
+
+// une carte par épisode : les numéros restent cliquables quand elle est fermée
+function ficheSequences(seqs) {
+  const r = roles(), eps = multiEp() ? [...new Set(seqs.map(s => s.ep))].sort((a, b) => (a || 1e9) - (b || 1e9)) : [null];
+  const ligne = s => `<a class="fseq" href="#${s.hash}"><span class="seqlink ${s.cls}">${esc(s.label)}</span><span class="fs1"><b>${s.sous ? esc(s.sous.toUpperCase()) : 'sans sous-décor'}</b><span>${esc(effLabel(s))}</span>${ecartBadge(s, true)}${tourCourt(s) ? `<span class="fsd">${esc(tourCourt(s))}</span>` : ''}</span><span class="fs2">${esc((s.cells && s.cells[r.action]) || '')}</span></a>`;
+  const blocs = eps.map(e => {
+    const l = e === null ? seqs : seqs.filter(s => s.ep === e);
+    return `<div class="fep">${carte('ep-' + e, e === null ? pluriel(l.length, 'séquence') : epName(e).replace('Ép.', 'Épisode'), { compte: e === null ? '' : l.length + ' séq.', corps: l.map(ligne).join(''), ouvert: seqs.length <= PEU })}<div class="fepn">${l.map(lienSeq).join('')}</div></div>`;
+  }).join('');
+  const t = tournageDecor(seqs);
+  return `<div class="fpile">${blocs}</div>` + (t ? `<div class="fpile">${carte('tournage', 'Tournage', { apercu: t.jours.join(', ') || 'Sans date', compte: t.jours.length ? pluriel(t.jours.length, 'jour') : '', corps: t.html, ouvert: seqs.length <= PEU })}</div>` : '');
+}
+
+function viewDecor() {
+  const est = x => decorHash(x) === 'decor-' + S.decorSlug, d = decorStats().find(est) || decorStats(S.all).find(est);
+  if (!d) return `<div class="empty"><h1>Décor introuvable</h1><p>Il n’est plus dans le dépouillement : supprimé, ou renommé.</p><div class="tips"><a class="btn" href="#decors">Tous les décors</a></div></div>`;
+  addRecent(d.name, decorHash(d));
+  // précédent et suivant, dans l'ordre de l'onglet Décors
+  const dans = decorOrder(), ord = dans.some(x => x.dk === d.dk) ? dans : decorStats().filter(x => x.name !== '(sans décor)'), i = ord.findIndex(x => x.dk === d.dk);
+  const voisin = (x, sens) => (x ? `<a class="btn small" href="#${decorHash(x)}" title="Décor ${sens < 0 ? 'précédent' : 'suivant'} dans la liste">${sens < 0 ? '‹ ' : ''}${esc(x.name)}${x.ville && x.ville !== d.ville ? ' · ' + esc(x.ville) : ''}${sens > 0 ? ' ›' : ''}</a>` : '');
+  // bandeau : seulement ce qui est écrit dans le dépouillement
+  const uniques = f => [...new Set(d.seqs.map(f).filter(Boolean))], ie = {}, sous = d.subList.filter(x => x.key), nEcart = d.seqs.filter(s => s.ecart && s.ecart.length).length;
+  d.seqs.forEach(s => { const v = (s.ie || '').trim(); if (v) { const k = v + (s.ieSrc === 'scen' ? ' (scénario)' : ''); ie[k] = (ie[k] || 0) + 1; } });
+  const seulement = S.ep !== '' && S.all.filter(s => s.dk === d.dk).length > d.seqs.length ? ' SEULEMENT' : '';
+  const infos = [d.ville ? `<b>${esc(d.ville)}</b>` : '', ...uniques(s => (s.region || '').trim()).map(esc), multiEp() ? uniques(s => s.ep).sort((a, b) => a - b).map(e => esc(epName(e).toUpperCase())).join(' ') + seulement : '',
+    pluriel(d.seqs.length, 'séquence'), sous.length ? pluriel(sous.length, 'sous-décor') : '', Object.entries(ie).map(([k, n]) => esc(k) + ' ' + n).join(' · '),
+    nEcart ? `<span class="ecart">⚠ ${pluriel(nEcart, 'écart')} avec le scénario</span>` : ''].filter(Boolean);
+  const F = window.__web.fichesDe(d), pdf = F ? F.liste.map(f => `<button class="btn small" type="button" data-act="webFicheInt" data-id="${esc(f.id)}">${F.liste.length > 1 ? esc(f.nom) : 'Fiche d’intervention (PDF)'}</button>`).join('') : '';
+  // le sous-décor choisi vaut pour toute la page : boutons à l'ordinateur, menu au téléphone
+  const choix = d.subList.length > 1 ? [['', 'Tout le décor', d.seqs]].concat(d.subList.map(x => [x.key || '_none', x.key ? x.name : 'Sans sous-décor', x.seqs])) : [];
+  const [sf, , seqs] = choix.find(x => x[0] === S.needSub) || ['', '', d.seqs];
+  const sousHTML = choix.length ? `<div class="fsous nosm" role="group" aria-label="Sous-décor">${choix.map(([k, n, l]) => `<button type="button" data-act="needSub" data-val="${esc(k)}" aria-pressed="${k === sf}">${esc(n)} <span>${l.length}</span></button>`).join('')}</div>
+    <label class="fsoust smonly"><span>Sous-décor</span><select id="fSous">${choix.map(([k, n, l]) => `<option value="${esc(k)}"${k === sf ? ' selected' : ''}>${esc(n)} (${l.length})</option>`).join('')}</select></label>` : '';
+  const vue = (v, nom) => `<button type="button" data-act="ficheTab" data-val="${v}" aria-pressed="${S.ficheTab === v}">${nom}</button>`;
+  return `<div class="pager dpager"><a class="btn small" href="#decors">← Décors</a><span class="dnav">${voisin(ord[i - 1], -1)}${voisin(ord[i + 1], 1)}</span></div>
+    <div class="dband frame"><h1>${esc(d.name)}</h1><div class="bmeta">${infos.map(x => `<span>${x}</span>`).join('')}</div>${pdf ? `<div class="fpdf">${pdf}</div>` : ''}</div>
+    ${ficheLieu(d)}
+    ${sousHTML}
+    <div class="mtabs smonly">${vue('need', 'Besoins déco')}${vue('seq', 'Séquences · ' + seqs.length)}</div>
+    <div class="fgrid ft-${S.ficheTab}">
+      <section class="fneeds"><h2 class="fh">Besoins déco</h2>${ficheBesoins(seqs, choix.length > 0 && !sf)}</section>
+      <section class="fseqs"><h2 class="fh">Séquences</h2>${ficheSequences(seqs)}</section>
+    </div>`;
+}
+// carte ouverte ou fermée à la main (« toggle » arrive aussi pour les cartes dessinées ouvertes : elles sont alors dans leur état de départ)
+$('#main').addEventListener('toggle', e => {
+  const c = e.target; if (!c.classList.contains('fcarte')) return;
+  const k = c.id.slice(3); if (c.open === 'depart' in c.dataset) delete FICHE.cartes[k]; else FICHE.cartes[k] = c.open;
+}, true);
+$('#main').addEventListener('change', e => { if (e.target.id === 'fSous') { S.needSub = e.target.value; render(); } });
 
 // ---------- import (propriétaire) ----------
 const IMP = { dep: null, pdfs: [], result: null, diags: [] };

@@ -227,6 +227,8 @@ src/
                       des jours suivants. Mis au point sur la FDS H24 J18 (Google Docs exporté en PDF).
   pdt.js              Lecture d'un plan de travail PDF (une ligne par séquence, jour et date sous ses séquences),
                       avec ses contrôles : pages annoncées, jours manquants, dates illisibles (version 18).
+  numeros.js          Comparaison de deux versions d'une même histoire (ancien et nouveau tableau, tableau et scénario) par
+                      leurs mots, pour retrouver une séquence qui a changé de numéro (version 19).
   numbers-colors.js   Couleurs de fond des cellules d'un fichier .numbers : dézippage, blocs IWA
                       (Snappy), protobuf, styles de cellules. Vérifié identique cellule par cellule
                       à la bibliothèque Python numbers-parser sur le dépouillement H24.
