@@ -27,6 +27,7 @@ GSI_STUB = """window.google={accounts:{id:{
   renderButton:function(el){var b=document.createElement('button');b.id='fakeg';b.type='button';b.textContent='Google';
     b.onclick=function(){window.__cb({credential:window.__next})};el.appendChild(b)},
   prompt:function(){window.__prompted=(window.__prompted||0)+1}, disableAutoSelect:function(){}}}};"""
+MOIS = ['janv.', 'févr.', 'mars', 'avr.', 'mai', 'juin', 'juil.', 'août', 'sept.', 'oct.', 'nov.', 'déc.']
 def b64u(o): return base64.urlsafe_b64encode(json.dumps(o).encode()).decode().rstrip('=')
 def jwt(email, exp=None, nonce=None):
     c = {'email': email, 'exp': exp or int(time.time()) + 3600}
@@ -49,11 +50,11 @@ class Script:
     def projet(self, connu):
         d = {'sheet': {'nom': 'TEST Jalon 1', 'fuseau': 'Europe/Paris'},
              'dep': {'onglet': 'DEPOUILLEMENT', 'valeurs': self.tabs['DEPOUILLEMENT'], 'fonds': self.fonds},
-             'parametres': self.tabs['PARAMETRES'], 'decors': self.tabs['DECORS'], 'drive': self.drive, 'questions': self.tabs.get('QUESTIONS', []), 'fiches': self.fiches,
+             'parametres': self.tabs['PARAMETRES'], 'decors': self.tabs['DECORS'], 'drive': self.drive, 'questions': self.tabs.get('QUESTIONS', []), 'fiches': self.fiches, 'pdt': None,
              'scenarios': {'dossier': True, 'nom': 'SCENARIOS', 'fichiers': [{'id': p['id'], 'nom': p['nom'], 'maj': p['maj'], 'taille': 2000,
                 'lus': [k for k in self.cache if k.startswith(p['id'] + '-' + str(p['maj']) + '-')]} for p in self.pdfs]}}
         emp = hashlib.md5(json.dumps(d, ensure_ascii=False, sort_keys=True).encode()).hexdigest()
-        hors = {'attente': self.attente(), 'photos': [{k: v for k, v in ph.items() if k != 'json'} for ph in reversed(self.photos)]}
+        hors = {'maj': '2026-12-04T21:05:00.000Z', 'attente': self.attente(), 'photos': [{k: v for k, v in ph.items() if k != 'json'} for ph in reversed(self.photos)]}
         if self.fusions: d['dep']['fusions'] = list(self.fusions)
         if connu == emp: return {'inchange': True, 'empreinte': emp, 'lu': time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()), **hors}
         d['empreinte'] = emp; d['lu'] = time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime()); return {**d, **hors}
@@ -336,12 +337,12 @@ class Script:
         return {**base, 'fait': 'ecrit', 'parametres': p}
     def fds_liste(self):
         return {'dossier': True, 'nom': 'FDS', 'files': [{'id': f['id'], 'name': f['name'], 'updated': '2026-12-04T10:00:00.000Z', 'maj': 1733306400000 + k, 'url': 'https://drive.test/' + f['id'],
-                'lu': f['id'] in self.fdslu} for k, f in enumerate(self.fds)]}
+                'lu': f['id'] in self.fdslu, 'lus': sorted(self.fdslu.get(f['id'], {}))} for k, f in enumerate(self.fds)]}
     def j4_listeFds(self, base, c): return {**base, **self.fds_liste()}
     def j4_fdsPdf(self, base, c):
         f = next(x for x in self.fds if x['id'] == c['id']); return {**base, 'base64': base64.b64encode(f['bytes']).decode()}
-    def j4_fdsLues(self, base, c): return {**base, 'lues': {x['id']: self.fdslu[x['id']] for x in c['ids'] if x['id'] in self.fdslu}}
-    def j4_enregistrerFds(self, base, c): self.fdslu[c['id']] = c['json']; return {**base, 'enregistre': True}
+    def j4_fdsLues(self, base, c): return {**base, 'lues': {x['id']: self.fdslu[x['id']][c['lecteur']] for x in c['ids'] if c['lecteur'] in self.fdslu.get(x['id'], {})}}   # version 18 : une lecture par version du lecteur
+    def j4_enregistrerFds(self, base, c): self.fdslu.setdefault(c['id'], {})[c['lecteur']] = c['json']; return {**base, 'enregistre': True}
     def j4_deposerFds(self, base, c):
         b = base64.b64decode(c['base64'])
         if not c['nom'].lower().endswith('.pdf') or not b.startswith(b'%PDF'): return {'ok': False, 'code': 'INVALIDE', 'message': 'Seul un PDF peut être déposé.'}
@@ -431,11 +432,11 @@ class Script:
         ecrits = ajoutees = 0; conflits = []
         for x in [x for x in c['changements'] if x['type'] == 'ajout']:
             if self.ligne(x['seq']) >= 0: conflits.append('Séq. ' + x['seq'] + ' : déjà dans le dépouillement, pas ajoutée.'); continue
-            ap = self.ligne(x['apres']) if x.get('apres') else -1
             row = [''] * len(self.dep()[0]); row[0] = x['seq']
             for k, v in x['valeurs'].items():
                 if self.col(k) >= 0: row[self.col(k)] = v
-            at = ap + 1 if ap >= 0 else len(self.dep())
+            # version 18 : la place vient du numéro (après le dernier numéro plus petit)
+            at = max([i for i, r in enumerate(self.dep()) if i > 0 and self.rang(r[0]) < self.rang(x['seq'])], default=len(self.dep()) - 1) + 1
             self.dep().insert(at, row); self.decaler(at, 1)
             self.jr(email=base['email'], action='séquence ajoutée', onglet='DEPOUILLEMENT', ligne=str(at + 1), colonne='(ligne entière)', avant='', apres='\n'.join(k + ' : ' + v for k, v in x['valeurs'].items()), soumission=soum['id'] if soum else '', propose='', seq=x['seq'], import_=imp)
             ajoutees += 1; ecrits += 1
@@ -451,6 +452,9 @@ class Script:
             ecrits += 1
         if soum: soum.update(statut='validée' if ecrits else 'refusée', decidePar=base['email'], ecrit='%d écritures · import %s' % (ecrits, imp))
         return {**base, 'fait': 'importe', 'import': imp, 'ecrits': ecrits, 'ajoutees': ajoutees, 'conflits': conflits, 'attente': self.attente()}
+    @staticmethod
+    def rang(seq):
+        m = re.match(r'(\d+)\s*(.*)', str(seq).strip().upper()); return (int(m.group(1)), {'BIS': '{2', 'TER': '{3'}.get(m.group(2), m.group(2))) if m else (10 ** 6, '')
     def v14_annulerImport(self, base, c):
         annul = {e['soumission'][1:] for e in self.jrnl if e['action'] == 'annulation'}
         L = [e for e in reversed(self.jrnl) if e.get('import') == c['import'] and str(e['n']) not in annul]
@@ -504,12 +508,12 @@ J14 = {'dossiersDrive': 'consulter', 'lireDrive': 'proposerCellule', 'envoyerTab
 ACTIONS = {'moi': 'consulter', 'lignes': 'consulter', 'projet': 'consulter', 'scenarioPdf': 'consulter', 'scenarioLu': 'consulter', 'enregistrerLecture': 'enregistrerLecture',
            'personnes': 'personnes', 'ajouterPersonne': 'personnes', 'modifierPersonne': 'personnes', 'retirerPersonne': 'personnes', **J3, **J4, **J4B, **J14}
 # boutons réservés aux administrateurs : aucun ne doit être visible pour un contributeur
-MODIF_ADMIN = ('[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,#webPersLink,[data-act=webPValider],[data-act=webPForcer],'
+MODIF_ADMIN = ('[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,a.pjlien[href="#personnes"],[data-act=webPValider],[data-act=webPForcer],'
                '[data-act=webPRefuser],[data-act=webJAnnuler],[data-act=webJForcer],[data-act=webPhoto],#webAtt:not([hidden]),[data-act=saveProj],[data-act=import],#btnImport,#propQueue,'
                '#infoEdit,[data-act=webInfoEdit],.fdsdep,#fdsFile,[data-act=webPLot],[data-act=webDAccepter],[data-act=webDRefuser],[data-act=webJImport],[data-act=webPTableau],#impMap,[data-act=webImpGo]')
 # boutons qui modifient quelque chose (données, personnes, fiches, propositions) : aucun ne doit être visible pour un lecteur
 # (jalon 4 : un lecteur complète les fiches décors, envoie des remarques et pose des questions : ces boutons-là lui restent)
-MODIF = ('[data-act^=webProp],[data-act=webPCommenter],[data-act=webPRetirer],textarea,#webPropLink,#webJLink,' + MODIF_ADMIN + ',[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,#webPersLink,'
+MODIF = ('[data-act^=webProp],[data-act=webPCommenter],[data-act=webPRetirer],textarea,#webPropLink,#webJLink,' + MODIF_ADMIN + ',[data-act=webPAdd],[data-act=webPSave],[data-act=webPDel],select[data-pemail],#pEmail,a.pjlien[href="#personnes"],'
          '[data-act=saveProj],[data-act=addField],[data-act=delField],[data-act=restore],[data-act=import],#btnImport,#modOn,[data-act=webModOn],[data-act=webQRep],.tabpen,#xlFile')
 async def boutons_modif(pg, sel=None):
     return await pg.evaluate('''s => [...document.querySelectorAll(s)].filter(e => e.offsetParent !== null || e.getClientRects().length).map(e => e.id || e.dataset.act || e.tagName)''', sel or MODIF)
@@ -532,16 +536,29 @@ async def serve(ctx, app_dir, script):
 async def notoast(pg):
     await pg.evaluate("() => { const t = document.getElementById('webToast'); if (t) { t.hidden = true; t.innerHTML = ''; } }")
 
+# version 18 : une fenêtre fermée avec un texte en cours demande « Abandonner la saisie ? »
+async def annuler_saisie(pg, bouton='[data-act=webModCancel]'):
+    await pg.click(bouton); await pg.wait_for_timeout(100)
+    if await pg.locator('[data-act=webFenAbandon]').count(): await pg.click('[data-act=webFenAbandon]'); await pg.wait_for_timeout(100)
+
 async def login(pg, email):
     # retours du 07/12/2026 : connexion par redirection seulement ; le retour de Google est simulé (jeton reçu)
     await pg.wait_for_selector('#wlRedir', timeout=8000)
     await pg.evaluate('j => window.__web.setJeton(j, "test")', jwt(email))
 
+# version 18 : l'en-tête montre un encadré par document (Scénario, PDT, Dépouillement, Dernière MAJ) ; les séquences affichées se comptent dans l'app
+async def sous_titre(pg):
+    return await pg.evaluate('''() => { const A = window.__web && window.__web.app, L = A ? A.seqsEp() : []; if (!L.length) return '';
+      const e = new Set(L.map(s => s.ep)).size; return (e > 1 ? e + ' épisodes · ' : '') + L.length + ' séquences'; }''')
+# version 17 : « Réglages techniques » est replié ; ouvert une fois, il le reste
+async def technique(pg):
+    if not await pg.evaluate("document.getElementById('techCard').open"): await pg.click('#techCard > summary'); await pg.wait_for_timeout(120)
+
 async def wait_text(pg, sel, pat, timeout=15000):
     t0 = time.time()
     while time.time() - t0 < timeout / 1000:
         try:
-            if re.search(pat, await pg.inner_text(sel)): return True
+            if re.search(pat, await (sous_titre(pg) if sel == '#projSub' else pg.inner_text(sel))): return True
         except Exception: pass
         await pg.wait_for_timeout(150)
     return False
@@ -551,11 +568,12 @@ NORM = [(r'Calculés sur (la version (publiée|enregistrée)|le Sheet|le dépoui
 async def view_text(pg, base, h):
     await pg.goto(base + '#' + h); await pg.wait_for_timeout(250)
     t = await pg.evaluate("""() => { const m = document.querySelector('#main').cloneNode(true);
-      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone,.qblock,.tabpen,#xlLien,.xlbtn,.needqcol').forEach(x => x.remove()); return m.innerText; }""")
+      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone,.qblock,.tabpen,#xlLien,.xlbtn,.needqcol,.sr,h2.fsep').forEach(x => x.remove()); return m.innerText; }""")
     for a, b in NORM: t = re.sub(a, b, t)
     return t.strip()
 
 async def v4_texts(b, hashes_out):
+    (ROOT / 'dist').mkdir(exist_ok=True)
     subprocess.run([sys.executable, str(ROOT / 'build' / 'build_team.py'), str(ROOT / 'dist' / 'team-template.html')], check=True, capture_output=True)
     off = ROOT / 'dist' / 'Depouillement-hors-ligne.html'
     subprocess.run([sys.executable, str(ROOT / 'build' / 'build_offline.py'), str(off)], check=True, capture_output=True)
@@ -593,10 +611,10 @@ async def main():
         pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto('https://app.test/index.html#chiffres')
         await pg.wait_for_selector('#webLogin:not([hidden])', timeout=8000)
-        check('premier lancement : écran de connexion, aucune donnée', 'séquence' not in await pg.inner_text('#projSub') and await pg.locator('#wlRedir').is_visible())
+        check('premier lancement : écran de connexion, aucune donnée', 'séquence' not in await sous_titre(pg) and await pg.locator('#wlRedir').is_visible())
         await login(pg, 'admin@test.fr')
         ok = await wait_text(pg, '#projSub', r'3 épisodes · 13 séquences')
-        check('connexion admin : le Sheet est lu (3 épisodes, 13 séquences)', ok, await pg.inner_text('#projSub'))
+        check('connexion admin : le Sheet est lu (3 épisodes, 13 séquences)', ok, await sous_titre(pg))
         check('titre du projet lu dans PARAMETRES', 'TEST JALON 1' in (await pg.inner_text('#projTitle')).upper())
         check('l’adresse demandée (#chiffres) est gardée après la connexion', pg.url.endswith('#chiffres'))
         await wait_text(pg, '#projSub', r'13 séquences')
@@ -617,18 +635,21 @@ async def main():
         check('scénario : chaque séquence a sa scène', not missing, missing)
         check('scénario : filigrane (PARAMETRES › FILIGRANE) retiré', not marked, marked)
         # toutes les vues, identiques à la v4
-        web = {'sub': await pg.inner_text('#projSub')}
+        web = {'sub': await sous_titre(pg)}
         for v in ['sequences', 'decors', 'chiffres', 'ecrans', 'questions'] + list(hashes.values()):
             web[v] = await view_text(pg, base, v)
         if os.environ.get('DUMP_VT'): json.dump({'web': web, 'v4': v4}, open(os.environ['DUMP_VT'], 'w'), ensure_ascii=False)
         check('en-tête : mêmes chiffres que la v4', '3 épisodes · 13 séquences' in web['sub'] and '3 épisodes · 13 séquences' in v4['sub'], (web['sub'], v4['sub']))
+        chif = web['chiffres']; web['chiffres'] = chif.replace('‹ Projet', '')
         sub = lambda a, b: (lambda it: all(l in it for l in a))(iter(b))   # a : lignes de b, dans l'ordre, sans en ajouter
         lignes = lambda t: [re.sub(r' · [^·]*\(estimé\)', '', l).strip() for l in t.split('\n') if l.strip()]
         # jalon 4b : la tuile « questions ouvertes » compte l'onglet QUESTIONS (vide ici), plus les colonnes du tableau
         # retours du 07/12 : « Tous les épisodes · Calculés » retiré, plan de tournage replié (testé à part)
-        sansq = lambda t: [l for l in lignes(t.replace('Tous les épisodes · Calculés', '')) if not re.search(r'\d\d/\d\d\d+ séq\.', l)]
+        # version 18 : ce plan vient du PDT et des FDS (testé à part) ; « 1 ville » au singulier
+        sansq = lambda t: [l for l in lignes(re.sub(r'\b1 villes', '1 ville', t.replace('Tous les épisodes · Calculés', ''))) if not re.search(r'\d\d/\d\d\d+ séq\.|^Plan de tournage|^Prochain jour de tournage', l)]
         check('vue chiffres : identique à la v4, sans « Compter en pages (estimé) » ni « Personnages (estimé) » (jalon 4)', sub(sansq(web['chiffres']), sansq(v4['chiffres'])) and 'estimé' not in web['chiffres'] and 'estimé' in v4['chiffres'],
               next((l for l in sansq(web['chiffres']) if l not in sansq(v4['chiffres'])), ''))
+        check('v17 · Chiffres : retour « ‹ Projet »', '‹ Projet' in chif)
         check('retours 4 · Chiffres : « Tous les épisodes · Calculés sur… » retiré', 'Tous les épisodes' not in web['chiffres'] and 'Calculés' not in web['chiffres'])
         check('retours 4 · Chiffres : questions ouvertes = onglet QUESTIONS + colonnes QUESTIONS (option B)', re.search(r'1\s*questions? ouvertes?', web['chiffres']) is not None)
         wq = web['questions']
@@ -650,14 +671,57 @@ async def main():
                     l = [x for x in m.group(2).split(', ') if 'QUESTION' not in x]
                     return f"{len(l)} champ{'s' if len(l) > 1 else ''} vide{'s' if len(l) > 1 else ''} ▸{', '.join(l)}"
                 t = re.sub(r'(\d+) champs? vides? ▸([^\n]*)', cv, t)
+                # version 18 (écart voulu) : les dates de tournage sont écrites « lun. 1er mars »
+                t = re.sub(r'([a-zéû]{3})\. (\d\d)/(\d\d)(?:/\d+)?', lambda m: f"{m.group(1)}. {'1er' if m.group(2) == '01' else int(m.group(2))} {MOIS[int(m.group(3)) - 1]}", t)
             t = re.sub(r'Légende.*?apparaît', '', t)
+            # version 17 (écarts voulus) : bouton « Écrans et animations », pas de « Affichage : compact », retour « ‹ Projet » dans Chiffres
+            t = re.sub(r'(?m)^\s*(Affichage : \w+|Écrans et animations)\s*$', '', re.sub(r'Filtres(Affichage : \w+)?', '', t))
             return '\n'.join(l.strip() for l in t.split('\n') if l.strip() and 'Tous les lieux' not in l)
         for k in list(web):
             if k != 'sub': web[k] = ret4(web[k])
         for v in ['sequences', 'decors']:
             check(f'vue {v} : texte identique à la v4 (estimations retirées)', web[v] == ret4(sans_est(v4[v]), True) and 'estimé' not in web[v], next((f'{i}: web «{a}» / v4 «{b2}»' for i, (a, b2) in enumerate(zip(web[v].split('\n'), ret4(sans_est(v4[v]), True).split('\n'))) if a != b2), (len(web[v]), len(v4[v]))))
-        diff = [h for h in hashes.values() if web[h] != ret4(sans_est(v4[h]), True) or 'estimé' in web[h]]
-        check('pages séquence : identiques à la v4, estimations retirées (13)', not diff, [next((f'{h} {i}: web «{a}» / v4 «{b2}»' for i, (a, b2) in enumerate(zip(web[h].split('\n'), ret4(sans_est(v4[h]), True).split('\n'))) if a != b2), h) for h in diff[:2]])
+        # version 17, page séquence (écarts voulus) : ville et dates dans le bandeau, titre « Dépouillement » et barre du bas retirés,
+        # « autres séquences » repliées ; tout le reste doit être mot pour mot celui de la v4
+        def seq17(t, v4=False):
+            if v4:
+                t = re.sub(r'Tournage [a-zéû]+\. (?:1er|\d+) (?:' + '|'.join(re.escape(m) for m in MOIS) + ')', '', t)
+                t = re.sub(r'(?m)^.*voir dans le tableau.*$|^‹Séq.*$|^.*Séq\. [^\n]*›$', '', t)
+                t = re.sub(r'Dépouillement(?=\d+ champs?|Tous|Aucun)', '', t).replace(' ▸', '')
+            else:
+                t = re.sub(r'(ÉP\. \d+)(LYON|PARIS|GAND)', r'\1', t)
+                t = re.sub(r'(?m)^Tournage :.*$', '', t)
+                t = re.sub(r'\d+ autres? séquences? dans ce décor[^\n]*|Seule séquence dans ce décor\.', '', t)
+            return re.sub(r'\s+', '', t)
+        ps = {h: (seq17(web[h]), seq17(ret4(sans_est(v4[h]), True), True)) for h in hashes.values()}
+        diff = [(h, a[max(0, k - 40):k + 60], b2[max(0, k - 40):k + 60]) for h, (a, b2) in ps.items() if a != b2 for k in [next((i for i, (x, y) in enumerate(zip(a, b2)) if x != y), min(len(a), len(b2)))]]
+        check('pages séquence : mêmes textes que la v4, hors écarts voulus de la version 17 (13)', not diff and not any('estimé' in web[h] for h in hashes.values()), diff[:3])
+        # rien ne se perd en route : chaque cellule remplie de la ligne est sur la page séquence, telle quelle
+        perdu = []; HT = S.tabs['DEPOUILLEMENT'][0]
+        aplat = lambda x: re.sub(r'\s+', ' ', str(x)).strip().lower()
+        for r in S.tabs['DEPOUILLEMENT'][1:]:
+            if str(r[0]).strip() not in hashes: continue
+            await pg.goto(base + '#' + hashes[str(r[0]).strip()]); await pg.wait_for_timeout(120)
+            t = aplat(await pg.text_content('#main'))
+            perdu += [(r[0], HT[k], v) for k, v in enumerate(r) if str(v).strip() and HT[k] not in ('EFFET', 'DATE TOURNAGE') and aplat(v) not in t]
+        check('v17 · page séquence : toutes les cellules remplies de la ligne y sont, telles quelles', not perdu, perdu[:5])
+        # version 17 : 5 onglets, contexte en haut puis besoins déco, dates avec leur source, plis
+        nav = await pg.evaluate("[...document.querySelectorAll('nav.tabs a')].filter(a => a.offsetParent).map(a => a.querySelector('.lg, span')?.textContent.trim() || a.textContent.trim())")
+        check('v18 · menu : 5 onglets (Dépouillement, Décors, Questions, Tournage, Projet), sans Propositions quand rien n’attend', await pg.evaluate("[...document.querySelectorAll('nav.tabs a')].filter(a => a.offsetParent).map(a => a.dataset.v)") == ['sequences', 'decors', 'questions', 'tournage', 'projet'], nav)
+        await pg.goto(base + '#' + hashes['2']); await pg.wait_for_timeout(250)
+        o = await pg.evaluate("(() => { const p = document.querySelector('.deppanel'), y = s => { const e = p.querySelector(s); return e ? e.getBoundingClientRect().top : -1; }; const dt = [...p.querySelectorAll('dt')].find(d => d.textContent.trim() === 'ACTION'); return [dt.getBoundingClientRect().top, y('.fsep'), y('#qBlock'), y('details.empties'), y('details.autres')]; })()")
+        check('v17 · carte décor : contexte en haut, puis besoins déco, questions, champs vides, autres séquences', o[0] > 0 and o == sorted(o) and len(set(o)) == 5, o)
+        ct = ' '.join((await pg.inner_text('.deppanel .ctxf')).split())
+        check('v18 · carte décor : une ligne « Tournage », ce qui vient du tableau est nommé « Tableau »', re.search(r'(?i)tournage lun\. 1er mars tableau', ct) is not None and await pg.locator('.bdates').count() == 0, ct)
+        check('v17 · champs vides et autres séquences repliés, ouverts d’un clic', not await pg.evaluate("[...document.querySelectorAll('.pli')].some(d => d.open)"))
+        await pg.click('details.autres summary'); await pg.wait_for_timeout(100)
+        check('v17 · autres séquences du décor : liens', await pg.locator('details.autres a').count() == 2 and await pg.locator('details.autres a').first.is_visible())
+        await pg.set_viewport_size({'width': 390, 'height': 844}); await pg.wait_for_timeout(200)
+        fl = await pg.evaluate("[...document.querySelectorAll('.sband .bnav .btn')].map(b => { const r = b.getBoundingClientRect(); return [r.width >= 44, r.height >= 44, r.top < 300]; })")
+        check('v17 · téléphone : flèches de séquence dans le bandeau (44 px), une seule barre en bas', len(fl) == 2 and all(all(x) for x in fl) and await pg.locator('.seqbar').count() == 0, fl)
+        await pg.locator('.sband .bnav .btn').last.click(); await pg.wait_for_timeout(250)
+        check('v17 · téléphone : la flèche ouvre la séquence suivante', pg.url.endswith('#' + hashes['3']), pg.url)
+        await pg.set_viewport_size({'width': 1280, 'height': 900})
         # v4.1 repris : écarts, estimé
         await pg.goto(base + '#' + hashes['202']); await pg.wait_for_timeout(250)
         check('v4.1 · séq. 202 : EXT · NUIT du dépouillement et alerte d’écart', 'EXT · NUIT' in await pg.inner_text('.sband .bmeta') and await pg.locator('.ecartbox').count() == 1)
@@ -667,6 +731,7 @@ async def main():
         col = await pg.evaluate("getComputedStyle(document.querySelector('.sband .seqnum')).backgroundColor")
         check('couleurs : numéro de séquence à la couleur de la cellule DECOR du Sheet', col == 'rgb(244, 204, 204)', col)
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
+        if await pg.get_attribute('#fEcr', 'aria-pressed') == 'true': await pg.click('#fEcr'); await pg.wait_for_timeout(200)   # filtre laissé par #ecrans
         yel = await pg.evaluate("""() => { const tr = document.querySelector('tr[data-h="%s"]'); return [...tr.querySelectorAll('td')].some(td => getComputedStyle(td).backgroundColor === 'rgb(255, 255, 0)' && td.textContent.includes('Thermos')); }""" % hashes['202'])
         check('couleurs : cellule ACCESSOIRES surlignée en jaune dans le tableau', yel)
         # fiche décor : onglet DECORS
@@ -676,14 +741,17 @@ async def main():
         check('fiche décor GARAGE : adresse lue dans l’onglet DECORS', '1 rue Inventée, 69000 Lyon' in t and 'Porte latérale' in t)
         # Projet
         await pg.goto(base + '#projet'); await pg.wait_for_timeout(300)
+        check('v17 · Projet : réglages techniques repliés à l’ouverture', not await pg.evaluate("document.getElementById('techCard').open") and not await pg.locator('#verCard').is_visible())
+        await technique(pg)
         t = (await pg.inner_text('#main')).lower()
         check('Projet : connexion, rôle, informations de PARAMETRES', 'admin@test.fr' in t and 'administrateur' in t and 'réalisateur fictif' in t)
         check('Projet : 3 PDF lus, épisode et filigrane', t.count('séquences ·') >= 3 and 'ép. 2' in t and 'filigrane retiré' in t, t[-600:])
         # vues sur téléphone
         await pg.set_viewport_size({'width': 390, 'height': 844})
-        for v in ['recherche', 'sequences', 'decors', 'chiffres', 'ecrans', 'plus', 'projet']:
+        for v in ['sequences', 'decors', 'chiffres', 'ecrans', 'questions', 'fds', 'plus', 'projet']:
             await pg.goto(base + '#' + v); await pg.wait_for_timeout(200)
             txt = await pg.inner_text('#main')
+            if v == 'ecrans': await pg.evaluate("document.querySelector('#fEcr').click()")   # filtre remis à zéro
             check(f'téléphone · onglet {v}', len(txt.strip()) > 20 and not re.search(r'\bundefined\b|\bNaN\b', txt), txt[:80])
         await pg.set_viewport_size({'width': 1280, 'height': 900})
 
@@ -695,7 +763,7 @@ async def main():
         # copie sur l'appareil : affichage immédiat, script lent
         S.delay = 3
         await pg.reload(); await pg.wait_for_timeout(900)
-        check('copie de l’appareil affichée tout de suite (script lent)', '13 séquences' in await pg.inner_text('#projSub') and 'Agenda rouge' in await pg.inner_text('#main'))
+        check('copie de l’appareil affichée tout de suite (script lent)', '13 séquences' in await sous_titre(pg) and 'Agenda rouge' in await pg.inner_text('#main'))
         check('bandeau « Mise à jour depuis le Sheet… » pendant la lecture', 'Mise à jour' in await pg.inner_text('#webMsg'))
         await pg.wait_for_timeout(3500); S.delay = 0
         check('bandeau effacé après la lecture', await pg.locator('#webMsg').is_hidden())
@@ -705,8 +773,9 @@ async def main():
         # script injoignable
         S.down = True
         await pg.evaluate("document.querySelector('[data-act=webReload]') || null")
-        await pg.goto(base + '#projet'); await pg.wait_for_timeout(200); await pg.click('[data-act=webReload]'); await pg.wait_for_timeout(800)
-        check('script injoignable : message et copie de l’appareil gardée', 'ne répond pas' in await pg.inner_text('#webMsg') and '13 séquences' in await pg.inner_text('#projSub'))
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(200); await pg.click('[data-act=webReload]')
+        ok = await wait_text(pg, '#webMsg', r'ne répond pas|page d’erreur', 8000)   # version 18 : après une deuxième demande
+        check('script injoignable : message et copie de l’appareil gardée', ok and '13 séquences' in await sous_titre(pg))
         S.down = False
         # règle des épisodes, CUT-TO
         par = S.tabs['PARAMETRES']
@@ -731,7 +800,7 @@ async def main():
         check('couleurs retirées dans le Sheet : plus de couleur dans l’app', await pg.evaluate("getComputedStyle(document.querySelector('.sband .seqnum')).backgroundColor") != 'rgb(244, 204, 204)')
         par[2][1] = 'FILM'
         await pg.goto(base + '#projet'); await pg.wait_for_timeout(200); await pg.click('[data-act=webReload]'); await pg.wait_for_timeout(1500)
-        sub = await pg.inner_text('#projSub')
+        sub = await sous_titre(pg)
         check('règle FILM : un seul épisode, plus de filtre d’épisode', 'épisodes' not in sub and '15 séquences' in sub and await pg.locator('#epSel').is_hidden(), sub)
         S.tabs = copy.deepcopy(SHEET0['tabs']); S.fonds = dict(SHEET0['fonds'])
         check('app ordinateur et téléphone : aucune erreur JavaScript', not errs, errs[:3])
@@ -752,7 +821,7 @@ async def main():
         await pg.reload(); await pg.wait_for_timeout(1500)
         check('adresse retirée de UTILISATEURS : refus et message', await pg.locator('#webLogin').is_visible() and 'pas dans la liste' in await pg.inner_text('#wlErr'))
         await pg.reload(); await pg.wait_for_timeout(1200)
-        check('adresse retirée : plus rien sur l’appareil après rechargement', 'séquence' not in await pg.inner_text('#projSub') and await pg.locator('#webLogin').is_visible())
+        check('adresse retirée : plus rien sur l’appareil après rechargement', 'séquence' not in await sous_titre(pg) and await pg.locator('#webLogin').is_visible())
         S.users['lect@test.fr'] = 'contributeur'
         check('contributeur : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
@@ -778,9 +847,9 @@ async def main():
             await pg.goto(base + '#personnes'); await pg.wait_for_timeout(200)
             check(f'{role} : #personnes affiche « Réservé aux administrateurs », sans appel au script', 'réservé aux administrateurs' in (await pg.inner_text('#main')).lower() and 'personnes' not in S.calls)
             await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
-            check(f'{role} : pas d’entrée Personnes dans Plus', await pg.locator('a.plusrow[href="#personnes"]').count() == 0)
+            check(f'{role} : pas d’entrée Personnes dans Projet (#plus y mène)', await pg.locator('a.pjlien[href="#personnes"]').count() == 0)
             await pg.goto(base + '#projet'); await pg.wait_for_timeout(150)
-            check(f'{role} : rôle et ce qu’il permet affichés dans Projet', role.capitalize() + ' :' in await pg.inner_text('#webRoleTxt'))
+            check(f'{role} : rôle et ce qu’il permet affichés dans Projet', role.capitalize() + ' :' in await pg.text_content('#webRoleTxt'))
             r = await pg.evaluate("window.__web.peut('personnes')")
             check(f'{role} : droits reçus du script, sans « personnes »', r is False and await pg.evaluate("window.__web.peut('consulter')"))
             check(f'{role} : aucune erreur JavaScript', not errs, errs[:3])
@@ -800,8 +869,8 @@ async def main():
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1200)
         await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
-        check('admin (téléphone) : entrée Personnes dans Plus', await pg.locator('a.plusrow[href="#personnes"]').count() == 1)
-        await pg.click('a.plusrow[href="#personnes"]')
+        check('admin (téléphone) : entrée Personnes dans Projet (#plus y mène)', await pg.locator('a.pjlien[href="#personnes"]').count() == 1)
+        await pg.click('a.pjlien[href="#personnes"]')
         ok = await wait_text(pg, '#main', r'(?i)Liste · 2 personnes')
         check('admin : liste lue dans UTILISATEURS (2 personnes, propriétaire signalé)', ok and 'propriétaire du dépouillement' in (await pg.inner_text('#pList')).lower(), await pg.inner_text('#main'))
         check('admin : le propriétaire ne peut être ni rétrogradé ni retiré (contrôles absents)', await pg.locator('.li.pers[data-email="admin@test.fr"] select').is_disabled() and await pg.locator('.li.pers[data-email="admin@test.fr"] [data-act=webPDel]').count() == 0)
@@ -848,7 +917,7 @@ async def main():
         pg2 = await ctx2.new_page()
         await pg2.goto(base + '#projet'); await login(pg2, 'admin2@test.fr'); await wait_text(pg2, '#projSub', r'13 séquences')
         await pg2.wait_for_timeout(400)
-        check('le 2e administrateur voit « Personnes et rôles » dans Projet', await pg2.locator('#webPersLink').is_visible() and 'administrateur' in (await pg2.inner_text('#main')).lower())
+        check('le 2e administrateur voit « Personnes et rôles » dans Projet', await pg2.locator('a.pjlien[href="#personnes"]').is_visible() and 'administrateur' in (await pg2.inner_text('#main')).lower())
         # il rétrograde le premier ? Non : propriétaire protégé
         await pg2.goto(base + '#personnes'); await wait_text(pg2, '#main', r'(?i)Liste · 3 personnes')
         r = await pg2.evaluate("fetch('%s', {method: 'POST', body: JSON.stringify({action: 'modifierPersonne', idToken: window.__web.jeton, email: 'admin@test.fr', role: 'contributeur'})}).then(r => r.json())" % SCRIPT_URL)
@@ -856,7 +925,7 @@ async def main():
         # le 1er admin rétrograde le 2e : celui-ci perd l'écran à la relecture
         S.users['admin2@test.fr'] = 'contributeur'
         await pg2.goto(base + '#projet'); await pg2.click('[data-act=webReload]'); await pg2.wait_for_timeout(800)
-        check('rétrogradé en contributeur : le lien Personnes disparaît après relecture', await pg2.locator('#webPersLink').count() == 0 and 'Contributeur :' in await pg2.inner_text('#webRoleTxt'))
+        check('rétrogradé en contributeur : le lien Personnes disparaît après relecture', await pg2.locator('a.pjlien[href="#personnes"]').count() == 0 and 'Contributeur :' in await pg2.text_content('#webRoleTxt'))
         await pg2.goto(base + '#personnes'); await pg2.wait_for_timeout(200)
         check('rétrogradé : #personnes réservé, aucun bouton réservé aux administrateurs', 'réservé aux administrateurs' in (await pg2.inner_text('#main')).lower() and not await boutons_modif(pg2, MODIF_ADMIN))
         await ctx2.close(); await ctx.close()
@@ -923,10 +992,12 @@ async def main():
         ok = await wait_text(pg, '#modErr', r'a changé')
         check('conflit dès l’envoi : mode Modifier rouvert, saisie gardée, état actuel affiché', ok and await pg.input_value('textarea[aria-label="ACCESSOIRES"]') == 'Thermos rouge.' and 'Thermos bleu.' in await pg.inner_text('#webModal') and len(S.soum) == 3)
         await pg.click('[data-act=webModCancel]'); await pg.wait_for_timeout(100)
+        check('v18 · Annuler avec un texte en cours : « Abandonner la saisie ? », rien n’est perdu sans le dire', 'Abandonner la saisie' in await pg.inner_text('.wmconfb') and await pg.locator('#modBar').count() == 1)
+        await pg.click('[data-act=webFenAbandon]'); await pg.wait_for_timeout(100)
         check('Annuler referme le mode Modifier', await pg.locator('#modBar').count() == 0 and await pg.locator('#modOn').count() == 1)
         # propositions vues par le contributeur
         await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
-        check('retours 4 · Plus : ni Propositions ni Historique pour le contributeur', await pg.locator('a.plusrow[href="#propositions"]').count() == 0 and await pg.locator('a.plusrow[href="#journal"]').count() == 0)
+        check('retours 4 · Projet (téléphone) : ni Propositions ni Historique pour le contributeur', await pg.locator('a.pjlien[href="#propositions"]').count() == 0 and await pg.locator('a.pjlien[href="#journal"]').count() == 0)
         check('retours 4 · onglet Propositions caché au contributeur', await pg.locator('#tabProp').is_hidden())
         await pg.goto(base + '#propositions'); await pg.wait_for_timeout(200)
         check('retours 4 · #propositions réservé aux administrateurs', 'réservé aux administrateurs' in (await pg.inner_text('#main')).lower() and await pg.locator('[data-act=webPValider]').count() == 0)
@@ -940,7 +1011,7 @@ async def main():
         ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1200)
-        check('retours 4 · admin : onglet « Propositions (3) » en rouge dans la barre', await pg.locator('#tabProp').is_visible() and 'propositions (3)' in (await pg.inner_text('#tabProp')).lower() and await pg.evaluate("getComputedStyle(document.querySelector('#tabProp')).color") != await pg.evaluate("getComputedStyle(document.querySelector('nav a:not(#tabProp)')).color"))
+        check('retours 4 · admin : onglet « 3 propositions à valider » en rouge dans la barre', await pg.locator('#tabProp').is_visible() and '3 propositions à valider' in (await pg.inner_text('#tabProp')).lower() and await pg.evaluate("getComputedStyle(document.querySelector('#tabProp')).color") != await pg.evaluate("getComputedStyle(document.querySelector('nav a:not(#tabProp)')).color"))
         check('retours 4 · plus de bandeau en haut de page', await pg.locator('#webAtt').count() == 0)
         await pg.click('#tabProp'); ok = await wait_text(pg, '#main', r'(?i)À valider · 3')
         t = await pg.inner_text('#pAtt')
@@ -953,7 +1024,9 @@ async def main():
         await pg.click('[data-act=webPValider][data-id="P3"]'); ok = await wait_text(pg, '.pcard[data-pid="P3"]', r'Validée')
         check('jalon 4 : réponse du contributeur validée, écrite dans QUESTIONS à son nom', ok and qt[1][6] == 'Un vieux modèle à clapet.' and qt[1][7] == 'contrib@test.fr' and S.jrnl[-1]['action'] == 'réponse validée', qt)
         await pg.wait_for_timeout(300)
-        check('retours 4 · onglet ramené à « Propositions » sans nombre, toujours visible', (await pg.inner_text('#tabProp')).strip().lower() == 'propositions' and await pg.locator('#tabProp').is_visible())
+        check('v17 · plus rien à valider : l’onglet reste tant que l’écran Propositions est ouvert, puis disparaît', (await pg.inner_text('#tabProp')).strip().lower() == 'propositions' and await pg.locator('#tabProp').is_visible())
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(200)
+        check('v17 · … onglet Propositions masqué ailleurs', await pg.locator('#tabProp').is_hidden())
         await pg.goto(base + '#' + hashes['1']); ok = await wait_text(pg, '.deppanel', r'bidon d’huile')
         check('le texte validé s’affiche sur la page séquence', ok)
         await pg.goto(base + '#' + hashes['2']); ok = await wait_text(pg, '#qBlock', r'(?i)Réponse · contrib@test.fr')
@@ -1016,7 +1089,7 @@ async def main():
         ok = await wait_text(pg, '#modErr', r'changé', 6000)
         check('vitesse : conflit → mode Modifier rouvert sur le texte actuel du Sheet, saisie gardée', ok and 'Menottes (modifié dans le Sheet).' in await pg.inner_text('.deppanel') and await pg.input_value('textarea[aria-label="ACCESSOIRES"]') == 'Menottes, sirène.' and cel('204', 'ACCESSOIRES') == 'Menottes (modifié dans le Sheet).')
         S.delay = 0
-        await pg.click('[data-act=webModCancel]'); await pg.wait_for_timeout(100)
+        await annuler_saisie(pg)
         # ajouter une séquence (depuis le mode Modifier)
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(300)
         await pg.click('#modOn'); await pg.wait_for_timeout(150)
@@ -1029,14 +1102,14 @@ async def main():
         # journal et annulation
         await pg.goto(base + '#journal'); ok = await wait_text(pg, '#jList', r'réponse à une question')
         check('journal : toutes les écritures, la plus récente en haut', ok and (await pg.locator('.jrow').count()) == len(S.jrnl) and 'séquence ajoutée' in await pg.inner_text('.jrow >> nth=0'))
-        sel = '.jrow[data-n="%d"]' % next(e['n'] for e in S.jrnl if e['action'] == 'modification directe')
+        sel = '.jrow[data-j="%d"]' % next(e['n'] for e in S.jrnl if e['action'] == 'modification directe')
         await pg.click(sel + ' [data-act=webJAnnuler]'); await pg.wait_for_timeout(100)
         check('annuler : demande confirmation', 'Confirmer' in await pg.text_content(sel + ' [data-act=webJAnnuler]'))
         n_j = len(S.jrnl); await pg.click(sel + ' [data-act=webJAnnuler]')
         ok = await wait_text(pg, '#jMsg', r'Annulé|changé')
         check('annuler : la modification directe passe par le script (annulée, ou conflit si la cellule a encore changé)', ok and len(S.jrnl) >= n_j)
         # photos et comparaison de versions
-        await pg.goto(base + '#projet'); await pg.wait_for_timeout(300)
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(300); await technique(pg)
         check('Projet : photo du dépouillement listée avec « Comparer »', 'Photo du dépouillement' in await pg.inner_text('#main') and await pg.locator('[data-act=compare]').count() == 1)
         await pg.click('[data-act=compare]'); ok = await wait_text(pg, '#cmp', r'modifiée')
         t = await pg.inner_text('#cmp')
@@ -1089,7 +1162,7 @@ async def main():
         await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
         decor_url = pg.url
         await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
-        check('fiche décor : plus de prénom à taper (compte Google)', await pg.locator('#df-author').get_attribute('type') == 'hidden')
+        check('fiche décor : plus de prénom à taper (compte Google)', await pg.locator('#df-author').count() == 0)
         await pg.fill('#df-parking', 'Cour intérieure'); await pg.click('[data-act=saveDecor]')
         ok = await wait_text(pg, '#main', r'onglet DECORS')
         dec = S.tabs['DECORS']
@@ -1107,7 +1180,7 @@ async def main():
         check('FDS : lues dans le dossier FDS (jour, date, séquences)', ok and 'J3' in await pg.inner_text('#main'), (await pg.inner_text('#main'))[:300])
         t0 = time.time()
         while not S.fdslu and time.time() - t0 < 5: await pg.wait_for_timeout(200)
-        check('FDS : lecture gardée sur le Drive (CACHE) par l’administrateur', 'FDS1xxxxxxxxxxxxxxxxxxxx' in S.fdslu and '2027-01-14' in S.fdslu['FDS1xxxxxxxxxxxxxxxxxxxx'])
+        check('FDS : lecture gardée sur le Drive (CACHE) par l’administrateur', 'FDS1xxxxxxxxxxxxxxxxxxxx' in S.fdslu and '2027-01-14' in json.dumps(S.fdslu['FDS1xxxxxxxxxxxxxxxxxxxx']))
         check('FDS : bouton « Déposer une FDS » (administrateur)', await pg.locator('.fdsdep').count() == 1)
         await pg.set_input_files('#fdsFile', str(FIX / 'fds-test.pdf'))
         ok = await wait_text(pg, '#webToast', r'FDS déposée')
@@ -1116,8 +1189,11 @@ async def main():
         # écrans et chiffres
         await pg.goto(base + '#ecrans'); await pg.wait_for_timeout(300)
         tels = [r[H.index('TELEPHONES')] for r in S.tabs['DEPOUILLEMENT'][1:] if r[H.index('TELEPHONES')].strip()]
-        cells = await pg.evaluate("[...document.querySelectorAll('td.telcell')].map(td => td.textContent)")
-        check('Écrans : vue « Par séquence » seule, cellule TELEPHONES recopiée telle quelle', 'Par appareil' not in await pg.inner_text('#main') and [c for c in cells if c] == tels, (cells, tels))
+        cells = await pg.evaluate("""(() => { const n = [...document.querySelectorAll('table.dep thead th')].map(x => x.textContent.trim().toUpperCase()).indexOf('TELEPHONES');
+          return [...document.querySelectorAll('table.dep tr[data-h]')].map(tr => { const c = tr.children[n], x = document.createElement('div'); x.innerHTML = c.innerHTML.replace(/<br>/g, '\\n'); return x.textContent; }); })()""")
+        check('v17 · Écrans : filtre du tableau (#ecrans y mène), cellule TELEPHONES recopiée telle quelle', await pg.get_attribute('#fEcr', 'aria-pressed') == 'true' and [c for c in cells if c.strip()] == tels, (cells, tels))
+        await pg.click('#fEcr'); await pg.wait_for_timeout(200)
+        check('v17 · Écrans : un second clic rend tout le tableau', await pg.get_attribute('#fEcr', 'aria-pressed') == 'false' and await pg.locator('table.dep tr[data-h]').count() > len(cells) and 'ACCESSOIRES' in (await pg.inner_text('table.dep thead')).upper())
         await pg.goto(base + '#chiffres'); await pg.wait_for_timeout(300)
         t = await pg.inner_text('#main')
         check('Chiffres : « Pages (estimé) » et « Personnages (estimé) » retirés', 'estimé' not in t and 'Personnages' not in t, [l for l in t.split('\n') if 'estim' in l or 'Personnages' in l][:4])
@@ -1148,7 +1224,7 @@ async def main():
         await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'13 séquences'); await pg.wait_for_timeout(1500)
         await pg.evaluate("j => localStorage.setItem('dep-web:jeton', JSON.stringify({t: j, exp: Math.floor(Date.now()/1000) + 3600}))", jwt('admin@test.fr', exp=int(time.time()) - 5))
         await pg.reload(); await pg.wait_for_timeout(1500)
-        check('jeton expiré : copie affichée, bandeau « Connexion expirée »', '13 séquences' in await pg.inner_text('#projSub') and 'expirée' in await pg.inner_text('#webMsg') and await pg.locator('#webLogin').count() == 0, await pg.inner_text('#webMsg'))
+        check('jeton expiré : copie affichée, bandeau « Connexion expirée »', '13 séquences' in await sous_titre(pg) and 'expirée' in await pg.inner_text('#webMsg') and await pg.locator('#webLogin').count() == 0, await pg.inner_text('#webMsg'))
         await ctx.close()
 
         # redirection Google (iPhone) : retour avec #id_token, adresse d'origine retrouvée
@@ -1204,8 +1280,8 @@ async def main():
         del S.users['nouveau@test.fr']
         # Mes e-mails
         await pg.goto(base + '#projet'); ok = await wait_text(pg, '#emPanel', r'Récap quotidien')
-        check('4b · Projet › Mes e-mails : récap et alertes, défauts admin (récap oui, Toutes), quota Gmail, sans le texte sur le groupement (retours 4)', ok and await pg.is_checked('#emRecap') and await pg.is_checked('input[name=emAl][value=toutes]') and 'Quota Gmail' in await pg.inner_text('#emPanel') and 'groupées' not in await pg.inner_text('#emPanel'))
-        await pg.check('input[name=emAl][value=concerne]'); await pg.uncheck('#emRecap'); await pg.click('#emSave')
+        check('4b · Projet › Mes e-mails : récap et alertes, défauts admin (récap oui, Toutes), quota Gmail, sans le texte sur le groupement (retours 4)', ok and await pg.input_value('#emHeure') == '8' and await pg.input_value('#emAlertes') == 'toutes' and 'Quota Gmail' in await pg.text_content('#emAutres') and 'groupées' not in await pg.inner_text('#emPanel'))
+        await pg.select_option('#emAlertes', 'concerne'); await pg.select_option('#emHeure', ''); await pg.click('#emSave')
         ok = await wait_text(pg, '#emOk', r'enregistrés')
         check('4b · Mes e-mails : choix enregistré par le script', ok and S.prefs['admin@test.fr'] == {'recap': False, 'alertes': 'concerne', 'heure': 8, 'decors': [], 'defaut': False}, S.prefs)
         # crayon du tableau : l'admin écrit directement (espaces nettoyés), sans quitter le tableau
@@ -1232,12 +1308,12 @@ async def main():
         check('4b · nom proche signalé (« GARAJE » ≈ « GARAGE »), rien corrigé', await pg.locator('#crWarn').is_visible() and 'GARAGE' in await pg.inner_text('#crWarn') and await pg.input_value('#crTexte') == 'GARAJE')
         await pg.fill('#crTexte', 'Garage'); await pg.wait_for_timeout(100)
         check('4b · même nom écrit autrement signalé (« Garage » / « GARAGE »)', 'autrement' in await pg.inner_text('#crWarn'))
-        await pg.click('[data-act=webCrClose]')
+        await annuler_saisie(pg, '[data-act=webCrClose]')
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(300); await pg.click('#modOn'); await pg.wait_for_timeout(150)
         check('4b · mode Modifier : DÉCOR avec suggestions (champ à liste)', await pg.locator('input[data-mod][aria-label="DECOR"][list]').count() == 1)
         await pg.fill('input[aria-label="DECOR"]', 'GARAGES'); await pg.wait_for_timeout(100)
         check('4b · mode Modifier : alerte « nom proche » sous le champ', 'GARAGE' in await pg.inner_text('[data-modwarn]:not([hidden])'))
-        await pg.click('[data-act=webModCancel]')
+        await annuler_saisie(pg)
         # fiche d'intervention
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250); await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
         check('4b · fiche décor GARAGE : fiche d’intervention « LYON - GARAGE » trouvée (majuscules et accents tolérés)', 'lyon - garage.pdf' in (await pg.inner_text('.dinter')).lower(), (pg.url, await pg.evaluate("document.getElementById('main').innerText.slice(0,900)"), errs[:3]))
@@ -1296,7 +1372,7 @@ async def main():
         # annuler une fiche décor depuis le journal
         S.handle(json.dumps({'action': 'ficheDecor', 'idToken': jwt('lect@test.fr'), 'decor': 'GARAGE', 'lieu': 'LYON', 'champs': {'parking': 'Rue'}}))
         await pg.goto(base + '#journal'); await wait_text(pg, '#jList', r'fiche décor')
-        sel = '.jrow[data-n="%d"]' % S.jrnl[-1]['n']
+        sel = '.jrow[data-j="%d"]' % S.jrnl[-1]['n']
         await pg.click(sel + ' [data-act=webJAnnuler]'); await pg.click(sel + ' [data-act=webJAnnuler]')
         ok = await wait_text(pg, '#jMsg', r'Annulé')
         check('4b · journal : un champ de fiche décor annulé par l’admin', ok and S.tabs['DECORS'][1][5] == 'Cour', S.tabs['DECORS'][1])
@@ -1304,7 +1380,7 @@ async def main():
         S.handle(json.dumps({'action': 'proposer', 'idToken': jwt('admin@test.fr'), 'type': 'ajout', 'seqColonne': 'SEQUENCE', 'apres': '4 B', 'valeurs': {'SEQUENCE': '4 C', 'DECOR': 'GARAGE'}}))
         await pg.goto(base + '#projet'); await pg.click('[data-act=webReload]'); await wait_text(pg, '#projSub', r'15 séquences')   # 311 BIS reste affichée : elle est dans le scénario
         await pg.goto(base + '#journal'); await pg.click('[data-act=webJList]'); await wait_text(pg, '#jList', r'séquence ajoutée')
-        sel = '.jrow[data-n="%d"]' % S.jrnl[-1]['n']
+        sel = '.jrow[data-j="%d"]' % S.jrnl[-1]['n']
         await pg.click(sel + ' [data-act=webJAnnuler]'); await pg.click(sel + ' [data-act=webJAnnuler]')
         ok = await wait_text(pg, '#jMsg', r'séquence 4 C est retirée du dépouillement')
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(400)
@@ -1314,12 +1390,12 @@ async def main():
         par = S.tabs['PARAMETRES']; lt = next(i for i, l in enumerate(par) if l[0] == 'TITRE'); t0 = par[lt][1]; par[lt][1] = 'Titre changé'
         S.jr(email='admin@test.fr', action='informations du projet', onglet='PARAMETRES', ligne=str(lt + 1), colonne='TITRE', avant=t0, apres='Titre changé', soumission='', propose='', seq='')
         await pg.click('[data-act=webJList]'); await wait_text(pg, '#jList', r'Titre changé')
-        sel = '.jrow[data-n="%d"]' % S.jrnl[-1]['n']
+        sel = '.jrow[data-j="%d"]' % S.jrnl[-1]['n']
         await pg.click(sel + ' [data-act=webJAnnuler]'); await pg.click(sel + ' [data-act=webJAnnuler]')
         ok = await wait_text(pg, '#jMsg', r'informations du projet reprennent')
         check('4b · journal : informations du projet annulées (titre remis)', ok and par[lt][1] == t0)
         await pg.goto(base + '#plus'); await pg.wait_for_timeout(150)
-        check('v14 · Plus : plus d’entrée Excel (rangé sous Dépouillement)', await pg.locator('a.plusrow[href="#excel"]').count() == 0)
+        check('v14 · Projet : plus d’entrée Excel (rangé sous Dépouillement)', await pg.locator('a.pjlien[href="#excel"]').count() == 0)
         check('4b · admin : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
         # contributeur : crayon = demande
@@ -1335,7 +1411,7 @@ async def main():
         ok = await wait_text(pg, '#webToast', r'Demande envoyée')
         check('4b · crayon (contributeur) : proposition en attente, rien écrit', ok and S.soum[-1]['colonne'] == 'NOTES' and S.soum[-1]['statut'] == 'en attente' and not S.soum[-1].get('motif') and cel('203', 'NOTES') == '')
         await pg.goto(base + '#projet'); ok = await wait_text(pg, '#emPanel', r'Récap')
-        check('4b · Mes e-mails : défauts contributeur (pas de récap, « Seulement ce qui me concerne »)', ok and not await pg.is_checked('#emRecap') and await pg.is_checked('input[name=emAl][value=concerne]') and 'Quota' not in await pg.inner_text('#emPanel'))
+        check('4b · Mes e-mails : défauts contributeur (pas de récap, « Seulement ce qui me concerne »)', ok and await pg.input_value('#emHeure') == '' and await pg.input_value('#emAlertes') == 'concerne' and await pg.locator('#emAutres').count() == 0)
         check('4b · contributeur : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
         # ---------- version 14 ----------
@@ -1350,6 +1426,8 @@ async def main():
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
         check('v14 · barre du haut (Dépouillement) : recherche, crayon, Excel et Drive', await pg.locator('header.top .searchbar #q').count() == 1 and await pg.locator('header.top #webHBtns #crOpen').is_visible()
               and await pg.locator('header.top #webHBtns #xlLien').is_visible() and await pg.locator('header.top #driveBtn').is_visible() and not await pg.locator('.view-title .vtbtns').first.is_visible())
+        cr = await pg.evaluate("(() => { const s = getComputedStyle(document.getElementById('crOpen')); return [s.backgroundColor, s.color]; })()")
+        check('v17 · crayon de la barre du haut : carré bleu, comme les autres boutons Modifier', cr == ['rgb(31, 79, 216)', 'rgb(255, 255, 255)'], cr)
         await pg.evaluate('window.scrollTo(0, 1500)'); await pg.wait_for_timeout(200)
         top = await pg.evaluate("[document.querySelector('header.top').getBoundingClientRect().top, document.getElementById('crOpen').getBoundingClientRect().top, window.scrollY]")
         check('v14 · au défilement, recherche et Modifier restent en haut', top[2] > 60 and abs(top[0]) < 2 and 0 <= top[1] < 140, top)
@@ -1395,7 +1473,7 @@ async def main():
         await pg.check('input[data-impch="0"][value=remplacer]'); await pg.wait_for_timeout(100)
         check('v14 · le bouton compte les choix', 'importer : 1 remplacement, 1 ajout' in (await pg.inner_text('#impGo')).lower())
         await notoast(pg); await pg.click('#impGo'); ok = await wait_text(pg, '#impRes', r'(?i)2 écritures')
-        check('v14 · import écrit : case remplacée, séquence ajoutée sous 203, case vide sans effet', ok and cel('202', 'ACCESSOIRES') == 'Thermos bleu.' and S.ligne('203 Z') == S.ligne('203') + 1 and cel('203', 'DECOR') == dec203 and cel('203 Z', 'ACCESSOIRES') == 'Lampe.', (cel('202', 'ACCESSOIRES'), S.ligne('203 Z'), S.ligne('203')))
+        check('v14 · import écrit : case remplacée, séquence ajoutée à la place de son numéro (après 203 A), case vide sans effet', ok and cel('202', 'ACCESSOIRES') == 'Thermos bleu.' and S.ligne('203 Z') == S.ligne('203 A') + 1 and cel('203', 'DECOR') == dec203 and cel('203 Z', 'ACCESSOIRES') == 'Lampe.', (cel('202', 'ACCESSOIRES'), S.ligne('203 Z'), S.ligne('203 A')))
         imp1 = S.imports[-1]
         check('v14 · import : correspondance mémorisée pour le membre (admin par défaut)', S.corr.get('admin@test.fr', {}).get('N° SEQ') == 'SEQUENCE' and S.corr['admin@test.fr'].get('COMMENTAIRE PERSO') == '(non reprise)', S.corr)
         check('v14 · import : chaque écriture notée au journal avec le numéro de l’import', len([e for e in S.jrnl if e.get('import')]) == 2)
@@ -1440,9 +1518,9 @@ async def main():
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
         g = await pg.evaluate("""(() => { const n = document.querySelector('nav.tabs'), s = getComputedStyle(n), r = n.getBoundingClientRect();
           const a = [...n.querySelectorAll('a')].filter(x => x.offsetParent), on = a.find(x => x.getAttribute('aria-current') === 'page'), off = a.find(x => x !== on);
-          return { rayon: parseFloat(s.borderTopLeftRadius), bas: innerHeight - r.bottom, gauche: r.left, verre: (s.backdropFilter || s.webkitBackdropFilter || ''), actif: on.getBoundingClientRect().width, autre: off.getBoundingClientRect().width, police: getComputedStyle(off).fontSize, nom: on.innerText.trim() }; })()""")
+          return { rayon: parseFloat(s.borderTopLeftRadius), bas: innerHeight - r.bottom, gauche: r.left, verre: (s.backdropFilter || s.webkitBackdropFilter || ''), actif: on.getBoundingClientRect().width, autre: off.getBoundingClientRect().width, police: parseFloat(getComputedStyle(off).fontSize), nom: on.innerText.trim(), noms: a.map(x => x.innerText.trim().toLowerCase()), haut: Math.min(...a.map(x => x.getBoundingClientRect().height)) }; })()""")
         check('v14 · téléphone : barre d’onglets en pilule flottante en verre', g['rayon'] >= 28 and g['bas'] >= 10 and g['gauche'] >= 10 and 'blur' in g['verre'], g)
-        check('v14 · téléphone : onglet actif élargi avec son nom, les autres en icône', g['actif'] > g['autre'] * 1.5 and g['police'] == '0px' and g['nom'].lower() == 'tableau', g)
+        check('v18 · téléphone : un nom sous chaque icône, cinq onglets de même largeur, 44 px au moins', g['noms'] == ['tableau', 'décors', 'questions', 'tournage', 'projet'] and abs(g['actif'] - g['autre']) < 1 and g['police'] >= 12.5 and g['haut'] >= 44 and g['nom'].lower() == 'tableau', g)
         d = await pg.evaluate("(() => { const b = document.getElementById('driveBtn'); const r = b.getBoundingClientRect(); return [Math.round(r.width), Math.round(r.height), getComputedStyle(b).borderRadius]; })()")
         check('v14 · téléphone : bouton Drive rond à droite de la recherche', d[0] == 44 and d[1] == 44 and d[2] == '50%', d)
         await pg.click('#driveBtn'); await pg.wait_for_timeout(200)
@@ -1486,10 +1564,10 @@ async def main():
         check('v15 · épisode lu dans le nom du PDF (EPISODE7, EP 2, Ep.08, ÉPISODE 1), rien sans numéro d’épisode', noms == [7, 2, 8, 1, 3, 0, 0], noms)
         dec = await pg.evaluate("['1', '12 A', '75', '701', 'L3'].map(x => window.__web.decaler(x, 7))")
         check('v15 · règle des centaines pour l’ép. 7 : 1 → 701, 12 A → 712 A, 701 et sans numéro inchangés', dec == ['701', '712 A', '775', '701', 'L3'], dec)
-        await pg.goto(base + '#projet'); ok = await wait_text(pg, '#main', r'BRI-EPISODE7[\s\S]*du PDF = séquences 701')
+        await pg.goto(base + '#projet'); await pg.wait_for_timeout(200); await technique(pg); ok = await wait_text(pg, '#main', r'BRI-EPISODE7[\s\S]*du PDF = séquences 701')
         t = await pg.inner_text('#main')
         check('v15 · Projet › Scénarios : PDF de l’ép. 7 numéroté à partir de 1 relié aux séquences 701…, épisode lu dans le nom', ok and re.search(r'Numéros 1 à \d+ du PDF = séquences 701 à 7\d\d', t.replace('\u202f', ' ')) and 'Épisode lu dans le nom du fichier' in t and 'Ignoré' not in t, t[t.find('Scénarios'):][:900])
-        sub = await pg.inner_text('#projSub')
+        sub = await sous_titre(pg)
         check('v15 · ép. 1 et ép. 7 comptés séparément (4 épisodes)', re.search(r'4\s*épisodes', sub) is not None, sub)
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(400)
         n701 = await pg.locator('table.dep tr[data-h] td.first', has_text=re.compile(r'^\s*701\s*$')).count()
@@ -1568,10 +1646,12 @@ async def main():
         check('retours 4 · laissez-passer de 30 jours gardé sur l’appareil', str(sess.get('t', '')).startswith('S1.') and abs(sess.get('exp', 0) - (time.time() + 30 * 86400)) < 600, sess)
         S.toks.clear()
         pg2 = await ctx.new_page(); await pg2.goto(base + '#chiffres'); ok = await wait_text(pg2, '#projSub', r'\d+ séquences')
-        check('retours 4 · nouvelle ouverture : connecté sans repasser par Google (laissez-passer envoyé au script)', ok and await pg2.locator('#webLogin').is_hidden() and S.toks and all(x == 'S1.' for x in S.toks), (ok, await pg2.inner_text('#projSub'), S.toks[:5]))
+        check('retours 4 · nouvelle ouverture : connecté sans repasser par Google (laissez-passer envoyé au script)', ok and await pg2.locator('#webLogin').is_hidden() and S.toks and all(x == 'S1.' for x in S.toks), (ok, await sous_titre(pg2), S.toks[:5]))
         await pg2.close()
-        y = await pg.evaluate("[...document.querySelectorAll('.brand > span')].map(e => Math.round(e.getBoundingClientRect().top))")
-        check('retours 4 · en-tête : surtitre, titre et sous-titre sur une ligne (ordinateur)', len(y) == 3 and max(y) - min(y) < 16, y)
+        y = await pg.evaluate("[document.getElementById('projTitle'), ...document.querySelectorAll('#hVers .hv')].map(e => { const r = e.getBoundingClientRect(); return Math.round(r.top + r.height / 2); })")
+        h = await pg.evaluate("[...document.querySelectorAll('#hVers .hv')].map(e => e.innerText.replace(/\\s+/g, ' ').trim().toLowerCase())")
+        check('v18 · en-tête : titre puis un encadré par document, sur une ligne (ordinateur)', len(y) == 5 and max(y) - min(y) < 6 and [x.split(' v')[0].split(' aucun')[0] for x in h[:3]] == ['scénario', 'pdt', 'dépouillement'] and h[3].startswith('dernière maj'), (y, h))
+        check('v18 · en-tête : une version écrite nulle part est « V? », jamais devinée', h[0] == 'scénario v?' and h[1] == 'pdt aucun' and h[2] == 'dépouillement v?', h)
         # encart en bas à droite à la place des bandeaux
         await pg.evaluate("() => window.__web.encartTest && window.__web.encartTest()")
         pos = await pg.evaluate("(() => { const m = document.getElementById('webMsg'); if (!m) return null; const s = getComputedStyle(m); return [m.parentElement === document.body, s.position, s.right !== 'auto', s.bottom !== 'auto']; })()")
@@ -1580,7 +1660,8 @@ async def main():
         await pg.goto(base + '#projet'); await pg.wait_for_timeout(300)
         t = await pg.inner_text('#main')
         check('retours 4 · Projet : « Rafraîchir » avec flèche, plus de « Relire »', await pg.locator('#main .rafr svg').count() >= 1 and 'relire' not in t.lower(), t[:200])
-        check('retours 4 · Projet : carte Version tout en bas', await pg.evaluate("(() => { const p = [...document.querySelectorAll('#main section.panel')]; return p.length > 1 && p[p.length - 1].id === 'verCard'; })()"))
+        await technique(pg)
+        check('retours 4 · Projet : carte Version tout en bas', await pg.evaluate("(() => { const p = [...document.querySelectorAll('#main section')]; return p.length > 1 && p[p.length - 1].id === 'verCard'; })()"))
         await pg.goto(base + '#personnes'); await wait_text(pg, '#main', r'(?i)Liste ·')
         t = (await pg.inner_text('#main')).lower()
         check('retours 4 · Personnes : « Rôles », nouveaux textes, plus de « remarques » ni de phrase sur le propriétaire', 'les trois rôles' not in t and 'rôles' in t and 'remarques' not in t and 'le propriétaire du dépouillement' not in t, [t[max(0, t.find(x) - 150):t.find(x) + 80] for x in ['remarques', 'propriétaire', 'les trois'] if x in t])
@@ -1589,8 +1670,8 @@ async def main():
         t = (await pg.inner_text('#main')).lower()
         check('retours 4 · Propositions : « Rafraîchir », lien Historique, plus de « Décidées récemment »', await pg.locator('#main .rafr').count() >= 1 and await pg.locator('#pHistLink').count() == 1 and 'décidées récemment' not in t)
         check('retours 4 · Propositions : titre rouge', await pg.evaluate("getComputedStyle(document.querySelector('h1.hprop')).color") != await pg.evaluate("getComputedStyle(document.querySelector('#main')).color"))
-        await pg.click('#pHistLink'); ok = await wait_text(pg, '#main', r'(?i)Historique')
-        check('retours 4 · Historique (ex-Journal) atteint depuis Propositions, retour possible', ok and pg.url.endswith('#journal') and 'propositions' in (await pg.inner_text('#main .view-title')).lower())
+        await pg.click('#pHistLink'); ok = await wait_text(pg, '#main h1', r'(?i)^\s*Historique')   # le lien de Propositions porte le même mot : c'est le titre qu'on attend
+        check('retours 4 · Historique (ex-Journal) atteint depuis Propositions, retour vers Projet (v17)', ok and pg.url.endswith('#journal') and '‹ projet' in (await pg.inner_text('#main .view-title')).lower())
         # Chiffres : plan de tournage replié
         await pg.goto(base + '#chiffres'); await pg.wait_for_timeout(300)
         t = await pg.inner_text('#main')

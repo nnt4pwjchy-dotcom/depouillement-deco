@@ -8,6 +8,7 @@ v['n'] = int(v['n']) + 1
 v['date'] = datetime.date.today().isoformat()
 v['note'] = ' '.join(sys.argv[1:]) or v.get('note', '')
 json.dump(v, open(root / 'version.json', 'w', encoding='utf-8'), ensure_ascii=False, indent=1)
+(root / 'dist').mkdir(exist_ok=True)   # hors du dépôt
 for script, out in [('build_team.py', 'dist/team-template.html'), ('build_offline.py', 'dist/Depouillement-hors-ligne.html')]:
     subprocess.run([sys.executable, str(root / 'build' / script), str(root / out)], check=True)
 subprocess.run([sys.executable, str(root / 'build' / 'build_web.py'), str(root / 'docs')], check=True)
