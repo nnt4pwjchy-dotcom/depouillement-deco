@@ -1,8 +1,8 @@
-// Tests de la version 19, côté script : un tableau remplace tout le dépouillement, des séquences changent de numéro, et tout s'annule.
+// Tests de la version 19 : un tableau remplace tout le dépouillement, des séquences changent de numéro, et tout s'annule.
 // Lancer : node tests/test_numeros.js
-// Le vrai script/Code.gs, dans le faux Google de tests/banc/. Données inventées.
+// Le vrai script/Code.gs, dans le faux Google de tests/banc/, et le calcul de l'aperçu (src/remplacer.js). Données inventées.
 'use strict';
-const { petitMonde } = require('./banc/donnees.js');
+const { petitMonde } = require('./banc/donnees.js'), P = require('../src/parser.js'), { preparer, composer } = require('../src/remplacer.js');
 
 let ok = 0, ko = 0;
 function test(nom, vrai, detail) {
@@ -95,9 +95,9 @@ function attendu(M) {
   let r = M.appel(ADMIN, 'remplacerDepouillement', d);
   test('remplacer : refusé si le dépouillement a changé depuis l’aperçu, rien n’est écrit', r.code === 'CONFLIT' && /a changé depuis l’aperçu/.test(r.message) && !M.imports().length, r);
   r = M.appel(ADMIN, 'remplacerDepouillement', demande(M)); const id = r.import;
-  M.appel(ADMIN, 'proposer', Object.assign({}, c, { seq: '203', ligne: M.seq('203')._ligne, texte: 'Voiture noire.' }));
+  M.appel(ADMIN, 'proposer', Object.assign({}, c, { seq: '203', ligne: M.seq('203')._ligne, texte: 'Voiture noire.' })); M.onglets.DEPOUILLEMENT.ecrire(M.seq('205')._ligne, M.col('MEUBLAGE') + 1, 'Un banc');
   let a = M.annulerImport(id);
-  test('annuler : prévient si des cases ont été écrites depuis, et dit lesquelles', a.code === 'CONFLIT' && /Séq\. 203 · NOTES · Ada/.test(a.actuel) && M.seq('203').NOTES === 'Voiture noire.', a);
+  test('annuler : prévient si des cases ont été écrites depuis, dans l’app ou dans le Sheet, et dit lesquelles', a.code === 'CONFLIT' && /^Séq\. 203 · NOTES · Ada, .+\nSéq\. 205 · MEUBLAGE · directement dans le Sheet$/.test(a.actuel) && M.seq('203').NOTES === 'Voiture noire.', a);
   a = M.annulerImport(id, { force: true });
   test('annuler quand même : l’état d’avant revient', a.ok && egal(M.seq('3').NOTES, 'Raccord pluie.') && egal(etat(M).dep.map((l, i) => (i === M.seq('3')._ligne - 1 ? '' : l)), avant.dep.map((l, i) => (i === M.seq('3')._ligne - 1 ? '' : l))), a);
   M.onglets.DEPOUILLEMENT.ecrire(M.seq('4')._ligne, M.col('NOTES') + 1, 'Tapé dans le Sheet');
@@ -223,6 +223,68 @@ function attendu(M) {
   test('une écriture d’avant deux renumérotations s’annule toujours sur la bonne séquence', ecrite.seq === '303' && ecrite.seqAlors === '302' && z.ok && M.seq('303').NOTES === '', [ecrite, z.message]);
   const premier = j.filter(q => q.action === 'séquences renumérotées')[1];
   test('renuméroter : la plus récente s’annule d’abord', M.appel(ADMIN, 'annuler', { id: premier.id, seqColonne: SC }).code === 'CONFLIT');
+}
+
+// ---------- l'aperçu de l'app : ce qui change, puis la liste envoyée au script (src/remplacer.js) ----------
+{
+  // colonnes : décor, action, meublage ; ligne : celle du Sheet, sous les titres
+  const lignes = L => L.map(([seq, lieu, texte, meuble], i) => ({ ligne: i + 2, seq, ep: P.epOf(P.normId(seq)), lieu, texte, textes: [lieu, texte, meuble || ''] }));
+  const DEP = [['1', 'GARAGE', 'LEA répare la moto pendant que MARC attend.', 'Établi'], ['2', 'GARAGE', 'SAMIR trouve un agenda caché sous les pneus.', 'Pneus'], ['4 B', 'APPARTEMENT', 'LEA range l’enveloppe dans le tiroir.', ''],
+    ['CUT-TO', '', '', ''], ['201', 'GARAGE', 'MARC force la porte du bureau.', 'Bureau'], ['202', 'PARKING', 'Une voiture démarre dans la nuit.', ''], ['203', 'COMMISSARIAT', 'LEA est interrogée par deux policiers.', 'Table'],
+    ['204', 'COULOIR', 'SAMIR attend devant la porte fermée.', 'Banc'], ['301', 'QUAI', 'MARC rate le dernier train.', 'Valises'], ['302', 'HOTEL', 'LEA compte les billets sur le lit.', 'Lit'], ['401', 'PLAGE', 'Tout le monde se retrouve au soleil.', 'Parasol'], ['402', 'PLAGE', 'Le bateau part sans MARC.', '']];
+  const TAB = [['1', 'GARAGE', 'LEA répare la moto pendant que MARC attend.', 'Établi neuf'], ['2', 'GARAGE', 'SAMIR trouve un agenda caché sous les pneus.', ''], ['4B', 'APPARTEMENT', 'LEA range l’enveloppe dans le tiroir.', 'Tiroir'],
+    ['CUT-TO', '', '', ''], ['201', 'GARAGE', 'MARC force la porte du bureau.', 'Bureau'], ['202', 'CAFE', 'MARC boit un café et regarde la rue.', 'Zinc'], ['203', 'PARKING', 'Une voiture démarre dans la nuit.', ''],
+    ['204', 'COMMISSARIAT', 'LEA est interrogée par deux policiers.', 'Table, deux chaises'], ['205', 'COULOIR', 'SAMIR attend devant la porte fermée.', 'Banc'], ['302', 'HOTEL', 'LEA compte les billets sur le lit.', 'Lit']];
+  const RIEN = { garder: new Set(), absents: true, vides: false, tableau: new Set() }, avec = plus => Object.assign({}, RIEN, plus);
+  // la liste envoyée, en clair : « ancien numéro > nouveau », et le meublage écrit
+  const dit = (p, L) => L.map(x => { const l = p.A.find(y => y.ligne === x.de); return (l ? l.seq : '') + '>' + (x.textes ? x.seq + ' ' + x.textes[2] : '='); });
+  const A = lignes(DEP), B = lignes(TAB), p = preparer(A, B, new Set(['2:2', '8:2'])), seqA = i => p.A[i].seq, seqB = j => p.B[j].seq;
+  test('aperçu : séquences nouvelles, disparues, qui changent de numéro ; « 4 B » et « 4B » sont le même', egal(p.nouvelles.map(seqB), ['202']) && egal(p.retirees.map(x => [seqA(x.i), x.libre]), [['301', true]]) && egal(p.renumerotees.map(([i, j]) => seqA(i) + '>' + seqB(j)), ['202>203', '203>204', '204>205']), p);
+  test('aperçu : un épisode sans aucune séquence dans le tableau est annoncé à part', egal(p.absents.map(x => [x.ep, x.L.map(seqA)]), [[4, ['401', '402']]]), p.absents);
+  test('aperçu : cases écrites à la main, vidées, changées', egal(p.cases.map(x => [seqA(x.i), x.c, x.genre]), [['1', 2, 'main'], ['2', 2, 'vide'], ['4 B', 2, 'change'], ['203', 2, 'main']]), p.cases);
+  const parDefaut = ['1>1 Établi', '2>2 ', '4 B>4B Tiroir', 'CUT-TO>CUT-TO ', '201>201 Bureau', '>202 Zinc', '202>203 ', '203>204 Table', '204>205 Banc', '302>302 Lit', '401>=', '402>='];
+  test('sans rien choisir : le tableau, les textes écrits à la main, l’épisode qu’il n’a pas', egal(dit(p, composer(p, RIEN)), parDefaut), dit(p, composer(p, RIEN)));
+  const autre = dit(p, composer(p, avec({ garder: new Set([8]), vides: true, tableau: new Set(['2:2', '8:2']) })));
+  test('choix suivis : séquence gardée à sa place, texte vidé gardé, textes du tableau préférés', egal(autre, ['1>1 Établi neuf', '2>2 Pneus', '4 B>4B Tiroir', 'CUT-TO>CUT-TO ', '201>201 Bureau', '>202 Zinc', '202>203 ', '203>204 Table, deux chaises', '204>205 Banc', '301>=', '302>302 Lit', '401>=', '402>=']), autre);
+  test('épisode absent : retiré si c’est le choix', egal(dit(p, composer(p, avec({ absents: false }))), parDefaut.slice(0, -2)));
+
+  // un tableau trié autrement (par jour de tournage) : mêmes liens, dans son ordre à lui
+  const melange = [9, 5, 0, 7, 2, 4, 8, 1, 6, 3], q = preparer(A, lignes(melange.map(k => TAB[k])));
+  test('tableau dans un autre ordre : les mêmes séquences sont reliées', melange.every((k, j) => q.de[j] === p.de[k]), q.de);
+  test('tableau dans un autre ordre : écrit dans son ordre', egal(dit(q, composer(q, RIEN)), melange.map(k => ['1>1 Établi neuf', '2>2 ', '4 B>4B Tiroir', 'CUT-TO>CUT-TO ', '201>201 Bureau', '>202 Zinc', '202>203 ', '203>204 Table, deux chaises', '204>205 Banc', '302>302 Lit'][k]).concat(['401>=', '402>='])), dit(q, composer(q, RIEN)));
+
+  // l'épisode 2 manque : ses lignes, et le titre qui les suit, restent entre l'épisode 1 et l'épisode 3
+  const r = preparer(lignes(DEP.slice(0, 8).concat([['FIN DU 2', '', '', '']], DEP.slice(8))), lignes(TAB.filter(l => P.epOf(P.normId(l[0])) !== 2)));
+  test('épisode absent du milieu : gardé entre ses voisins, avec ses lignes sans numéro', egal(r.absents.map(x => x.L.length), [5, 2]) && egal(dit(r, composer(r, RIEN)), ['1>1 Établi neuf', '2>2 ', '4 B>4B Tiroir', 'CUT-TO>CUT-TO ', '201>=', '202>=', '203>=', '204>=', 'FIN DU 2>=', '302>302 Lit', '401>=', '402>=']), dit(r, composer(r, RIEN)));
+
+  // numéro repris par la suivante, lignes sans numéro, doublons
+  const tout = avec({ garder: new Set([0, 1, 2, 3]) }), u = preparer(lignes([['10', 'GARE', 'LEA prend un billet.', 'Banc'], ['NOTE', '', 'Voir la régie.', ''], ['11', 'PONT', 'MARC traverse à pied.', ''], ['12', 'ECOLE', 'Les enfants sortent en courant.', '']]),
+    lignes([['10', 'PONT', 'MARC traverse à pied.', ''], ['11', 'ECOLE', 'Les enfants sortent en courant.', '']]));
+  test('le numéro d’une séquence disparue est repris par une autre : elle ne peut pas être gardée', egal(u.retirees, [{ i: 0, libre: false }, { i: 1, libre: true }]) && egal(dit(u, composer(u, tout)), ['NOTE>=', '11>10 ', '12>11 ']), dit(u, composer(u, tout)));
+  const v = preparer(lignes([['5', 'GARE', 'LEA prend un billet.', ''], ['CUT-TO', '', '', ''], ['6', 'PONT', 'MARC traverse à pied.', '']]), lignes([['5', 'GARE', 'LEA prend un billet.', ''], ['CUT-TO', '', '', ''], ['5', 'GARE', 'LEA prend un billet.', '']]));
+  test('séquence gardée : après la ligne sans numéro qui la précédait', egal(dit(v, composer(v, tout)).slice(-1), ['6>=']), dit(v, composer(v, tout)));
+  test('numéro en double dans le tableau : les deux lignes sont écrites, une seule est reliée', v.nouvelles.length === 1 && composer(v, tout).filter(x => x.seq === '5').length === 2, v.de);
+}
+{
+  // au hasard : aucune ligne écrite deux fois, aucun texte perdu quand on garde tout, et le script écrit exactement la liste composée
+  const alea = (g => () => (g = (g * 1103515245 + 12345) % 2147483648) / 2147483648)(11), faux = [];
+  for (let essai = 0; essai < 40; essai++) {
+    const M = petitMonde(), D = M.onglets.DEPOUILLEMENT, objets = D.objets(), C = ['EFFET', 'LIEU', 'DECOR', 'SOUS-DECOR', 'ACTION', 'MEUBLAGE', 'ACCESSOIRES'];
+    const ligne = (o, n) => { const textes = C.map(c => o[c] || ''); return { ligne: n, seq: o.SEQUENCE, ep: P.epOf(P.normId(o.SEQUENCE)), lieu: textes.slice(1, 4).join(' '), texte: textes[4], textes }; };
+    const tableau = objets.filter(() => alea() < .85).map(o => { const x = Object.assign({}, o); if (alea() < .3) x.MEUBLAGE = alea() < .5 ? '' : 'Meuble ' + essai; if (alea() < .15) x.SEQUENCE = String(P.leadNum(x.SEQUENCE) + 50); return x; });
+    if (essai % 3 === 0) tableau.sort(() => alea() - .5);
+    if (essai % 4 === 0) tableau.splice(Math.floor(alea() * tableau.length), 0, { SEQUENCE: '250', DECOR: 'CIRQUE', ACTION: 'Un clown entre en piste.' });
+    const p = preparer(objets.map(o => ligne(o, o._ligne)), tableau.map(o => ligne(o, 0)), new Set(objets.filter(() => alea() < .2).map(o => o._ligne + ':5')));
+    const garde = composer(p, { garder: new Set(p.A.keys()), absents: true, vides: true, tableau: new Set() }), de = garde.map(x => x.de).filter(Boolean), dits = L => L.flatMap(x => x.textes || p.A.find(l => l.ligne === x.de).textes);
+    if (new Set(de).size !== de.length) faux.push([essai, 'ligne écrite deux fois', de]);
+    p.retirees.forEach(x => { if (garde.some(y => y.de === p.A[x.i].ligne) !== x.libre) faux.push([essai, 'séquence à garder', p.A[x.i].seq]); });
+    p.cases.filter(x => x.genre !== 'change').forEach(x => { if (!dits(garde).includes(x.avant)) faux.push([essai, 'texte perdu', x.avant]); });
+    const L = composer(p, { garder: new Set(p.retirees.filter(() => alea() < .5).map(x => x.i)), absents: alea() < .5, vides: alea() < .5, tableau: new Set() });
+    const veut = L.map(x => (x.textes ? [x.seq].concat(x.textes) : [SC].concat(C).map(c => objets.find(o => o._ligne === x.de)[c] || '')));
+    const r = M.appel(ADMIN, 'remplacerDepouillement', { fichier: 'x.xlsx', membre: 'prod', seqColonne: SC, correspondance: [], colonnesCreees: [], colonnes: C, empreinte: M.appel(ADMIN, 'projet').dep.empreinte, version: '', lignes: L });
+    if (!r.ok || !egal(D.objets().map(o => [SC].concat(C).map(c => o[c] || '')), veut)) faux.push([essai, r.message || 'écrit autre chose que la liste']);
+  }
+  test('quarante tableaux au hasard : rien en double, rien de perdu, et le script écrit la liste telle quelle', !faux.length, faux.slice(0, 4));
 }
 console.log(`\n${ok} réussis, ${ko} échoués`);
 process.exit(ko ? 1 : 0);

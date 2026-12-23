@@ -297,13 +297,14 @@ parser = open(root / 'src' / 'parser.js', encoding='utf-8').read()
 fdsjs = open(root / 'src' / 'fds.js', encoding='utf-8').read()
 pdtjs = open(root / 'src' / 'pdt.js', encoding='utf-8').read()
 numeros = open(root / 'src' / 'numeros.js', encoding='utf-8').read()
+remplacer = open(root / 'src' / 'remplacer.js', encoding='utf-8').read()
 web = open(root / 'src' / 'web' / 'web.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
 css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css'])
-for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('numeros', numeros), ('web', web), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
+for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('numeros', numeros), ('remplacer', remplacer), ('web', web), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
     assert '</script' not in js.lower(), n
     check_js(js)
 rep('<script src="parser.js"></script>\n<script src="numbers-colors.js"></script>\n<script src="fds.js"></script>',
-    '<script src="config.js?v=%s"></script>\n' % V['n'] + '\n'.join('<script>\n' + js + '\n</script>' for js in [parser, fdsjs, pdtjs, numeros, web]))
+    '<script src="config.js?v=%s"></script>\n' % V['n'] + '\n'.join('<script>\n' + js + '\n</script>' for js in [parser, fdsjs, pdtjs, numeros, remplacer, web]))
 rep('</style>\n', '</style>\n<style>\n' + css + '</style>\n')
 
 head = '<!doctype html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n'

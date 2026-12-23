@@ -1258,7 +1258,7 @@ function entree_(j, k, annulees) {
   if (action === 'question rattachée') { e.avant = numeroActuel_(j, k, e.avant); e.apres = numeroActuel_(j, k, e.apres); }
   if (donnees.dessus && !Array.isArray(donnees.dessus)) donnees.dessus = numeroActuel_(j, k, donnees.dessus);
   e.annulePar = annulees[marque_(e)] || '';
-  e.annulable = annulable_(e.onglet, action, donnees) && !e.annulePar;
+  e.annulable = annulable_(e.onglet, action, donnees) && !e.annulePar && !(e.onglet === ONGLETS.dep && estRetiree_(e.seq));
   return e;
 }
 /**
@@ -3480,13 +3480,12 @@ function depuis_(j, e) {
 function changeNumeros_(x) { return x.action === ACTION_REMPLACE || x.action === ACTION_NUMEROS; }
 /** Ce qu'une écriture a touché, en clair : sa colonne, sinon ce qui a été fait. */
 function quoiDe_(x) { return x.colonne && x.colonne.charAt(0) !== '(' && !changeNumeros_(x) ? x.colonne : x.action; }
-/** Ce que perdrait une annulation, en clair (12 lignes au plus). */
-function resumeDepuis_(l) {
-  if (!l.length) return 'Des cases ont été changées directement dans le Sheet.';
-  var t = l.slice(0, 12).map(function (x) {
-    return (x.seq ? 'Séq. ' + x.seq + ' · ' : '') + quoiDe_(x) + ' · ' + nomDe_(x.email) + ', ' + dateCourte_(new Date(x.date));
-  });
-  return t.concat(l.length > 12 ? '… et ' + (l.length - 12) + ' autres' : []).join('\n');
+/** Ce que perdrait une annulation, en clair (12 lignes au plus) : ce qui a été noté depuis, et les cases tapées directement dans le Sheet. */
+function resumeDepuis_(notes, sc) {
+  var t = notes.map(function (x) { return (x.seq ? 'Séq. ' + x.seq + ' · ' : '') + quoiDe_(x) + ' · ' + nomDe_(x.email) + ', ' + dateCourte_(new Date(x.date)); })
+    .concat(ecritDansApp_({ seqColonne: sc }).cases.filter(function (x) { return x.ou === 'sheet'; }).map(function (x) { return 'Séq. ' + x.seq + ' · ' + x.colonne + ' · directement dans le Sheet'; }));
+  if (!t.length) return 'Des lignes ont été changées directement dans le Sheet.';
+  return t.slice(0, 12).concat(t.length > 12 ? '… et ' + (t.length - 12) + ' autres' : []).join('\n');
 }
 /**
  * Annule un remplacement (appelé par annulerImport_, verrou déjà pris) : textes, couleurs, ordre des lignes et colonnes de la photo prise juste
@@ -3499,7 +3498,7 @@ function annulerRemplacement_(base, j, e, versions, corps) {
   if (hp < 0) return refus_('INTROUVABLE', 'L’état d’avant n’est plus dans le dossier VERSIONS de Drive : rien n’a été annulé.');
   var suite = depuis_(j, e), plusTard = suite.filter(changeNumeros_);
   if (dn.etat === 'terminé' && !corps.force && (plusTard.length || empreinteDep_(d.v) !== dn.empreinte)) {
-    return refus_('CONFLIT', 'Le dépouillement a changé depuis ce remplacement. Annuler quand même remet l’état d’avant : ces changements seront perdus.', { actuel: resumeDepuis_(suite) });
+    return refus_('CONFLIT', 'Le dépouillement a changé depuis ce remplacement. Annuler quand même remet l’état d’avant : ces changements seront perdus.', { actuel: resumeDepuis_(suite, sc) });
   }
   var maintenant = null;
   try { maintenant = prendrePhoto_(true).id; } catch (x) {}
@@ -3564,7 +3563,8 @@ function lignesPhoto_(d, dep, hp, ou, suivre) {
 /* ---------- ce qui a été écrit à la main, et que le prochain tableau pourrait effacer ---------- */
 
 /**
- * Dernière écriture notée de chaque case (corps : {seqColonne}) : {cases: [{ligne, seq, colonne, texte, ou, qui, date}], ajoutees: [lignes]}.
+ * Dernière écriture notée de chaque case (corps : {seqColonne}) : {cases: [{ligne, seq, colonne, texte, ou, qui, date}], ajoutees: [lignes],
+ * empreinte: celle du dépouillement lu ici}.
  *   ou = 'app'   : écrite dans l'app (qui, date), et son texte est toujours là ;
  *   ou = 'sheet' : le texte n'est plus celui qui avait été noté, il a été changé directement dans le Sheet ;
  *   ajoutees     : séquences ajoutées à la main dans l'app.
@@ -3606,7 +3606,7 @@ function ecritDansApp_(corps) {
       titres.forEach(function (t) { if (t) voir(n, t, vals[t] || '', e, main && !!vals[t], photo); });
     }
   }
-  return { cases: cases, ajoutees: ajoutees };
+  return { cases: cases, ajoutees: ajoutees, empreinte: empreinteDep_(d.v) };
 }
 
 /* ---------- corriger des numéros de séquence, ligne par ligne ---------- */
