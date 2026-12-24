@@ -586,6 +586,11 @@ async def fiche_decor(g):
     await aller(p, 'decor-paris-commissariat'); r = await p.evaluate(CARTES)
     check('autre décor, deux séquences : tout est ouvert sauf la fiche, sans le message d’avant', 'MEUBLAGE' in r['ouvertes'] and 'Fiche décor' not in r['ouvertes'] and not await p.locator('#dfMsg').count(), r)
     await aller(p, 'decor-lyon-garage'); r = await p.evaluate(CARTES); check('décor rouvert plus tard : cartes et sous-décor repartent de zéro', r['ouvertes'] == [] and r['sous'] == '', r)
+    # adresse lue dans une FDS : écrite d'un clic ; la réponse, bonne ou mauvaise, se voit sur la page de la FDS
+    await g.google("{ const F = M.onglets.DECORS; F.ecrire(2, F.txt()[0].indexOf('ADRESSE') + 1, ''); pannes.push({ action: 'ficheDecor', quoi: 'html', fois: 9 }); }"); await revenir(p); await p.wait_for_timeout(600)
+    await aller(p, 'fds'); await p.locator('a[href^="#fds-"]').first.click(); b = p.locator('[data-act=useAddr]'); await b.click(); rate = await attendre(p, '#webToast', 'La fiche n’est pas enregistrée', 30000)
+    await g.google('pannes.length = 0'); await b.click(); ok = await attendre(p, '#webToast', 'Adresse écrite dans la fiche du décor GARAGE')
+    check('adresse d’une FDS : l’échec est dit, puis l’écriture', rate and ok and await b.count() == 0 and await g.google("M.onglets.DECORS.txt()[1].includes('1 rue Inventée, 69000 Lyon')"), (rate, ok, await lire(p, '#webToast')))
     # téléphone
     t = await g.ouvrir(CONTRIB, TEL); await aller(t, 'decor-lyon-garage')
     check('téléphone : besoins déco d’abord, sous-décors dans un menu', await t.locator('.fneeds').is_visible() and await t.locator('.fseqs').is_hidden() and await t.locator('.fsous').is_hidden() and await t.locator('#fSous option').all_inner_texts() == ['Tout le décor (9)', 'BUREAU (7)', 'ATELIER (1)', 'Sans sous-décor (1)'], await t.locator('#fSous option').all_inner_texts())

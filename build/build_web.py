@@ -278,6 +278,8 @@ rep("S.all = enrich(S.snap); S.byId = {};", "S.all = enrich(S.snap); marquerDeca
 rep("          ${s.ecart && s.ecart.length ? `<div class=\"ecartbox\" role=\"note\">", "          ${avisNumero(s)}\n          ${s.ecart && s.ecart.length ? `<div class=\"ecartbox\" role=\"note\">")
 rep("${esc(it.tok)}${it.approx ? ' ≈' + esc(it.s.label) : ''}</span>`;", "${esc(it.tok)}${it.approx ? ' ≈' + esc(it.s.label) : ''}${doute(it.s)}</span>`;")
 rep("${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`)", "${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}${g.key[0] === '~' ? '' : doute(s, infoTour(s).dates.find(d => d.iso === g.key))}</a>`).join('')}</span></div>`)")
+# l'adresse d'une FDS n'est proposée que pour un décor dont on est sûr
+rep("day.items.forEach(it => { if (it.s && it.s.decor) { const k = ficheKey(", "day.items.forEach(it => { if (it.s && it.s.decor && !douteuse(it.s)) { const k = ficheKey(")
 rep("  const ecarts = L.filter(s => s.ecart && s.ecart.length);\n", "  const ecarts = L.filter(s => s.ecart && s.ecart.length), nDecales = L.filter(s => s.decale && s.decale.ref === 'scen').length;\n")
 rep("INT/EXT et JOUR/NUIT du dépouillement concordent avec le scénario.</p>'}</section>`;", "INT/EXT et JOUR/NUIT du dépouillement concordent avec le scénario.</p>'}${nDecales ? `<p class=\"hint\">${pluriel(nDecales, 'séquence')} au numéro décalé ${nDecales > 1 ? 'ne sont pas comparées' : 'n’est pas comparée'}.</p>` : ''}</section>`;")
 
