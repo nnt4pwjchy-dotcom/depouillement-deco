@@ -193,7 +193,6 @@ td.telcell { white-space: pre-line; overflow-wrap: anywhere; }
 .xlch .pcols { display: grid; gap: 6px; }
 .xlign { margin: 6px 0 0; font-size: 13px; color: var(--muted); }
 .xlign ul, ul.xlign { margin: 4px 0 0; padding-left: 18px; }
-.dinter .btn { min-height: 36px; }
 .needqcol { margin: 8px 0 12px; }
 .needqcol summary { cursor: pointer; }
 .needqcol ul { margin: 6px 0 0; padding-left: 0; list-style: none; }
@@ -205,9 +204,9 @@ td.telcell { white-space: pre-line; overflow-wrap: anywhere; }
   .brand .proj { font-size: 28px; line-height: 1.1; letter-spacing: .04em; }
   .top .row1 { flex-wrap: wrap; gap: 8px; padding-block: 12px 10px; }
 }
-/* boutons sur la ligne du titre (Excel + crayon, Rafraîchir, Historique) */
+/* boutons sur la ligne du titre (Écrans, Excel et crayon, Rafraîchir, Historique) */
 .view-title .vtbtns { margin-left: auto; display: inline-flex; gap: 8px; align-items: center; flex-wrap: wrap; }
-.view-title .vtbtns .modbtn { width: 36px; height: 36px; min-height: 36px; padding: 0; }
+.view-title .vtbtns .modbtn { margin: 0; }
 .btn.rafr { display: inline-flex; align-items: center; gap: 6px; }
 .btn.rafr svg { flex: none; }
 /* onglet Propositions : titre en rouge, administrateurs seulement */
@@ -234,14 +233,10 @@ h1.hprop { color: var(--siren, #D7263D); }
 .wmodal:has(.modfields) { width: min(760px, 100%); }
 #main > .dlegend:last-child { margin-top: 20px; }
 /* ---------- version 14 ---------- */
-/* barre fixe en haut (ordinateur) : recherche, crayon et Excel (vue Dépouillement), Drive ▾ */
+/* barre fixe en haut, la même dans tous les onglets : recherche, épisode, Drive ▾ */
 .hbtns { display: inline-flex; gap: 8px; align-items: stretch; flex: none; }
 .hbtns:empty { display: none; }
-.hbtns .hseq { display: inline-flex; gap: 8px; align-items: stretch; }
 .hbtns .btn { min-height: 40px; }
-.hbtns .tabpen { width: 40px; height: auto; min-height: 40px; margin: 0; border-radius: var(--r); }
-.hbtns .tabpen svg { width: 18px; height: 18px; }
-.hbtns .xlbtn { display: inline-flex; align-items: center; text-decoration: none; }
 .hdrive { position: relative; display: inline-flex; }
 .drivebtn { display: inline-flex; align-items: center; gap: 6px; }
 .drivebtn svg { flex: none; }
@@ -283,6 +278,18 @@ table.impraw th { background: var(--sunk); }
 .impch { display: inline-flex; gap: 6px; align-items: center; min-height: 40px; cursor: pointer; font-weight: 600; }
 .impch input { width: 20px; height: 20px; }
 .impstep .ecartbox { margin: 0; }
+/* version 19 : comparer case par case, ou remplacer tout le dépouillement */
+.impmodes { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
+.impmodes legend { padding: 0 0 6px; }
+@media (min-width: 761px) { .impmodes { grid-template-columns: 1fr 1fr; } }
+.impmode { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); cursor: pointer; }
+.impmode.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.impmode input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; }
+.impmode b, .impmode .hint { display: block; }
+.impgrp { display: grid; gap: 8px; min-width: 0; }
+.impgrp h4 { margin: 8px 0 0; font-size: 15px; }
+.impgrp .hint, .impgrp .row { margin: 0; }
+.impli .impch, .impgrp > .impch { justify-self: start; }
 #impNeuves p, #impNeuves summary { margin: 0; padding: 4px 0; }
 #impNeuves summary { cursor: pointer; }
 #cmp h3 { margin: 14px 0 6px; font-size: 16px; }
@@ -353,7 +360,7 @@ table.impraw th { background: var(--sunk); }
 /* ---------- version 17 : simplification ---------- */
 #tabProp { margin-left: auto; }
 /* boutons Modifier : partout le même carré bleu */
-.hbtns .modbtn, .view-title .modbtn, .modrow .modbtn, #infoCard .modbtn, .dinfo .btn.primary[data-act="editDecor"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.view-title .modbtn, .modrow .modbtn, #infoCard .modbtn, .dinfo .btn.primary[data-act="editDecor"] { background: var(--ink); border-color: var(--ink); color: #fff; }
 /* tableau : bouton « Écrans et animations » */
 .ecrbtn { display: inline-flex; align-items: center; gap: 6px; border-color: var(--ink); color: var(--ink); }
 .ecrbtn[aria-pressed="true"] { background: var(--ink); color: #fff; }
@@ -400,7 +407,6 @@ table.impraw th { background: var(--sunk); }
 #epColManque { margin: 14px 0 0 !important; }
 @media (max-width: 760px) {
   .view-title .vtbtns { flex-wrap: nowrap; }
-  .view-title .vtbtns .modbtn { width: 44px; height: 44px; min-height: 44px; }
   .view-title .vtbtns .btn.on { border-color: var(--ink); color: var(--ink); background: var(--ink-soft); }
   .ecrbtn { width: 100%; justify-content: center; min-height: 48px; margin-top: 12px; }
   .hits.ecrhits .hit .v { -webkit-line-clamp: 4 !important; }
@@ -415,7 +421,6 @@ table.impraw th { background: var(--sunk); }
   .pjlien { flex: none; border-radius: 0; border-left: 0; border-right: 0; border-top: 0; }
   .pjcartes .ro .f { grid-template-columns: 1fr; }
 }
-#webHBtns .btn.tabpen, #webHBtns .btn.tabpen:hover { background: var(--ink); border-color: var(--ink); color: #fff; width: 44px; justify-content: center; }
 @media (min-width: 761px) { .deppanel dl.fields dt .chip { white-space: normal; max-width: 100%; box-sizing: border-box; } }
 
 /* ---------- version 18 : lisibilité et accessibilité ---------- */
@@ -458,7 +463,8 @@ table.mtable td.mc.on { padding: 0; }
 .pjrs > summary { min-height: 26px; }
 /* au clavier, un élément atteint en remontant ne reste jamais sous une barre fixe */
 html { scroll-padding-top: calc(var(--headh, 160px) + 12px); }
-.tablewrap.big { scroll-padding-top: 52px; }
+/* position : les textes réservés aux lecteurs d'écran restent dans le tableau, sinon ils allongent la page sous lui */
+.tablewrap.big { position: relative; scroll-padding-top: 52px; }
 section.ville { scroll-margin-top: 0; }
 /* titre de page ou fenêtre qui reçoit le focus sans action possible : pas de cadre */
 .wmodal:focus, h1[tabindex="-1"]:focus, h2[tabindex="-1"]:focus, h3[tabindex="-1"]:focus { outline: none; }
@@ -476,7 +482,7 @@ a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-vis
 @media (min-width: 761px) {
   .searchbar { padding-block: 0 6px; }
   .searchbox input { min-height: 44px; }
-  select.epsel, .hbtns .btn, .hbtns .tabpen { min-height: 44px; }
+  select.epsel, .hbtns .btn { min-height: 44px; }
   .hbtns .btn, select.epsel { font-size: 16px; letter-spacing: .04em; }
   select.epsel { background-color: var(--surface); }
   nav.tabs a { display: flex; align-items: center; gap: 8px; padding: 12px 16px; font-size: 18px; letter-spacing: .06em; border-bottom-width: 3px; }
@@ -522,3 +528,59 @@ a.dj:focus-visible, a.db:focus-visible, a.dpdf:focus-visible, a.result:focus-vis
   select.epsel { font-size: 13px; }
 }
 @media (prefers-reduced-motion: reduce) { .hvd > summary::after, .tpasses > summary::before { transition: none; } }
+
+/* ---------- version 19 ---------- */
+/* Dépouillement (ordinateur) : Écrans et animations, Excel et Modifier à côté du titre. La page tient dans la fenêtre, seul le tableau défile :
+   titre, boutons, filtres et titres de colonnes restent en vue. Fenêtre trop basse : la page défile, la ligne du titre reste sous la barre du haut.
+   Son quadrillage et celui de la page sont fixes tous les deux, ils se superposent. */
+.xlbtn { text-decoration: none; }
+@media (min-width: 761px) {
+  .vtfixe { position: sticky; top: calc(var(--headh, 160px) - 8px); z-index: 8; align-items: center; justify-content: flex-start; gap: 8px 22px; margin: -18px -8px 0; padding: 18px 8px 10px;
+    background: linear-gradient(var(--grid) 1px, transparent 1px) 0 0 / 32px 32px fixed, linear-gradient(90deg, var(--grid) 1px, transparent 1px) 0 0 / 32px 32px fixed, var(--bg); }
+  .vtfixe .vtbtns { margin-left: 0; }
+  .vtfixe .btn { min-height: 44px; font-size: 16px; letter-spacing: .04em; border-radius: var(--r); }
+  .vtfixe ~ .tablewrap.big { max-height: calc(100vh - var(--headh, 160px) - 154px); }
+  main:has(> .vtfixe) { padding-bottom: 0; }
+  main:has(> .vtfixe) + .appver { padding-block: 8px; }
+  html:has(.vtfixe) { scroll-padding-top: calc(var(--headh, 160px) + 76px); }
+}
+/* écart avec le scénario : le bouton qui met la valeur du scénario ; dans le tableau, la pastille ⚠ s'ouvre */
+.ecbtn { min-height: 32px; background: var(--surface); }
+.ecartpanel .trow { align-items: center; }
+button.ecart { font: inherit; font-size: var(--t-min); font-weight: 600; min-width: 26px; min-height: 24px; justify-content: center; cursor: pointer; }
+button.ecart:hover { border-color: #8A4B00; }
+.ecl { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 12px; }
+.ecl li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 14px; }
+.ecl .ecbtn { min-height: 44px; }
+.wmodal a.btn { color: var(--fg); text-decoration: none; }
+@media (max-width: 760px) {
+  .ecbtn { min-height: 44px; }
+  /* séquence : l'encadré d'écart prend toute la largeur, sous les flèches */
+  .sband .brow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: start; padding-bottom: 10px; }
+  .sband .brow > .seqnum { grid-row: 1 / 9; align-self: stretch; margin-bottom: -10px; }
+  .sband .bnav { grid-column: 3; grid-row: 1 / 4; }
+  .sband .bmain { display: contents; }
+  .sband .bmain > * { grid-column: 2; margin: 5px 10px 0 14px; }
+  .sband .bmain > .bdec { margin-top: 10px; }
+  .sband .bmain > .ecartbox { grid-column: 2 / 4; margin: 10px 12px 0 14px; }
+}
+
+/* ---------- version 19 : tableau du dépouillement ---------- */
+.wmgauche { margin-right: auto; }
+/* clic sur une case : la modifier ; clic sur le numéro : ouvrir la séquence */
+table.dep td.mod { cursor: text; }
+table.dep tr:hover td.mod:hover { box-shadow: inset 0 0 0 2px var(--ink); }
+table.dep td.first:has(.rowl)::after { content: ""; display: inline-block; width: 6px; height: 6px; margin: 0 2px 2px 8px; border: solid var(--ink); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+table.dep td.first:hover .rowl { color: var(--ink); }
+table.dep td.first { min-width: 92px; }
+/* le tableau prend toute la largeur de la fenêtre ; le titre et les filtres restent alignés sur la barre du haut */
+@media (min-width: 761px) { .tablewrap.big { margin-inline: min(0px, calc(50% - 50vw + 24px)); } }
+
+/* propositions : l'avant et l'après à la suite, l'un sous l'autre s'ils ne tiennent pas sur la ligne */
+.pdiff { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 10px; margin: 2px 0 0; font-size: 15px; }
+.pdiff .pav, .pdiff b { min-width: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pdiff .pav { color: var(--muted); }
+.pdiff .pap { display: flex; align-items: baseline; gap: 10px; max-width: 100%; }
+.pdiff b { padding: 2px 8px; border-radius: var(--r); background: #E8F3EA; color: #133A1B; font-weight: 600; }
+.pcard .linkbtn { min-height: 44px; padding: 0 10px; }
+@media (max-width: 760px) { .pcard .row { gap: 6px; } .pcard .row .btn { padding-inline: 10px; } .pcard .linkbtn { padding: 0 2px; } }

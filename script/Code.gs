@@ -1,6 +1,8 @@
 /**
- * Dépouillement déco · Version 18 : import noté avant d'être écrit, historique complet, annulations par nom de colonne, textes
- * jamais convertis par Google, plan de travail (PDT), colonnes créées à l'import, copie complète du Sheet chaque semaine.
+ * Dépouillement déco · Version 19 : un tableau peut remplacer tout le dépouillement et revenir en un clic ; des séquences changent de
+ * numéro, avec leurs questions et leurs propositions ; numéros de version tapés par un administrateur.
+ * Version 18 : import noté avant d'être écrit, historique complet, annulations par nom de colonne, textes jamais convertis par Google,
+ * plan de travail (PDT), colonnes créées à l'import, copie complète du Sheet chaque semaine.
  * Depuis la version 14 : deux rôles (administrateur, contributeur), dossiers du projet dans Drive, heure du récap et décors suivis,
  * import du tableau d'un autre membre. Jalon 4b : e-mails, demandes d'accès, réimport Excel, fiches d'intervention, annulations ;
  * jalon 4 : mode Modifier, questions, fiches décors, FDS, informations du projet ; jalon 3 : propositions ; jalon 2 : rôles.
@@ -18,7 +20,8 @@
  *
  * Ce que le script écrit :
  *   - DEPOUILLEMENT : seulement le texte validé par un administrateur (proposition validée,
- *     modification d'un administrateur, ajout / suppression de séquence validé, import, colonne créée à l'import).
+ *     modification d'un administrateur, ajout / suppression de séquence validé, import, colonne créée à l'import, tableau
+ *     qui remplace tout, numéros de séquence corrigés).
  *     La DATE TOURNAGE ne s'écrit jamais depuis l'app (elle vient des FDS et du PDT). Le texte est écrit tel quel
  *     (jamais une formule, jamais converti en date ou en nombre). Si la cellule a changé depuis que la personne
  *     l'a lue : conflit, rien n'est écrit.
@@ -30,8 +33,10 @@
  *   - REMARQUES : remarques de l'équipe ; DEMANDES : demandes d'accès (comptes absents de UTILISATEURS) ;
  *   - PARAMETRES : informations du projet (administrateurs ; jamais les réglages techniques) ;
  *   - PDT : le plan de travail appliqué par un administrateur, une ligne par séquence ;
+ *   - propriété du script VERSIONS_SCENARIOS : numéros de version des scénarios tapés par un administrateur ;
  *   - dossiers FDS et PDT : feuilles de service et plans de travail déposés par un administrateur ;
- *   - dossiers CACHE (lecture des PDF) et VERSIONS (photo quotidienne du dépouillement, copie complète du Sheet chaque semaine).
+ *   - dossiers CACHE (lecture des PDF) et VERSIONS (photo du dépouillement chaque nuit, avant et après un remplacement ; copie
+ *     complète du Sheet chaque semaine).
  *
  * Automatismes (à installer une fois : exécuter installerAutomatismes depuis l'éditeur) :
  *   - recapQuotidien, vers 8 h : récap à chaque personne qui l'a choisi (« Mes e-mails »), seulement s'il y a du nouveau ;
@@ -46,7 +51,7 @@
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'v18-1';
+var VERSION = 'v19-1';
 var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL', soum: 'SOUMISSIONS',
   questions: 'QUESTIONS', remarques: 'REMARQUES', demandes: 'DEMANDES', pdt: 'PDT' };
 // version 14 (décision du 20/12/2026) : plus que deux rôles. Une ligne « lecteur » restée dans UTILISATEURS = rôle illisible, sans accès.
@@ -89,13 +94,15 @@ var ACTIONS = {
   tableauImport: 'valider', correspondances: 'valider', importerTableau: 'valider', annulerImport: 'valider',
   // version 18 : plan de travail (PDT), fiches décors et questions détachées
   pdtPdf: 'deposerFds', pdtLus: 'deposerFds', enregistrerPdt: 'deposerFds', deposerPdt: 'deposerFds', appliquerPdt: 'deposerFds', garderPdt: 'deposerFds',
-  rattacherFiche: 'valider', rattacherQuestion: 'valider'
+  rattacherFiche: 'valider', rattacherQuestion: 'valider',
+  // version 19 : numéros de version tapés à la main ; tableau qui remplace tout ; numéros de séquence corrigés
+  noterVersions: 'infosProjet', ecritDansApp: 'valider', remplacerDepouillement: 'valider', renumeroter: 'valider'
 };
 /** Actions qui écrivent : une demande renvoyée avec la même clé (réponse perdue en route) n'est faite qu'une fois, voir uneFois_. */
 var ECRITURES = ['ajouterPersonne', 'modifierPersonne', 'retirerPersonne', 'accepterAcces', 'refuserAcces', 'proposer', 'proposerLot',
   'retirerProposition', 'commenterProposition', 'decider', 'deciderLot', 'annuler', 'poserQuestion', 'repondreQuestion', 'ficheDecor', 'remarque',
   'modifierInfos', 'mesEmails', 'deposerFds', 'deposerPdt', 'appliquerPdt', 'garderPdt', 'importer', 'envoyerTableau', 'importerTableau',
-  'annulerImport', 'rattacherFiche', 'rattacherQuestion'];
+  'annulerImport', 'rattacherFiche', 'rattacherQuestion', 'noterVersions', 'remplacerDepouillement', 'renumeroter'];
 var DOSSIER_SCENARIOS = 'SCENARIOS';
 var DOSSIER_CACHE = 'CACHE';
 var DOSSIER_VERSIONS = 'VERSIONS';
@@ -122,7 +129,7 @@ function doPost(e) {
     rep = traiter_(corps);
   } catch (err) {
     // une phrase claire pour la personne ; le détail technique part dans le diagnostic de l'app
-    rep = err && err.code ? refus_(err.code, err.message)
+    rep = err && err.code ? refus_(err.code, err.message, err.plus)
       : refus_('ERREUR', 'Le script Google s’est arrêté sur une erreur. Réessaie dans un instant.', { detail: String(err && err.message || err) });
   }
   rep.version = VERSION;
@@ -137,7 +144,7 @@ function doPost(e) {
 var MEMO_ = {};
 function depChange_() { delete MEMO_.dep; }
 
-function erreur_(code, message) { var e = new Error(message); e.code = code; return e; }
+function erreur_(code, message, plus) { var e = new Error(message); e.code = code; e.plus = plus; return e; }
 /**
  * Une seule écriture à la fois : attend son tour, sinon s'arrête avec une phrase claire. Rien n'a été écrit quand ce message s'affiche.
  */
@@ -253,6 +260,7 @@ function executer_(base, corps, role) {
     case 'garderPdt': return garderPdt_(base, corps);
     case 'rattacherFiche': return rattacherFiche_(base, corps);
     case 'rattacherQuestion': return rattacherQuestion_(base, corps);
+    case 'noterVersions': return noterVersions_(base, corps);
     case 'mesEmails': return mesEmails_(base, corps);
     case 'importer': return importer_(base, corps);
     case 'deciderLot': return deciderLot_(base, corps);
@@ -266,6 +274,9 @@ function executer_(base, corps, role) {
     case 'correspondances': return extend_(base, { correspondances: correspondances_() });
     case 'importerTableau': return importerTableau_(base, corps);
     case 'annulerImport': return annulerImport_(base, corps);
+    case 'ecritDansApp': return extend_(base, ecritDansApp_(corps));
+    case 'remplacerDepouillement': return remplacerDepouillement_(base, corps);
+    case 'renumeroter': return renumeroter_(base, corps);
   }
   return { ok: false, code: 'ACTION_INCONNUE', message: 'Action inconnue : ' + corps.action };
 }
@@ -483,6 +494,8 @@ var STATUTS = { attente: 'en attente', validee: 'validée', corrigee: 'validée 
 var ACTIONS_CELLULE = ['réponse à une question', 'modification directe', 'proposition validée', 'proposition validée avec correction', 'import'];
 /** Version 18 : ligne du JOURNAL qui annonce un import (écrite avant lui, tenue à jour jusqu'à sa fin). Ce n'est pas une écriture à annuler. */
 var ACTION_IMPORT = 'import d’un tableau';
+/** Version 19 : un tableau a pris la place de tout le dépouillement ; des séquences ont changé de numéro. Une seule ligne du JOURNAL pour chacun. */
+var ACTION_REMPLACE = 'dépouillement remplacé', ACTION_NUMEROS = 'séquences renumérotées';
 /** Jalon 4b : écritures directes annulables hors du dépouillement (fiches décors, réponses, questions posées). */
 var ACTIONS_REPONSE = ['réponse à une question', 'réponse validée', 'réponse validée avec correction'];
 
@@ -680,6 +693,11 @@ function ligneTexte_(g, h, n) {
   var o = {};
   g.v[h].forEach(function (nom, i) { if (norm_(nom)) o[norm_(nom).replace(/\s+/g, ' ')] = norm_(g.v[n - 1][i]); });
   return o;
+}
+/** Mêmes textes dans les deux lignes ({nom de colonne: texte}) ? Une colonne vide qui n'existe que dans l'une ne compte pas (créée ou retirée depuis). */
+function memeContenu_(a, b) {
+  b = b || {};
+  return Object.keys(extend_(extend_({}, a), b)).every(function (k) { return norm_(a[k]) === norm_(b[k]); });
 }
 function resumeLigne_(o) {
   return Object.keys(o).filter(function (k) { return o[k]; }).map(function (k) { return k + ' : ' + o[k]; }).join('\n');
@@ -1008,14 +1026,14 @@ function etatActuel_(p) {
     if (p.type === 'ajout de séquence') {
       var deja = existeSeq_(g.v, h, cs.i, p.seq);
       if (deja) { p.conflit = dejaLa_(p.seq, deja); return; }
-      var ap = p.donnees.apres || p.donnees.apresLigne ? ligneSeq_(g.v, h, cs.i, p.donnees.apres, p.donnees.apresLigne) : { n: h + 1 };
+      var ap = placeProposee_(g, h, cs.i, p.donnees, p.seq);
       if (ap.err) p.conflit = ap.err;
     } else {
       var l = ligneSeq_(g.v, h, cs.i, p.seq, p.ligne);
       if (l.err) { p.conflit = l.err; return; }
       var now = ligneTexte_(g, h, l.n);
       p.actuel = resumeLigne_(now);
-      if (JSON.stringify(now) !== JSON.stringify(p.donnees.contenu || {})) p.conflit = 'La ligne a changé depuis la proposition.';
+      if (!memeContenu_(now, p.donnees.contenu)) p.conflit = 'La ligne a changé depuis la proposition.';
     }
   }
 }
@@ -1153,7 +1171,7 @@ function deciderLigne_(base, corps, t, p, decide) {
     if (!nouv) return refus_('INVALIDE', 'Le numéro de la nouvelle séquence est vide.');
     var deja = existeSeq_(g.v, h, cs.i, nouv);
     if (deja) return refus_('CONFLIT', dejaLa_(nouv, deja) + ' Rien n’a été écrit.');
-    var ap = p.donnees.apres || p.donnees.apresLigne ? ligneSeq_(g.v, h, cs.i, p.donnees.apres, p.donnees.apresLigne) : { n: h + 1 };
+    var ap = placeProposee_(g, h, cs.i, p.donnees, nouv);
     if (ap.err) return refus_('CONFLIT', ap.err + ' Rien n’a été écrit.');
     ecrit = resumeLigne_(vals);
     if (ecrit !== p.texte) statut = STATUTS.corrigee;
@@ -1162,7 +1180,7 @@ function deciderLigne_(base, corps, t, p, decide) {
     var l = ligneSeq_(g.v, h, cs.i, p.seq, p.ligne);
     if (l.err) return refus_('CONFLIT', l.err + ' Rien n’a été supprimé.');
     var now = ligneTexte_(g, h, l.n);
-    if (JSON.stringify(now) !== JSON.stringify(p.donnees.contenu || {}) && !corps.force) {
+    if (!memeContenu_(now, p.donnees.contenu) && !corps.force) {
       return refus_('CONFLIT', 'La ligne a changé dans le dépouillement depuis la proposition. Rien n’a été supprimé.', { actuel: resumeLigne_(now), avant: p.avant });
     }
     supprimerSequence_(base, g, h, cs.i, l.n, now, p.seq, p.id, '');
@@ -1215,6 +1233,8 @@ function retirerProposition_(base, corps) {
  */
 function annulable_(onglet, action, dn) {
   dn = dn || {};
+  if (dn.tapee) return true;   // numéro de version tapé
+  if (action === ACTION_NUMEROS) return true;
   if (onglet === ONGLETS.dep) return ACTIONS_CELLULE.indexOf(action) >= 0 || action === 'séquence ajoutée' || (action === 'séquence supprimée' && !!(dn.cols || dn.ligne));
   if (onglet === ONGLETS.params) return action === 'informations du projet' && (dn.titre || dn.avant !== undefined);
   if (onglet === ONGLETS.decors) return action === 'fiche décor' || action === 'fiche rattachée';
@@ -1238,9 +1258,12 @@ function entree_(j, k, annulees) {
   var donnees = donnees_(a[x.DONNEES]);
   var e = { n: k + 1, id: norm_(a[x.ID]), date: d instanceof Date ? d.toISOString() : norm_(a[x.DATE]), email: norm_(a[x.EMAIL]).toLowerCase(), action: action,
     onglet: norm_(a[x.ONGLET]), ligne: norm_(a[x.LIGNE]), colonne: norm_(a[x.COLONNE]), avant: norm_(a[x.AVANT]), apres: norm_(a[x.APRES]),
-    soumission: norm_(a[x.SOUMISSION]), propose: norm_(a[x['TEXTE PROPOSE']]), seq: norm_(a[x.SEQUENCE]), donnees: donnees, import: norm_(a[x.IMPORT]) };
+    soumission: norm_(a[x.SOUMISSION]), propose: norm_(a[x['TEXTE PROPOSE']]), seq: numeroActuel_(j, k, norm_(a[x.SEQUENCE])), donnees: donnees, import: norm_(a[x.IMPORT]) };
+  if (e.seq !== norm_(a[x.SEQUENCE])) e.seqAlors = norm_(a[x.SEQUENCE]);   // version 19 : la séquence a changé de numéro depuis
+  if (action === 'question rattachée') { e.avant = numeroActuel_(j, k, e.avant); e.apres = numeroActuel_(j, k, e.apres); }
+  if (donnees.dessus && !Array.isArray(donnees.dessus)) donnees.dessus = numeroActuel_(j, k, donnees.dessus);
   e.annulePar = annulees[marque_(e)] || '';
-  e.annulable = annulable_(e.onglet, action, donnees) && !e.annulePar;
+  e.annulable = annulable_(e.onglet, action, donnees) && !e.annulePar && !(e.onglet === ONGLETS.dep && estRetiree_(e.seq));
   return e;
 }
 /**
@@ -1250,7 +1273,7 @@ function entree_(j, k, annulees) {
 function lireJournal_(corps) {
   var j = table_(ONGLETS.journal, JOURNAL_COLS), annulees = annulations_(j), out = [];
   var debut = Number(corps && corps.avantLigne) || 0, k = (debut > 1 ? Math.min(debut - 1, j.aff.length) : j.aff.length) - 1;
-  for (; k >= 1 && out.length < PAGE_JOURNAL; k--) { var e = entree_(j, k, annulees); if (e) out.push(e); }
+  for (; k >= 1 && out.length < PAGE_JOURNAL; k--) { var e = entree_(j, k, annulees); if (e) out.push(e); if (e && changeNumeros_(e)) delete e.donnees; }
   return { journal: out, plusAncien: k >= 1, imports: importsDuJournal_(j, annulees) };
 }
 /** Toutes les écritures faites depuis une date (récap), les plus récentes d'abord. */
@@ -1263,19 +1286,39 @@ function journalDepuis_(t) {
   return out;
 }
 /**
+ * Parties du JOURNAL effacées par un tableau qui a tout remplacé (version 19) : [{de, a}], index de lignes, bornes non comprises. Tout ce qui
+ * est avant lui (de = 0) ; s'il a été annulé, ce qui a été écrit entre lui et son annulation.
+ */
+function effacees_(j) {
+  var x = j.idx, out = [], par = {};
+  for (var k = 1; k < j.aff.length; k++) {
+    var action = norm_(j.aff[k][x.ACTION]), z = action === 'annulation' ? par[norm_(j.aff[k][x.SOUMISSION])] : null;
+    if (action === ACTION_REMPLACE) out.push(par[norm_(j.aff[k][x.ID])] = { de: 0, a: k });
+    else if (z) { z.de = z.a; z.a = k; }
+  }
+  return out;
+}
+/**
  * Tous les imports du JOURNAL, le plus récent d'abord : {id, date, email, fichier, membre, n (écritures dans le dépouillement), annulees, etat}.
  * etat : « en cours », « incomplet » (coupé en route ou arrêté faute de temps : il s'annule comme les autres), « annulé », « terminé ».
+ * Version 19 : remplace = {avant, lignes} pour un tableau qui a tout remplacé. Les imports qu'il a recouverts sont « remplacé » : ils ne
+ * s'annulent plus un par un, c'est lui qu'il faut annuler ; de même pour ceux écrits après lui, s'il a été annulé.
  */
 function importsDuJournal_(j, annulees) {
-  var x = j.idx, par = {}, out = [];
+  var x = j.idx, par = {}, out = [], effacees = effacees_(j);
   for (var k = 1; k < j.aff.length; k++) {
     var a = j.aff[k], id = norm_(a[x.IMPORT]), action = norm_(a[x.ACTION]);
     if (!id || action === 'annulation') continue;
     var g = par[id], dn = null;
     if (!g) {
       var d = j.val[k][x.DATE];
-      g = par[id] = { id: id, date: d instanceof Date ? d.toISOString() : norm_(a[x.DATE]), email: norm_(a[x.EMAIL]).toLowerCase(), fichier: '', membre: '', n: 0, annulees: 0, colonnes: [], etat: 'terminé' };
+      g = par[id] = { k: k, id: id, date: d instanceof Date ? d.toISOString() : norm_(a[x.DATE]), email: norm_(a[x.EMAIL]).toLowerCase(), fichier: '', membre: '', n: 0, annulees: 0, colonnes: [], etat: 'terminé' };
       out.push(g);
+    }
+    if (action === ACTION_REMPLACE) {
+      dn = donnees_(a[x.DONNEES]);
+      extend_(g, { fichier: dn.fichier || '', membre: dn.membre || '', etat: dn.etat || g.etat, n: 1, annulees: annulees[norm_(a[x.ID])] ? 1 : 0, colonnes: dn.colonnes || [], remplace: { avant: dn.avant, lignes: dn.lignes } });
+      continue;
     }
     if (action === ACTION_IMPORT || !g.fichier) {
       dn = donnees_(a[x.DONNEES]);
@@ -1290,6 +1333,8 @@ function importsDuJournal_(j, annulees) {
   out.forEach(function (g) {
     if (g.etat === 'en cours' && Date.now() - new Date(g.date).getTime() > DUREE_EN_COURS * 1000) g.etat = 'incomplet';
     if (g.n && g.annulees === g.n) g.etat = 'annulé';
+    else if (effacees.some(function (z) { return g.k > z.de && g.k < z.a; })) g.etat = 'remplacé';
+    delete g.k;
   });
   return out.filter(function (g) { return g.n || g.etat === 'en cours'; }).reverse();
 }
@@ -1319,10 +1364,12 @@ function annuler_(base, corps) {
     if (!e) return refus_('INTROUVABLE', 'Ligne du journal introuvable.');
     if (e.annulePar) return refus_('DEJA_DECIDE', 'Déjà annulé par ' + e.annulePar + '.');
     if (!e.annulable) return refus_('INVALIDE', 'Cette écriture ne s’annule pas depuis le journal.');
-    var r = e.onglet === ONGLETS.decors ? annulerFiche_(base, e, corps.force)
+    var r = e.donnees.tapee ? annulerVersion_(base, e, corps.force)
+      : e.onglet === ONGLETS.decors ? annulerFiche_(base, e, corps.force)
       : e.onglet === ONGLETS.questions ? annulerQuestion_(base, e, corps.force)
       : e.onglet === ONGLETS.params ? annulerInfo_(base, e, corps.force)
       : e.onglet === ONGLETS.pdt ? annulerPdt_(base, e, corps.force)
+      : e.action === ACTION_NUMEROS ? annulerNumeros_(base, e, corps)
       : e.action === 'séquence ajoutée' ? annulerAjout_(base, e, corps)
       : e.action === 'séquence supprimée' ? annulerSuppression_(base, e, corps) : annulerCellule_(base, e, corps);
     if (!r.ok) return r;
@@ -1979,13 +2026,15 @@ function appliquerPdt_(base, corps) {
       var d = dossierVersions_(true);
       garde = d ? d.createFile('pdt-' + avant.version.replace(/[^\w.-]+/g, '_') + '-' + Utilities.formatDate(new Date(), fuseau_(), 'yyyy-MM-dd-HHmmss') + '.json', JSON.stringify(avant), 'application/json').getId() : '';
     }
-    ecrireJournal_({ EMAIL: base.email, ACTION: 'PDT appliqué', ONGLET: ONGLETS.pdt, COLONNE: '(PDT entier)', AVANT: avant ? 'V' + avant.version + ' · ' + avant.fichier : '',
-                     APRES: 'V' + version + ' · ' + s.fichier.getName(), DONNEES: JSON.stringify({ avant: garde, cle: corps.id + '-' + corps.maj }) });
+    ecrireJournal_({ EMAIL: base.email, ACTION: 'PDT appliqué', ONGLET: ONGLETS.pdt, COLONNE: '(PDT entier)', AVANT: nomPdt_(avant),
+                     APRES: nomPdt_({ version: version, fichier: s.fichier.getName() }), DONNEES: JSON.stringify({ avant: garde, cle: corps.id + '-' + corps.maj }) });
     ecrirePdt_({ version: version, fichier: s.fichier.getName(), cle: corps.id + '-' + corps.maj, lignes: lignes });
     SpreadsheetApp.flush();
   } finally { verrou.releaseLock(); }
   return extend_(base, { fait: 'applique', pdt: pdtEnPlace_() });
 }
+/** « V3.1 · PDT 3.1.pdf » pour l'historique ; un numéro qui n'est pas un chiffre (« bleue ») reste tel quel. */
+function nomPdt_(p) { return p ? (/^\d/.test(p.version) ? 'V' : '') + p.version + ' · ' + p.fichier : ''; }
 /** Écrit l'onglet PDT en entier (null = vide) : les nouvelles lignes d'abord, puis ce qui dépasse est effacé. */
 function ecrirePdt_(p) {
   var t = tete_(ONGLETS.pdt, PDT_COLS), f = t.f, n = Math.max(f.getLastRow() - 1, 0), lignes = p ? p.lignes : [];
@@ -2003,14 +2052,87 @@ function ecrirePdt_(p) {
 /** Remet le PDT d'avant (gardé dans VERSIONS), si aucun autre n'a été appliqué depuis. */
 function annulerPdt_(base, e, force) {
   var actuel = pdtEnPlace_(), avant = null;
-  if (actuel && actuel.cle !== e.donnees.cle && !force) return refus_('CONFLIT', 'Un autre PDT a été appliqué depuis. Rien n’a été annulé.', { actuel: 'V' + actuel.version + ' · ' + actuel.fichier });
+  if (actuel && actuel.cle !== e.donnees.cle && !force) return refus_('CONFLIT', 'Un autre PDT a été appliqué depuis. Rien n’a été annulé.', { actuel: nomPdt_(actuel) });
   if (e.donnees.avant) {
     try { avant = JSON.parse(DriveApp.getFileById(e.donnees.avant).getBlob().getDataAsString('UTF-8')); }
     catch (err) { return refus_('INTROUVABLE', 'Le PDT d’avant n’est plus dans le dossier VERSIONS.'); }
   }
   ecrirePdt_(avant);
-  ecrireJournal_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: ONGLETS.pdt, COLONNE: '(PDT entier)', AVANT: actuel ? 'V' + actuel.version + ' · ' + actuel.fichier : '', APRES: e.avant, SOUMISSION: marque_(e) });
+  ecrireJournal_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: ONGLETS.pdt, COLONNE: '(PDT entier)', AVANT: nomPdt_(actuel), APRES: e.avant, SOUMISSION: marque_(e) });
   return { ok: true, extra: { pdt: pdtEnPlace_() } };
+}
+
+/* ---------- version 19 : numéros de version tapés par un administrateur (encadrés en haut de l'app) ---------- */
+
+/**
+ * Le numéro d'un scénario ou d'un PDT est lu dans le nom du fichier. S'il n'y est pas, ou s'il est faux, un administrateur le tape.
+ *   - scénario : propriété du script VERSIONS_SCENARIOS, {clé du PDF (identifiant-date) : numéro}. Un PDF remplacé change de clé : le
+ *     numéro tapé pour l'ancien ne lui est jamais donné ;
+ *   - PDT : colonne VERSION de l'onglet PDT ;
+ *   - dépouillement : PARAMETRES › VERSION DEPOUILLEMENT.
+ */
+var VERSIONS_DE = { scenario: 'version du scénario', pdt: 'version du PDT', dep: 'version du dépouillement' };
+function versionsTapees_() {
+  try { return JSON.parse(PropertiesService.getScriptProperties().getProperty('VERSIONS_SCENARIOS') || '{}'); } catch (e) { return {}; }
+}
+function clesScenarios_() { return listerScenarios_(SpreadsheetApp.getActiveSpreadsheet()).fichiers.map(function (f) { return f.id + '-' + f.maj; }); }
+/** Numéro écrit pour ce document, {quoi, cle} ; null si ce fichier n'est plus celui en place. */
+function versionEcrite_(x) {
+  if (x.quoi === 'dep') return parametre_(PARAM_VERSION);
+  if (x.quoi === 'scenario') return clesScenarios_().indexOf(x.cle) < 0 ? null : versionsTapees_()[x.cle] || '';
+  var p = pdtEnPlace_();
+  return p && p.cle === x.cle ? p.version : null;
+}
+function ecrireVersion_(x, version) {
+  if (x.quoi === 'dep') return ecrireParametre_(PARAM_VERSION, version);
+  if (x.quoi === 'scenario') {
+    var avant = versionsTapees_(), garde = {};
+    clesScenarios_().forEach(function (c) { var v = c === x.cle ? version : avant[c]; if (v) garde[c] = v; });
+    PropertiesService.getScriptProperties().setProperty('VERSIONS_SCENARIOS', JSON.stringify(garde));
+    return;
+  }
+  var t = tete_(ONGLETS.pdt, PDT_COLS), n = t.f.getLastRow() - 1, col = [];
+  for (var i = 0; i < n; i++) col.push([brut_(version)]);
+  if (n > 0) t.f.getRange(2, t.idx.VERSION + 1, n, 1).setValues(col);
+  delete MEMO_['t:' + ONGLETS.pdt];
+}
+/** Ce que l'app affiche de nouveau après l'écriture de ces numéros. */
+function versionsPourApp_(L) {
+  var a = function (quoi) { return L.some(function (x) { return x.quoi === quoi; }); }, r = { versions: versionsTapees_() };
+  if (a('pdt')) r.pdt = pdtEnPlace_();
+  if (a('dep')) r.parametres = lireOnglet_(ONGLETS.params, false).valeurs;
+  return r;
+}
+/** corps : {versions: [{quoi: 'scenario' | 'pdt' | 'dep', cle, nom, version}]} ; version vide = le numéro tapé est retiré. */
+function noterVersions_(base, corps) {
+  var L = (Array.isArray(corps.versions) ? corps.versions : []).slice(0, 60).map(function (x) {
+    x = x || {};
+    return { quoi: String(x.quoi || ''), cle: String(x.cle || ''), nom: norm_(x.nom).slice(0, 150), version: texteSaisi_(x.version).replace(/\s+/g, ' ').trim().slice(0, 20) };
+  });
+  if (!L.length || L.some(function (x) { return !VERSIONS_DE[x.quoi]; })) return refus_('INVALIDE', 'Document inconnu.');
+  if (L.some(function (x) { return x.quoi === 'pdt' && !x.version; })) return refus_('INVALIDE', 'Indique la version de ce PDT (exemple : 3.1).');
+  var verrou = verrou_(20000);
+  try {
+    var avant = L.map(versionEcrite_);
+    if (avant.indexOf(null) >= 0) return refus_('INTROUVABLE', 'Un de ces fichiers a été remplacé entre-temps. Rafraîchis l’app, puis tape le numéro du nouveau.');
+    L.forEach(function (x, i) {
+      if (x.version === avant[i]) return;
+      ecrireJournal_({ EMAIL: base.email, ACTION: VERSIONS_DE[x.quoi], ONGLET: x.quoi === 'dep' ? ONGLETS.params : x.quoi === 'pdt' ? ONGLETS.pdt : DOSSIER_SCENARIOS,
+                       COLONNE: x.quoi === 'dep' ? PARAM_VERSION : x.quoi === 'pdt' ? 'VERSION' : x.nom || '(PDF)', AVANT: avant[i], APRES: x.version, DONNEES: JSON.stringify({ tapee: x.quoi, cle: x.cle }) });
+      ecrireVersion_(x, x.version);
+    });
+    SpreadsheetApp.flush();
+  } finally { verrou.releaseLock(); }
+  return extend_(base, extend_({ fait: 'ecrit' }, versionsPourApp_(L)));
+}
+/** Le numéro d'avant revient, si le même fichier est toujours en place. */
+function annulerVersion_(base, e, force) {
+  var x = { quoi: e.donnees.tapee, cle: e.donnees.cle || '' }, actuel = versionEcrite_(x);
+  if (actuel === null) return refus_('INTROUVABLE', 'Ce fichier a été remplacé depuis : son numéro ne s’affiche plus. Rien n’a été annulé.');
+  if (actuel !== e.apres && actuel !== e.avant && !force) return refus_('CONFLIT', 'Le numéro a encore changé depuis. Rien n’a été annulé.', { actuel: actuel });
+  ecrireVersion_(x, e.avant);
+  ecrireJournal_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: e.onglet, COLONNE: e.colonne, AVANT: actuel, APRES: e.avant, SOUMISSION: marque_(e) });
+  return { ok: true, extra: versionsPourApp_([x]) };
 }
 
 /* ---------- photos du dépouillement (dossier VERSIONS à côté du Sheet) ---------- */
@@ -2052,19 +2174,22 @@ function prendrePhoto_(toujours) {
   if (!toujours && derniere && derniere.empreinte === emp) return { prise: false, raison: 'inchangé depuis le ' + derniere.date };
   var d = dossierVersions_(true);
   var nom = 'depouillement-' + Utilities.formatDate(new Date(), fuseau_(), 'yyyy-MM-dd-HHmm') + '-' + emp + '.json';
-  d.createFile(nom, JSON.stringify({ date: new Date().toISOString(), sheet: SpreadsheetApp.getActiveSpreadsheet().getName(), dep: dep }), 'application/json');
+  var f = d.createFile(nom, JSON.stringify({ date: new Date().toISOString(), sheet: SpreadsheetApp.getActiveSpreadsheet().getName(), dep: dep }), 'application/json');
   CacheService.getScriptCache().remove('liste_photos');
-  return { prise: true, nom: nom };
+  return { prise: true, nom: nom, id: f.getId() };
 }
-function lirePhoto_(id) {
-  var d = dossierVersions_(false);
-  if (!d || !id) return refus_('INTROUVABLE', 'Photo introuvable.');
-  var f;
-  try { f = DriveApp.getFileById(String(id)); } catch (e) { return refus_('INTROUVABLE', 'Photo introuvable.'); }
+/** Texte d'un fichier du dossier VERSIONS (et seulement de ce dossier) dont le nom va avec le motif ; '' s'il n'y est plus. */
+function texteVersions_(id, motif) {
+  var d = dossierVersions_(false), f;
+  if (!d || !id) return '';
+  try { f = DriveApp.getFileById(String(id)); } catch (e) { return ''; }
   var p = f.getParents(), dedans = false;
   while (p.hasNext()) if (p.next().getId() === d.getId()) dedans = true;
-  if (!dedans || f.isTrashed() || !/^depouillement-.+\.json$/.test(f.getName())) return refus_('INTROUVABLE', 'Photo introuvable.');
-  return { id: id, json: f.getBlob().getDataAsString('UTF-8') };
+  return dedans && !f.isTrashed() && motif.test(f.getName()) ? f.getBlob().getDataAsString('UTF-8') : '';
+}
+function lirePhoto_(id) {
+  var t = texteVersions_(id, /^depouillement-.+\.json$/);
+  return t ? { id: id, json: t } : refus_('INTROUVABLE', 'Photo introuvable.');
 }
 
 /* ---------- automatismes (déclencheurs quotidiens) ---------- */
@@ -2344,6 +2469,8 @@ function decrire_(e, p) {
     case 'import': r = { titre: 'Import de fichier', phrase: nom + ' vient de réimporter un fichier Excel : ' + e.n + ' changement' + (e.n > 1 ? 's' : '') + ' à valider.', details: motif, liens: lProp }; break;
     case 'tableau': r = { titre: 'Tableau à importer', phrase: nom + ' vient d’envoyer son tableau « ' + e.texte + ' » : relie ses colonnes et choisis quoi importer.', details: [], liens: lProp }; break;
     case 'importTableau': r = { titre: 'Tableau importé', phrase: nom + ' vient d’importer le tableau « ' + e.texte + ' »' + (e.membre && e.membre !== e.auteur ? ' (de ' + nomDe_(e.membre) + ')' : '') + ' : ' + e.n + ' écriture' + (e.n > 1 ? 's' : '') + ' dans le dépouillement.', details: [], liens: [] }; break;
+    case 'remplacement': r = { titre: 'Dépouillement remplacé', phrase: nom + ' vient de remplacer tout le dépouillement par le tableau « ' + e.texte + ' » : ' + e.apres + ' (avant : ' + e.avant + ').', details: [], liens: [] }; break;
+    case 'numeros': r = { titre: 'Séquences renumérotées', phrase: nom + ' vient de changer le numéro de ' + e.n + ' séquence' + (e.n > 1 ? 's' : '') + '. Leurs questions et leurs textes ont suivi.', details: ['Ancien → nouveau : ' + e.texte], liens: [] }; break;
     case 'lot': r = { titre: { validee: 'Propositions validées', refusee: 'Propositions refusées', modification: 'Modifications' }[e.quoi] || 'Propositions à valider',
       phrase: nom + ' vient de ' + ({ validee: 'valider ', refusee: 'refuser ', modification: 'modifier ' }[e.quoi] || 'proposer ') + e.n + ' cases'
         + (e.quoi === 'validee' || e.quoi === 'refusee' ? (pourMoi ? ' que tu as proposées' : ' proposées par ' + nomDe_(e.auteurProp)) : '') + '.',
@@ -2372,7 +2499,7 @@ function recapQuotidien(heureForcee) {
   var attente = props.filter(function (p) { return p.statut === STATUTS.attente; });
   var depuis = Date.now() - 24 * 3600 * 1000;
   var jr = journalDepuis_(depuis);
-  var ECRIT = ['modification directe', 'proposition validée', 'proposition validée avec correction', 'séquence ajoutée', 'séquence supprimée', 'annulation', 'import'];
+  var ECRIT = ['modification directe', 'proposition validée', 'proposition validée avec correction', 'séquence ajoutée', 'séquence supprimée', 'annulation', 'import', ACTION_REMPLACE, ACTION_NUMEROS];
   var validees = jr.filter(function (e) { return e.onglet === ONGLETS.dep && ECRIT.indexOf(e.action) >= 0; }).reverse();
   var nouvellesQ = jr.filter(function (e) { return e.action === 'question posée'; }).length;
   var ouvertes = [], x = {};
@@ -2390,8 +2517,7 @@ function recapQuotidien(heureForcee) {
       return '- Séq. ' + q.seq + ' · ' + (q.type === 'cellule' ? q.colonne : q.type) + ' · proposé par ' + nomDe_(q.email);
     })));
     if (validees.length) l = l.concat(['', 'Modifications validées (' + validees.length + ') :'], liste6_(validees.map(function (e) {
-      var col = e.colonne && e.colonne.charAt(0) !== '(' ? e.colonne : e.action;
-      return '- Séq. ' + e.seq + ' · ' + col + ' · ' + nomDe_(auteurDe[e.soumission] || e.email);
+      return '- ' + (e.seq ? 'Séq. ' + e.seq + ' · ' : '') + quoiDe_(e) + ' · ' + nomDe_(auteurDe[e.soumission] || e.email);
     })));
     if (ouvertes.length) l = l.concat(['', 'Questions ouvertes (' + ouvertes.length + ') :'], liste6_(ouvertes.map(function (a) {
       var pour = norm_(a[x.POUR]);
@@ -2731,7 +2857,8 @@ function tableauImport_(base, corps) {
 }
 /**
  * Import par un administrateur (son propre fichier, ou le tableau d'un contributeur : soumission = id de la proposition).
- * corps : {fichier, membre, soumission, seqColonne, correspondance: [{fichier, colonne}], colonnesCreees: [titres à créer],
+ * corps : {fichier, membre, soumission, seqColonne, correspondance: [{fichier, colonne}] (sans elle, celle du membre reste comme avant :
+ *   le tableau a été téléchargé depuis l'app), colonnesCreees: [titres à créer],
  *   version (du dépouillement après cet import, facultatif),
  *   changements: [{type: 'cellule', seq, colonne, avant, texte}, {type: 'ajout', seq, apres, valeurs: {colonne: texte}}]}
  * Chaque cellule est réécrite seulement si elle contient toujours le texte vu dans l'aperçu (sinon : conflit, rien n'est écrit pour elle).
@@ -2749,19 +2876,11 @@ function importerTableau_(base, corps) {
   var fichier = norm_(corps.fichier).slice(0, 150), debut = Date.now(), plan, id = '', ecrits = 0, ajoutees = 0, creees = [], restees = 0;
   var verrou = verrou_(28000);
   try {
-    var soum = null;
-    if (corps.soumission) {
-      soum = trouverProposition_(corps.soumission);
-      if (!soum || soum.p.type !== TYPE_TABLEAU) return refus_('INTROUVABLE', 'Tableau introuvable.');
-      if (soum.p.statut !== STATUTS.attente) return refus_('DEJA_DECIDE', 'Ce tableau est déjà ' + soum.p.statut + '.');
-    }
-    var g = grilleDep_();
-    if (!g) return refus_('CONFLIT', 'Onglet DEPOUILLEMENT introuvable.');
-    var h = enTete_(g.v, [sc]);
-    if (h < 0) return refus_('CONFLIT', 'Colonne « ' + sc + ' » introuvable dans le dépouillement.');
-    var cs = colonne_(g.v, h, sc); if (cs.err) return refus_('CONFLIT', cs.err);
-    memoriserCorrespondance_(base, membre, corps.correspondance || []);
-    plan = preparerImport_(g, h, cs.i, sc, corps);
+    var soum = tableauAttendu_(corps.soumission); if (soum && soum.refus) return soum.refus;
+    var d = lignesDep_(sc); if (d.refus) return d.refus;
+    var g = d.g, h = d.h;
+    if (corps.correspondance) memoriserCorrespondance_(base, membre, corps.correspondance);
+    plan = preparerImport_(g, h, d.iSeq, sc, corps);
     id = idImport_();
     var total = plan.colonnes.length + plan.ajouts.length + plan.cases.length, soumId = soum ? soum.p.id : '';
     var commun = function (o) { return extend_({ EMAIL: base.email, ONGLET: ONGLETS.dep, SOUMISSION: soumId, IMPORT: id }, o); };
@@ -2826,6 +2945,20 @@ function importerTableau_(base, corps) {
   if (ecrits) evenement_({ type: 'importTableau', auteur: base.email, cible: EMAIL_RE.test(membre) ? membre : '', n: ecrits, texte: fichier, membre: membre });
   return extend_(base, { fait: 'importe', import: id, ecrits: ecrits, ajoutees: ajoutees, colonnes: creees, restees: restees, conflits: plan.conflits, attente: enAttente_(base) });
 }
+/** La proposition « tableau à importer » que cet import traite ; null s'il n'y en a pas, {refus} si elle n'est plus à traiter. */
+function tableauAttendu_(id) {
+  if (!id) return null;
+  var t = trouverProposition_(id);
+  if (!t || t.p.type !== TYPE_TABLEAU) return { refus: refus_('INTROUVABLE', 'Tableau introuvable.') };
+  return t.p.statut === STATUTS.attente ? t : { refus: refus_('DEJA_DECIDE', 'Ce tableau est déjà ' + t.p.statut + '.') };
+}
+/** Le dépouillement prêt à être refait : {g, v (grille), f (onglet), h (ligne des titres), iSeq}, ou {refus}. */
+function lignesDep_(sc) {
+  var g = grilleDep_();
+  if (!g) return { refus: refus_('CONFLIT', 'Onglet DEPOUILLEMENT introuvable.') };
+  var h = enTete_(g.v, [sc]), cs = h < 0 ? { err: 'Colonne « ' + sc + ' » introuvable dans le dépouillement.' } : colonne_(g.v, h, sc);
+  return cs.err ? { refus: refus_('CONFLIT', cs.err) } : { g: g, v: g.v, f: g.f, h: h, iSeq: cs.i };
+}
 /** Ce tableau a-t-il déjà été importé en partie (import coupé, puis relancé) ? */
 function importDeja_(soumId) {
   var j = table_(ONGLETS.journal, JOURNAL_COLS), annulees = annulations_(j);
@@ -2841,15 +2974,7 @@ function importDeja_(soumId) {
  * regroupées en suites de lignes, cases à écrire à leur place finale, et ce qui ne se fera pas (conflits).
  */
 function preparerImport_(g, h, iSeq, sc, corps) {
-  var ch = corps.changements || [], tete = g.v[h], conflits = [], colonnes = [], ajouts = [], cases = [], lignesAvant = g.v.length, date = false;
-  (corps.colonnesCreees || []).slice(0, MAX_IMPORT_COLONNES).forEach(function (t) {
-    var titre = norm_(t).slice(0, 300), nom = titre_(titre);
-    if (!nom || plier_(nom) === plier_(sc)) return;
-    if (estTournage_(nom)) { conflits.push('Colonne « ' + nom + ' » pas créée : la date de tournage vient des FDS et du PDT.'); return; }
-    if (tete.some(function (x) { return plier_(x) === plier_(nom); })) return;   // créée entre-temps : c'est elle qui reçoit les textes
-    colonnes.push({ nom: nom, titre: titre, i: tete.length });
-    g.v.forEach(function (l, r) { l.push(r === h ? titre : ''); });
-  });
+  var ch = corps.changements || [], tete = g.v[h], conflits = [], colonnes = prevoirColonnes_(g.v, h, sc, corps.colonnesCreees, conflits), ajouts = [], cases = [], lignesAvant = g.v.length, date = false;
   var largeur = Math.max(tete.length, 1), colonneDe = {};
   var indexCol = function (nom) { if (!(nom in colonneDe)) colonneDe[nom] = colonne_(g.v, h, nom); return colonneDe[nom]; };
   // 1. séquences ajoutées : sous celle que l'app indique (« apres »), sinon à leur place d'après leur numéro
@@ -2901,13 +3026,26 @@ function preparerImport_(g, h, iSeq, sc, corps) {
   });
   return { colonnes: colonnes, ajouts: ajouts, blocs: blocs, cases: cases, conflits: conflits, largeur: largeur, lignesAvant: lignesAvant };
 }
+/** Colonnes à créer à la fin du dépouillement, ajoutées à la grille gardée en mémoire (creerColonnes_ les écrit dans le Sheet). */
+function prevoirColonnes_(v, h, sc, titres, conflits) {
+  var out = [], tete = v[h];
+  (titres || []).slice(0, MAX_IMPORT_COLONNES).forEach(function (t) {
+    var titre = norm_(t).slice(0, 300), nom = titre_(titre);
+    if (!nom || plier_(nom) === plier_(sc)) return;
+    if (estTournage_(nom)) { conflits.push('Colonne « ' + nom + ' » pas créée : la date de tournage vient des FDS et du PDT.'); return; }
+    if (tete.some(function (x) { return plier_(x) === plier_(nom); })) return;   // créée entre-temps : c'est elle qui reçoit les textes
+    out.push({ nom: nom, titre: titre, i: tete.length });
+    v.forEach(function (l, r) { l.push(r === h ? titre : ''); });
+  });
+  return out;
+}
 /** Colonnes ajoutées à la fin du dépouillement, titre tel quel, avec la mise en forme du titre voisin et sans couleur dans les cases. */
 function creerColonnes_(f, h, colonnes, lignes) {
   var premiere = colonnes[0].i + 1, k = colonnes.length, manque = premiere + k - 1 - f.getMaxColumns();
   if (manque > 0) f.insertColumnsAfter(f.getMaxColumns(), manque);
   var titres = f.getRange(h + 1, premiere, 1, k);
-  if (premiere > 1) try { f.getRange(h + 1, premiere - 1).copyTo(titres, { formatOnly: true }); } catch (e) {}
   titres.setValues([colonnes.map(function (c) { return brut_(c.titre); })]);
+  if (premiere > 1) try { f.getRange(h + 1, premiere - 1).copyTo(titres, { formatOnly: true }); } catch (e) {}
   if (lignes > h + 1) try { f.getRange(h + 2, premiere, lignes - h - 1, k).setBackground(null).setWrap(true); } catch (e) {}
   SpreadsheetApp.flush();
 }
@@ -2929,10 +3067,10 @@ function ecrireParametre_(nom, valeur) {
 /** Temps laissé à un import ou à son annulation avant de s'arrêter proprement (Google coupe à 6 minutes). */
 var TEMPS_IMPORT_MS = 270000;
 /**
- * Écrit des cases [{n (ligne), c (index de colonne), v}] en aussi peu d'écritures que possible : cases voisines d'une même ligne
- * ensemble, et lignes qui se suivent sur les mêmes colonnes en un seul rectangle.
+ * Cases [{n (ligne), c (index de colonne), v}] réunies en aussi peu de rectangles que possible : cases voisines d'une même ligne ensemble,
+ * et lignes qui se suivent sur les mêmes colonnes.
  */
-function ecrireCases_(f, cases) {
+function rectangles_(cases) {
   var tri = cases.slice().sort(function (a, b) { return a.n - b.n || a.c - b.c; }), derniers = {}, blocs = [], i = 0;
   while (i < tri.length) {
     var j = i;
@@ -2942,7 +3080,10 @@ function ecrireCases_(f, cases) {
     else { b = derniers[cle] = { n: tri[i].n, c: tri[i].c, vals: [vals] }; blocs.push(b); }
     i = j + 1;
   }
-  blocs.forEach(function (b) {
+  return blocs;
+}
+function ecrireCases_(f, cases) {
+  rectangles_(cases).forEach(function (b) {
     if (b.vals.length === 1 && b.vals[0].length === 1) f.getRange(b.n, b.c + 1).setValue(b.vals[0][0]);
     else f.getRange(b.n, b.c + 1, b.vals.length, b.vals[0].length).setValues(b.vals);
   });
@@ -2959,23 +3100,22 @@ function annulerImport_(base, corps) {
   if (!/^I[0-9A-Z]+$/.test(id)) return refus_('INVALIDE', 'Numéro d’import inconnu.');
   var verrou = verrou_(28000);
   try {
-    var j = table_(ONGLETS.journal, JOURNAL_COLS), annulees = annulations_(j), lignes = [], versions = [], tete = null, soumId = '';
+    var j = table_(ONGLETS.journal, JOURNAL_COLS), annulees = annulations_(j), lignes = [], versions = [], tete = null, remplace = null, soumId = '';
     for (var k = j.aff.length - 1; k >= 1; k--) {
       if (norm_(j.aff[k][j.idx.IMPORT]) !== id) continue;
       var e = entree_(j, k, annulees);
       if (!e || e.action === 'annulation' || e.annulePar) continue;
       if (e.soumission) soumId = e.soumission;
       if (e.action === ACTION_IMPORT) tete = e;
+      else if (e.action === ACTION_REMPLACE) remplace = e;
       else if (e.action === 'version du dépouillement') versions.push(e);
       else if (e.onglet === ONGLETS.dep) lignes.push(e);
     }
+    if (remplace) return annulerRemplacement_(base, j, remplace, versions, corps);
     if (!lignes.length) return refus_('INTROUVABLE', 'Rien à annuler : cet import est déjà annulé (ou n’a rien écrit).');
-    var g = grilleDep_(), sc = norm_(corps.seqColonne);
-    if (!g) return refus_('CONFLIT', 'Onglet DEPOUILLEMENT introuvable.');
-    var h = enTete_(g.v, [sc]);
-    var cs = h < 0 ? { err: 'Colonne « ' + sc + ' » introuvable.' } : colonne_(g.v, h, sc);
-    if (cs.err) return refus_('CONFLIT', cs.err);
-    var cases = [], retirer = [], marques = [], colonnes = [], index = indexSeq_(g.v, h, cs.i);
+    if (importsDuJournal_(j, annulees).some(function (x) { return x.id === id && x.etat === 'remplacé'; })) return refus_('CONFLIT', 'Un autre tableau a remplacé tout le dépouillement depuis cet import : rien n’a été annulé.');
+    var d = lignesDep_(norm_(corps.seqColonne)); if (d.refus) return d.refus;
+    var g = d.g, h = d.h, cases = [], retirer = [], marques = [], colonnes = [], index = indexSeq_(g.v, h, d.iSeq);
     var marque = function (e, o) { return extend_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: e.onglet, LIGNE: e.ligne, COLONNE: e.colonne, SOUMISSION: marque_(e), SEQUENCE: e.seq }, o || {}); };
     var laisse = function (e, m) { laisses.push((e.seq ? 'Séq. ' + e.seq + (e.colonne && e.colonne.charAt(0) !== '(' ? ' · ' + e.colonne : '') : 'Colonne « ' + e.colonne + ' »') + ' : ' + m); };
     var rien = function (e, texte) { marques.push(marque(e, { AVANT: texte, APRES: texte })); dejaFaits++; };
@@ -3013,10 +3153,10 @@ function annulerImport_(base, corps) {
     for (var i = 0; i < retirer.length && temps();) {
       var lot = [];
       do {
-        var d = i;
-        while (i + 1 < retirer.length && retirer[i + 1].n === retirer[i].n - 1 && lot.length + i - d + 1 < PAQUET_LIGNES) i++;
-        g.f.deleteRows(retirer[i].n, i - d + 1);
-        lot = lot.concat(retirer.slice(d, i + 1)); i++;
+        var i0 = i;
+        while (i + 1 < retirer.length && retirer[i + 1].n === retirer[i].n - 1 && lot.length + i - i0 + 1 < PAQUET_LIGNES) i++;
+        g.f.deleteRows(retirer[i].n, i - i0 + 1);
+        lot = lot.concat(retirer.slice(i0, i + 1)); i++;
       } while (i < retirer.length && lot.length < PAQUET_LIGNES);
       SpreadsheetApp.flush();
       noterJournal_(lot.map(function (x) { return x.m; }));
@@ -3052,6 +3192,498 @@ function annulerImport_(base, corps) {
     SpreadsheetApp.flush();
   } finally { verrou.releaseLock(); }
   return extend_(base, extend_({ fait: 'importAnnule', defaits: defaits, dejaFaits: dejaFaits, laisses: laisses, restees: restees, attente: enAttente_(base), parametres: lireOnglet_(ONGLETS.params, false).valeurs }, lireJournal_()));
+}
+
+/* =====================================================================================
+ * Version 19 : un tableau prend la place de tout le dépouillement ; des séquences changent de numéro
+ * ===================================================================================== */
+
+/* ---------- ce qui suit une séquence quand son numéro change ---------- */
+
+function retiree_(seq) { return seq + ' (retirée)'; }
+function estRetiree_(seq) { return / \(retirée\)$/.test(norm_(seq)); }
+/**
+ * paires = [[ancien numéro, nouveau]] des séquences dont le numéro change. Nouveau vide : la séquence a disparu, ce qui la concernait devient
+ * « 307 (retirée) » et ne passe jamais à une autre. Ancien vide : une séquence nouvelle reprend un numéro déjà pris (sert au retour en arrière).
+ * Renvoie la fonction qui donne le nouveau numéro d'une séquence.
+ */
+function suite_(paires) {
+  var t = {};
+  paires.forEach(function (p) { var k = 's' + cleSeq_(p[0]); if (p[0] && !t[k]) t[k] = p[1] || retiree_(p[0]); });
+  return function (seq) { return t['s' + cleSeq_(seq)] || norm_(seq); };
+}
+function envers_(paires) { return paires.map(function (p) { return [p[1] || retiree_(p[0]), p[0]]; }); }
+/**
+ * Numéros qui changent quand les lignes de v deviennent la cible ([{de: ligne d'aujourd'hui ou 0, textes}]). Une question sur un numéro écrit
+ * deux fois reste où elle est, tant qu'une de ces lignes le garde.
+ */
+function pairesDe_(v, h, iSeq, cible) {
+  var nouveau = {}, par = {}, ordre = [], out = [];
+  cible.forEach(function (l) { if (l.de) nouveau[l.de] = norm_(l.textes[iSeq]); });
+  for (var r = h + 1; r < v.length; r++) {
+    var a = norm_(v[r][iSeq]), k = 's' + cleSeq_(a);
+    if (!a) continue;
+    if (!par[k]) { par[k] = { a: a, b: [], change: false }; ordre.push(par[k]); }
+    if (nouveau[r + 1]) par[k].b.push(nouveau[r + 1]);
+  }
+  ordre.forEach(function (x) {
+    x.change = !x.b.some(function (b) { return cleSeq_(b) === cleSeq_(x.a); });
+    if (x.change) out.push([x.a, x.b[0] || '']);
+  });
+  cible.forEach(function (l) {
+    var b = norm_(l.textes[iSeq]), x = par['s' + cleSeq_(b)];
+    if (!l.de && b && x && x.change) out.push(['', b]);
+  });
+  return out;
+}
+/** Chaque changement de numéros noté dans le JOURNAL, et chaque retour en arrière, dans l'ordre : {k (index de la ligne), suivre}. */
+function passages_(j) {
+  if (j.passages) return j.passages;
+  var x = j.idx, out = [], par = {};
+  for (var k = 1; k < j.aff.length; k++) {
+    var a = j.aff[k], action = norm_(a[x.ACTION]), p = null;
+    if (action === ACTION_REMPLACE || action === ACTION_NUMEROS) p = par[norm_(a[x.ID])] = donnees_(a[x.DONNEES]).paires || [];
+    else if (action === 'annulation' && par[norm_(a[x.SOUMISSION])]) p = envers_(par[norm_(a[x.SOUMISSION])]);
+    if (p && p.length) out.push({ k: k, suivre: suite_(p) });
+  }
+  return (j.passages = out);
+}
+/** Numéro d'aujourd'hui d'une séquence notée à la ligne k du JOURNAL. */
+function numeroActuel_(j, k, seq) {
+  if (seq) passages_(j).forEach(function (p) { if (p.k > k) seq = p.suivre(seq); });
+  return seq;
+}
+/**
+ * Les questions, les propositions et les lignes du PDT reliées à la main suivent leur séquence. Une ligne du PDT reliée par son numéro (le
+ * même, ou 110 pour la 10) le reste. Renvoie {cle (PDT en place), lignes: [[ligne, avant, après]]}, à redonner (remettre) pour revenir en arrière.
+ * Tout est lu avant d'écrire : ces écritures partent ensemble, avec celles que l'appelant ajoute juste après sans rien lire.
+ */
+function suivreNumeros_(paires, remettre) {
+  var suivre = suite_(paires), pdt = { cle: '', lignes: [] }, i;
+  if (!paires.length) return pdt;
+  var q = table_(ONGLETS.questions, QUESTIONS_COLS), s = table_(ONGLETS.soum, SOUM_COLS), x = s.idx, tables = [q, s];
+  q.cases = []; s.cases = [];
+  var changer = function (t, i, col, texte) { if (texte !== norm_(t.aff[i][t.idx[col]])) t.cases.push({ n: i + 1, c: t.idx[col], v: brut_(texte) }); };
+  for (i = 1; i < q.aff.length; i++) changer(q, i, 'SEQUENCE', suivre(q.aff[i][q.idx.SEQUENCE]));
+  for (i = 1; i < s.aff.length; i++) {
+    var attente = norm_(s.aff[i][x.STATUT]) === STATUTS.attente, dn = attente ? donnees_(s.aff[i][x.DONNEES]) : {}, sc = titre_(dn.seqColonne);
+    if (!attente || norm_(s.aff[i][x.TYPE]) !== 'ajout de séquence') changer(s, i, 'SEQUENCE', suivre(s.aff[i][x.SEQUENCE]));   // séquence proposée : son numéro n'existe pas encore
+    if (dn.apres) { dn.apres = suivre(dn.apres); changer(s, i, 'TEXTE ACTUEL', 'Après la séquence ' + dn.apres); }
+    if (dn.contenu && dn.contenu[sc]) dn.contenu[sc] = suivre(dn.contenu[sc]);
+    if (dn.apres || dn.contenu) changer(s, i, 'DONNEES', JSON.stringify(dn));
+  }
+  if (SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLETS.pdt)) {
+    var p = table_(ONGLETS.pdt, PDT_COLS), garde = {};
+    x = p.idx; p.cases = []; tables.push(p); pdt.cle = p.aff[1] ? norm_(p.aff[1][x['CLE FICHIER']]) : '';
+    if (remettre && remettre.cle === pdt.cle) remettre.lignes.forEach(function (l) { garde[l[0]] = l; });
+    for (i = 1; i < p.aff.length; i++) {
+      var seq = norm_(p.aff[i][x.SEQUENCE]), num = cleSeq_(p.aff[i][x['NUMERO PDT']]), k = cleSeq_(seq), l = garde[i + 1], nouveau;
+      if (!seq || seq === '-') continue;
+      if (l && l[2] === seq) nouveau = l[1];
+      else if (k === num || '1' + k.replace(/^(\d)(?!\d)/, '0$1') === num) continue;
+      else nouveau = seq.split(',').map(suivre).join(', ');
+      if (nouveau !== seq) { changer(p, i, 'SEQUENCE', nouveau); pdt.lignes.push([i + 1, seq, nouveau]); }
+    }
+  }
+  tables.forEach(function (t) { ecrireCases_(t.f, t.cases); delete MEMO_['t:' + t.nom]; });
+  return pdt;
+}
+/** Revient aux numéros d'avant l'écriture e, si ce qui les suit avait suivi ; noté dans la foulée, pour ne jamais le faire deux fois. */
+function revenirNumeros_(e) {
+  if (!e.donnees.suivi) return;
+  suivreNumeros_(envers_(e.donnees.paires || []), e.donnees.pdt);
+  e.donnees.suivi = false; noterDonnees_(e.n, e.donnees);
+}
+/** Où va une séquence proposée : sous celle que la personne a choisie ; si un tableau l'a retirée depuis, à sa place d'après son numéro. */
+function placeProposee_(g, h, iSeq, dn, seq) {
+  if (estRetiree_(dn.apres)) return { n: placeParNumero_(g.v, h, iSeq, seq) };
+  return dn.apres || dn.apresLigne ? ligneSeq_(g.v, h, iSeq, dn.apres, dn.apresLigne) : { n: h + 1 };
+}
+
+/* ---------- refaire toutes les lignes du dépouillement ---------- */
+
+/** Une case de Google contient 50 000 caractères au plus. */
+var MAX_CASE = 45000;
+/** Au-delà, les colonnes touchées sont réécrites en entier : plus rapide que des centaines de petites écritures. */
+var MAX_RECTANGLES = 800;
+/** Lignes qui peuvent rester à leur place (la plus longue suite de numéros de ligne croissants) : [vrai ou faux]. 0 = ligne nouvelle. */
+function enPlace_(de) {
+  var fins = [], avant = [], out = de.map(function () { return false; });
+  de.forEach(function (n, i) {
+    if (!n) return;
+    var a = 0, b = fins.length;
+    while (a < b) { var m = (a + b) >> 1; if (de[fins[m]] < n) a = m + 1; else b = m; }
+    avant[i] = a ? fins[a - 1] : -1; fins[a] = i;
+  });
+  for (var i = fins.length ? fins[fins.length - 1] : -1; i >= 0; i = avant[i]) out[i] = true;
+  return out;
+}
+/** Suites de nombres qui se suivent (de 1 en 1) dans une liste croissante : [{debut, n}]. */
+function suites_(l) {
+  var out = [];
+  l.forEach(function (x) { var d = out[out.length - 1]; if (d && d.debut + d.n === x) d.n++; else out.push({ debut: x, n: 1 }); });
+  return out;
+}
+/**
+ * Refait toutes les lignes sous les titres. d = lignesDep_ ; cible = [{de, textes, fonds}] dans l'ordre voulu : de = la ligne d'aujourd'hui qui
+ * prend cette place (0 : ligne nouvelle), fonds = ses couleurs (seulement pour remettre un état d'avant). Une ligne gardée n'est pas réécrite :
+ * seules ses cases dont le texte change le sont. Elle garde donc ses couleurs, ses notes et la mise en forme de ses mots, même déplacée.
+ */
+function refaireLignes_(d, cible) {
+  var f = d.f, v = d.v, h = d.h, largeur = v[h].length, toute = f.getMaxColumns(), restent = enPlace_(cible.map(function (l) { return l.de; }));
+  try { var corps = f.getRange(h + 2, 1, f.getMaxRows() - h - 1, toute); if (corps.getMergedRanges().length) corps.breakApart(); } catch (e) {}
+  // lignes nouvelles ou déplacées : insérées de bas en haut sous celle qui reste au-dessus d'elles
+  var trous = [{ sous: h + 1, n: 0 }];
+  cible.forEach(function (l, i) { if (restent[i]) trous.push({ sous: l.de, n: 0 }); else trous[trous.length - 1].n++; });
+  trous = trous.filter(function (t) { return t.n; });
+  trous.slice().reverse().forEach(function (t) {
+    if (t.sous === h + 1 && f.getMaxRows() > h + 1) f.insertRowsBefore(h + 2, t.n);   // sous les titres, elles en prendraient la mise en forme
+    else f.insertRowsAfter(t.sous, t.n);
+  });
+  var place = function (r) { return trous.reduce(function (s, t) { return s + (t.sous < r ? t.n : 0); }, r); };
+  var sous = h + 1, rang = 0, ou = cible.map(function (l, i) { if (restent[i]) { sous = l.de; rang = 0; return place(sous); } return place(sous) + ++rang; });
+  // lignes déplacées : recopiées telles quelles, puis les anciennes sont enlevées avec celles qui ne sont plus dans la cible
+  var perdues = {};
+  for (var i = 0; i < cible.length; i++) {
+    if (restent[i] || !cible[i].de) continue;
+    var de = place(cible[i].de), n = 1;
+    while (i + n < cible.length && !restent[i + n] && cible[i + n].de && place(cible[i + n].de) === de + n && ou[i + n] === ou[i] + n) n++;
+    try { f.getRange(de, 1, n, toute).copyTo(f.getRange(ou[i], 1, n, toute)); } catch (e) { for (var k = 0; k < n; k++) perdues[i + k] = true; }
+    i += n - 1;
+  }
+  SpreadsheetApp.flush();
+  var gardees = {}, partent = [];
+  cible.forEach(function (l, i) { if (restent[i]) gardees[l.de] = true; });
+  for (var r = h + 2; r <= v.length; r++) if (!gardees[r]) partent.push(place(r));
+  suites_(partent).reverse().forEach(function (s) { f.deleteRows(s.debut, s.n); });
+  SpreadsheetApp.flush();
+  // textes : lignes nouvelles en entier, ailleurs seulement ce qui change
+  var cases = [], neuves = [], colonnes = {};
+  cible.forEach(function (l, i) {
+    if (!l.de || perdues[i]) { neuves.push(i); return; }
+    l.textes.forEach(function (t, c) { if (norm_(t) !== norm_(v[l.de - 1][c])) { cases.push({ n: h + 2 + i, c: c, v: brut_(t) }); colonnes[c] = true; } });
+  });
+  suites_(neuves).forEach(function (s) {
+    f.getRange(h + 2 + s.debut, 1, s.n, largeur).setValues(cible.slice(s.debut, s.debut + s.n).map(function (l) { return l.textes.map(brut_); }));
+    f.getRange(h + 2 + s.debut, 1, s.n, toute).setBackground(null);       // pas de couleur devinée
+  });
+  if (rectangles_(cases).length > MAX_RECTANGLES) {
+    suites_(Object.keys(colonnes).map(Number).sort(function (a, b) { return a - b; })).forEach(function (s) {
+      f.getRange(h + 2, s.debut + 1, cible.length, s.n).setValues(cible.map(function (l) { return l.textes.slice(s.debut, s.debut + s.n).map(brut_); }));
+    });
+  } else ecrireCases_(f, cases);
+  if (cible[0].fonds) f.getRange(h + 2, 1, cible.length, largeur).setBackgrounds(cible.map(function (l) { return l.fonds; }));
+  SpreadsheetApp.flush();
+  depChange_();
+}
+/** Le dépouillement relu dit-il ce qui devait être écrit ? cols : les colonnes comparées. Renvoie l'empreinte de ce qui a été relu, ou s'arrête. */
+function verifierLignes_(h, cible, cols) {
+  var v = grilleDep_().v, faux = 0;
+  cible.forEach(function (l, i) { var lu = v[h + 1 + i] || []; cols.forEach(function (c) { if (norm_(lu[c]) !== norm_(l.textes[c])) faux++; }); });
+  for (var r = h + 1 + cible.length; r < v.length; r++) if (norm_(v[r].join(''))) faux++;
+  if (faux) throw new Error(faux + ' case' + (faux > 1 ? 's relues ne sont pas celles attendues' : ' relue n’est pas celle attendue'));
+  return empreinteDep_(v);
+}
+/** Données d'une ligne du JOURNAL, tenues à jour pendant une longue écriture. L'en-tête reste en mémoire : rien n'est relu, l'écriture part avec les précédentes. */
+function noterDonnees_(ligne, dn) {
+  var t = MEMO_['h:' + ONGLETS.journal] = tete_(ONGLETS.journal, JOURNAL_COLS);
+  t.f.getRange(ligne, t.idx.DONNEES + 1).setValue(brut_(JSON.stringify(dn)));
+  delete MEMO_['t:' + ONGLETS.journal];
+}
+
+/* ---------- remplacer tout le dépouillement ---------- */
+
+/**
+ * Un tableau prend la place de tout le dépouillement (administrateur). corps : {fichier, membre, soumission, seqColonne, correspondance,
+ *   colonnesCreees: [titres], empreinte (du dépouillement vu dans l'aperçu), version (facultatif), colonnes: [colonnes que le tableau remplit],
+ *   lignes: [{de: ligne d'aujourd'hui de cette séquence (0 : nouvelle), seq, textes: [dans l'ordre de colonnes]}]}
+ *   lignes = tout le dépouillement d'après, dans l'ordre ; sans textes : ligne gardée telle quelle ; une ligne absente disparaît.
+ * Une case vide du tableau vide la case. Une colonne qui n'est pas dans « colonnes » garde ses textes ; la DATE TOURNAGE n'est jamais remplie.
+ *
+ * Avant d'écrire : la photo de l'état d'avant (dossier VERSIONS), puis une seule ligne dans le JOURNAL, qui dit où est cette photo et quels
+ * numéros changent. Elle suffit pour tout annuler en un clic, même si Google a coupé l'écriture en route.
+ */
+function remplacerDepouillement_(base, corps) {
+  var membre = norm_(corps.membre).toLowerCase().slice(0, 200), sc = norm_(corps.seqColonne), lignes = Array.isArray(corps.lignes) ? corps.lignes : [];
+  if (!membre) return refus_('INVALIDE', 'Indique de qui vient le tableau.');
+  if (!sc) return refus_('INVALIDE', 'Colonne des numéros de séquence inconnue.');
+  if (!lignes.length) return refus_('INVALIDE', 'Ce tableau n’a aucune séquence : rien n’a été remplacé.');
+  if (lignes.length > MAX_IMPORT_LIGNES) return refus_('INVALIDE', 'Tableau trop long (' + MAX_IMPORT_LIGNES + ' lignes au plus) : rien n’a été remplacé.');
+  var fichier = norm_(corps.fichier).slice(0, 150) || 'tableau', id, plan, dn;
+  var verrou = verrou_(28000);
+  try {
+    var soum = tableauAttendu_(corps.soumission); if (soum && soum.refus) return soum.refus;
+    var d = lignesDep_(sc); if (d.refus) return d.refus;
+    if (empreinteDep_(d.v) !== norm_(corps.empreinte)) return refus_('CONFLIT', 'Le dépouillement a changé depuis l’aperçu : rien n’a été remplacé. Relance l’aperçu.');
+    if (corps.correspondance) memoriserCorrespondance_(base, membre, corps.correspondance);
+    plan = preparerRemplacement_(d, sc, corps); if (plan.refus) return plan.refus;
+    dn = { membre: membre, fichier: fichier, etat: 'en cours', avant: plan.avant, lignes: plan.apres, nouvelles: plan.nouvelles, retirees: plan.retirees,
+      colonnes: plan.colonnes.map(function (c) { return c.nom; }), paires: plan.paires };
+    if (JSON.stringify(dn).length > MAX_CASE) return refus_('INVALIDE', 'Trop de numéros changent d’un coup pour pouvoir tout annuler ensuite : rien n’a été remplacé.');
+    try { dn.photo = prendrePhoto_(true).id; } catch (e) {}
+    if (!dn.photo) return refus_('ERREUR', 'L’état d’avant n’a pas pu être gardé dans Drive (dossier VERSIONS) : rien n’a été remplacé. Réessaie dans un instant.');
+    id = idImport_();
+    var ligne = ecrireJournal_({ EMAIL: base.email, ACTION: ACTION_REMPLACE, ONGLET: ONGLETS.dep, COLONNE: '(dépouillement entier)', AVANT: seqs_(plan.avant),
+      APRES: fichier + ' · ' + seqs_(plan.apres), SOUMISSION: soum ? soum.p.id : '', IMPORT: id, DONNEES: JSON.stringify(dn) });
+    SpreadsheetApp.flush();
+    try {
+      if (plan.colonnes.length) creerColonnes_(d.f, d.h, plan.colonnes, d.v.length);
+      refaireLignes_(d, plan.cible);
+      dn.empreinte = verifierLignes_(d.h, plan.cible, plan.cols);
+      dn.pdt = suivreNumeros_(plan.paires); dn.suivi = true; noterDonnees_(ligne, dn);
+      if (corps.version != null) versionDepouillement_(base, corps.version, id);
+      dn.etat = 'terminé';
+    } catch (e) {
+      dn.etat = 'incomplet';
+      throw erreur_('IMPORT_COUPE', 'Le remplacement s’est arrêté en route (' + (e && e.message || e) + '). Annule-le dans l’Historique : le dépouillement revient comme avant.', { import: id });
+    } finally { noterDonnees_(ligne, dn); }
+    if (soum) majProposition_(soum.s, soum.i, { STATUT: STATUTS.validee, 'DECIDE PAR': base.email, 'DECIDE LE': new Date(), 'TEXTE ECRIT': 'dépouillement remplacé · import ' + id });
+    SpreadsheetApp.flush();
+    // photo d'après : au prochain tableau, elle dira ce qui a été tapé entre-temps directement dans le Sheet (voir ecritDansApp_)
+    try { dn.photoApres = prendrePhoto_(true).id; noterDonnees_(ligne, dn); } catch (e) {}
+  } finally { verrou.releaseLock(); }
+  evenement_({ type: 'remplacement', auteur: base.email, cible: EMAIL_RE.test(membre) ? membre : '', texte: fichier, avant: seqs_(plan.avant), apres: seqs_(plan.apres), membre: membre });
+  return extend_(base, { fait: 'remplace', import: id, avant: plan.avant, lignes: plan.apres, nouvelles: plan.nouvelles, retirees: plan.retirees,
+    renumerotees: plan.paires.filter(function (p) { return p[0] && p[1]; }).length, colonnes: dn.colonnes, conflits: plan.conflits, attente: enAttente_(base) });
+}
+function seqs_(n) { return n + ' séquence' + (n > 1 ? 's' : ''); }
+/** Le remplacement, préparé en mémoire : cible (voir refaireLignes_), colonnes à créer, colonnes à vérifier, paires de numéros et compte des séquences. */
+function preparerRemplacement_(d, sc, corps) {
+  var v = d.v, h = d.h, fin = v.length, conflits = [], colonnes = prevoirColonnes_(v, h, sc, corps.colonnesCreees, conflits), cols = [], prises = {}, faux = '';
+  (corps.colonnes || []).forEach(function (nom) {
+    var c = colonne_(v, h, nom);
+    if (c.err || c.i === d.iSeq || estTournage_(nom) || cols.indexOf(c.i) >= 0) faux = faux || c.err || 'La colonne « ' + nom + ' » ne peut pas être remplie par ce tableau.';
+    cols.push(c.i);
+  });
+  var cible = corps.lignes.map(function (l) {
+    var de = Number(l.de) || 0, t = (l.textes || []).map(texteSaisi_), seq = texteSaisi_(l.seq);
+    if (de && (de !== Math.floor(de) || de < h + 2 || de > fin || prises[de])) { faux = faux || 'Une ligne de l’aperçu n’est plus dans le dépouillement. Relance l’aperçu.'; de = 0; }
+    if (l.textes ? t.length !== cols.length : !de) faux = faux || 'Une ligne du tableau n’a pas le bon nombre de cases. Relance l’aperçu.';
+    t.concat(seq).forEach(function (x) { if (x.length > MAX_CASE) faux = faux || 'Séq. ' + norm_(l.seq) + ' : texte de ' + x.length + ' caractères, trop long pour une case de Google.'; });
+    prises[de] = true;
+    var textes = de ? v[de - 1].slice() : v[h].map(function () { return ''; });
+    if (l.textes) { textes[d.iSeq] = seq; cols.forEach(function (c, i) { textes[c] = t[i]; }); }
+    return { de: de, textes: textes };
+  });
+  if (faux) return { refus: refus_('CONFLIT', faux + ' Rien n’a été remplacé.') };
+  var seqDe = function (l) { return norm_(l[d.iSeq]); }, retirees = 0;
+  for (var r = h + 1; r < fin; r++) if (seqDe(v[r]) && !prises[r + 1]) retirees++;
+  return { cible: cible, colonnes: colonnes, cols: cols.concat(d.iSeq), conflits: conflits, paires: pairesDe_(v, h, d.iSeq, cible), avant: v.slice(h + 1).filter(seqDe).length,
+    apres: cible.filter(function (l) { return seqDe(l.textes); }).length, nouvelles: cible.filter(function (l) { return !l.de && seqDe(l.textes); }).length, retirees: retirees };
+}
+
+/* ---------- annuler un remplacement ---------- */
+
+/** Changements du dépouillement notés après l'écriture e et toujours là, les plus récents d'abord. */
+function depuis_(j, e) {
+  var annulees = annulations_(j), out = [];
+  for (var k = j.aff.length - 1; k >= e.n; k--) {
+    var x = entree_(j, k, annulees);
+    if (x && x.onglet === ONGLETS.dep && x.action !== 'annulation' && x.action !== ACTION_IMPORT && !x.annulePar) out.push(x);
+  }
+  return out;
+}
+function changeNumeros_(x) { return x.action === ACTION_REMPLACE || x.action === ACTION_NUMEROS; }
+/** Ce qu'une écriture a touché, en clair : sa colonne, sinon ce qui a été fait. */
+function quoiDe_(x) { return x.colonne && x.colonne.charAt(0) !== '(' && !changeNumeros_(x) ? x.colonne : x.action; }
+/** Ce que perdrait une annulation, en clair (12 lignes au plus) : ce qui a été noté depuis, et les cases tapées directement dans le Sheet. */
+function resumeDepuis_(notes, sc) {
+  var t = notes.map(function (x) { return (x.seq ? 'Séq. ' + x.seq + ' · ' : '') + quoiDe_(x) + ' · ' + nomDe_(x.email) + ', ' + dateCourte_(new Date(x.date)); })
+    .concat(ecritDansApp_({ seqColonne: sc }).cases.filter(function (x) { return x.ou === 'sheet'; }).map(function (x) { return 'Séq. ' + x.seq + ' · ' + x.colonne + ' · directement dans le Sheet'; }));
+  if (!t.length) return 'Des lignes ont été changées directement dans le Sheet.';
+  return t.slice(0, 12).concat(t.length > 12 ? '… et ' + (t.length - 12) + ' autres' : []).join('\n');
+}
+/**
+ * Annule un remplacement (appelé par annulerImport_, verrou déjà pris) : textes, couleurs, ordre des lignes et colonnes de la photo prise juste
+ * avant reviennent, et ce qui suivait les nouveaux numéros revient aux anciens. Si le dépouillement a changé depuis, l'administrateur voit
+ * d'abord ce qui serait perdu (force = annuler quand même). L'état actuel est lui aussi gardé dans VERSIONS avant d'être défait.
+ */
+function annulerRemplacement_(base, j, e, versions, corps) {
+  var dn = e.donnees, sc = norm_(corps.seqColonne), d = lignesDep_(sc); if (d.refus) return d.refus;
+  var dep = donnees_(texteVersions_(dn.photo, /^depouillement-.+\.json$/)).dep, hp = dep ? enTete_(dep.valeurs, [sc]) : -1;
+  if (hp < 0) return refus_('INTROUVABLE', 'L’état d’avant n’est plus dans le dossier VERSIONS de Drive : rien n’a été annulé.');
+  var suite = depuis_(j, e), plusTard = suite.filter(changeNumeros_);
+  if (dn.etat === 'terminé' && !corps.force && (plusTard.length || empreinteDep_(d.v) !== dn.empreinte)) {
+    return refus_('CONFLIT', 'Le dépouillement a changé depuis ce remplacement. Annuler quand même remet l’état d’avant : ces changements seront perdus.', { actuel: resumeDepuis_(suite, sc) });
+  }
+  var maintenant = null;
+  try { maintenant = prendrePhoto_(true).id; } catch (x) {}
+  if (!maintenant) return refus_('ERREUR', 'L’état actuel n’a pas pu être gardé dans Drive (dossier VERSIONS) : rien n’a été annulé. Réessaie dans un instant.');
+  dn.etat = 'incomplet'; noterDonnees_(e.n, dn); SpreadsheetApp.flush();   // coupée en route, l'annulation se relance sans confirmation
+  var ou = colonnesPhoto_(d, dep.valeurs[hp]), cible = lignesPhoto_(d, dep, hp, ou, suite_(dn.paires || []));
+  if (ou.creees.length) creerColonnes_(d.f, d.h, ou.creees, d.v.length);
+  refaireLignes_(d, cible);
+  verifierLignes_(d.h, cible, ou.cols);
+  (dn.colonnes || []).map(function (nom) { return colonne_(d.v, d.h, nom); }).filter(function (c) { return !c.err && ou.cols.indexOf(c.i) < 0; })
+    .sort(function (a, b) { return b.i - a.i; }).forEach(function (c) { d.f.deleteColumn(c.i + 1); });
+  (dep.fusions || []).forEach(function (m) {
+    m = m.split(':').map(Number);
+    if (m[0] > hp && ou.cols[m[1]] === m[1]) try { d.f.getRange(m[0] - hp + d.h + 1, m[1] + 1, m[2], m[3]).merge(); } catch (x) {}
+  });
+  // numéros : d'abord ceux changés après ce remplacement, du plus récent au plus ancien
+  plusTard.concat(e).forEach(revenirNumeros_);
+  versions.forEach(function (x) { if (parametre_(PARAM_VERSION) === x.apres) ecrireParametre_(PARAM_VERSION, x.avant); });
+  var t = e.soumission ? trouverProposition_(e.soumission) : null;
+  if (t && t.p.type === TYPE_TABLEAU && t.p.statut !== STATUTS.attente) majProposition_(t.s, t.i, { STATUT: STATUTS.attente, 'DECIDE PAR': '', 'DECIDE LE': '', 'TEXTE ECRIT': '' });
+  noterJournal_(versions.concat(plusTard, e).map(function (x) {
+    return { EMAIL: base.email, ACTION: 'annulation', ONGLET: x.onglet, COLONNE: x.colonne, AVANT: x.apres, APRES: x.avant, SOUMISSION: marque_(x) };
+  }));
+  depChange_(); SpreadsheetApp.flush();
+  return extend_(base, extend_({ fait: 'importAnnule', remplace: true, defaits: cible.length, dejaFaits: 0, laisses: [], restees: 0, attente: enAttente_(base), parametres: lireOnglet_(ONGLETS.params, false).valeurs }, lireJournal_()));
+}
+/** Où sont aujourd'hui les colonnes de la photo : cols (index d'aujourd'hui, retrouvées par leur titre), creees (celles qui n'y sont plus, remises à la fin). */
+function colonnesPhoto_(d, titres) {
+  var v = d.v, h = d.h, creees = [], prises = {}, cols = titres.map(function (t, i) {
+    var nom = titre_(t), c = nom ? colonne_(v, h, nom) : { err: true };
+    if (c.err && i < v[h].length && titre_(v[h][i]) === nom && !prises[i]) c = { i: i };    // sans titre, ou titre en double : à la même place
+    if (c.err || prises[c.i]) { c = { i: v[h].length }; creees.push({ nom: nom, titre: norm_(t), i: c.i }); v.forEach(function (l, r) { l.push(r === h ? norm_(t) : ''); }); }
+    prises[c.i] = true;
+    return c.i;
+  });
+  return { cols: cols, creees: creees };
+}
+/**
+ * Lignes de la photo, avec la ligne d'aujourd'hui de chacune : celle qui a les mêmes textes, sinon celle qui porte son nouveau numéro, sinon
+ * une ligne nouvelle. Une ligne retrouvée garde ses notes et la mise en forme de ses mots.
+ */
+function lignesPhoto_(d, dep, hp, ou, suivre) {
+  var v = d.v, h = d.h, largeur = v[h].length, photo = dep.valeurs.slice(hp + 1), parTexte = {}, parNumero = {}, prises = {}, iSeq = ou.cols.indexOf(d.iSeq);
+  var ranger = function (o, k, n) { (o[k] = o[k] || []).push(n); }, libre = function (l) { while (l && l.length) { var n = l.shift(); if (!prises[n]) { prises[n] = true; return n; } } return 0; };
+  for (var r = h + 1; r < v.length; r++) {
+    var textes = ou.cols.map(function (c) { return norm_(v[r][c]); });
+    if (!textes.join('')) continue;
+    ranger(parTexte, textes.join('\u0001'), r + 1);
+    ranger(parNumero, 's' + cleSeq_(v[r][d.iSeq]), r + 1);
+  }
+  if (!photo.length) photo = [dep.valeurs[hp].map(function () { return ''; })];   // le dépouillement était vide : Google garde au moins une ligne
+  var de = photo.map(function (l) { return libre(parTexte[l.map(norm_).join('\u0001')]); });
+  photo.forEach(function (l, i) { if (!de[i] && norm_(l[iSeq])) de[i] = libre(parNumero['s' + cleSeq_(suivre(l[iSeq]))]); });
+  return photo.map(function (l, i) {
+    var ligne = de[i] ? v[de[i] - 1].slice() : v[h].map(function () { return ''; }), fonds = [];
+    while (fonds.length < largeur) fonds.push(null);
+    l.forEach(function (t, c) { ligne[ou.cols[c]] = t; fonds[ou.cols[c]] = dep.fonds[(hp + 1 + i) + ':' + c] || null; });
+    return { de: de[i], textes: ligne, fonds: fonds };
+  });
+}
+
+/* ---------- ce qui a été écrit à la main, et que le prochain tableau pourrait effacer ---------- */
+
+/**
+ * Dernière écriture notée de chaque case (corps : {seqColonne}) : {cases: [{ligne, seq, colonne, texte, ou, qui, date}], ajoutees: [lignes],
+ * empreinte: celle du dépouillement lu ici}.
+ *   ou = 'app'   : écrite dans l'app (qui, date), et son texte est toujours là ;
+ *   ou = 'sheet' : le texte n'est plus celui qui avait été noté, il a été changé directement dans le Sheet ;
+ *   ajoutees     : séquences ajoutées à la main dans l'app.
+ * Une case jamais notée (déjà dans le Sheet avant l'app) n'est pas dans la liste : rien ne dit d'où elle vient.
+ */
+function ecritDansApp_(corps) {
+  var sc = norm_(corps.seqColonne), d = lignesDep_(sc); if (d.refus) return d.refus;
+  var j = table_(ONGLETS.journal, JOURNAL_COLS), annulees = annulations_(j), index = indexSeq_(d.v, d.h, d.iSeq), vues = {}, cases = [], ajoutees = [], effacees = effacees_(j);
+  var titres = d.v[d.h].map(titre_), colonneDe = {}, photo = false;
+  titres.forEach(function (t, i) { if (t && !(plier_(t) in colonneDe)) colonneDe[plier_(t)] = i; });
+  var ligneDe = function (seq) { var l = ligneIndex_(index, seq); return l.err ? 0 : l.n; };
+  var auteur = function (e) { var t = e.soumission ? trouverProposition_(e.soumission) : null; return t ? t.p.email : e.email; };
+  // case n, colonne : la première fois qu'elle est vue est sa dernière écriture. main : écrite dans l'app ; ancienne : avant un tableau qui a tout remplacé
+  var voir = function (n, colonne, texte, e, main, ancienne) {
+    var c = colonneDe[plier_(colonne)], cle = n + ':' + c;
+    if (c == null || c === d.iSeq || vues[cle]) return;
+    vues[cle] = true;
+    var actuel = norm_(d.v[n - 1][c]), pareil = memeTexte_(e, actuel, texte);
+    if (pareil ? main : !ancienne) cases.push({ ligne: n, seq: norm_(d.v[n - 1][d.iSeq]), colonne: titres[c], texte: actuel, ou: pareil ? 'app' : 'sheet', qui: pareil ? auteur(e) : '', date: pareil ? e.date : '' });
+  };
+  // photo prise juste après le dernier remplacement : une case qui ne dit plus la même chose a été changée dans le Sheet
+  var comparerPhoto = function (e, k) {
+    var dep = donnees_(texteVersions_(e.donnees.photoApres, /^depouillement-.+\.json$/)).dep, hp = dep ? enTete_(dep.valeurs, [sc]) : -1, cs = hp < 0 ? { err: true } : colonne_(dep.valeurs, hp, sc);
+    if (cs.err) return;
+    dep.valeurs.slice(hp + 1).forEach(function (l) {
+      var n = ligneDe(numeroActuel_(j, k, norm_(l[cs.i])));
+      if (n) l.forEach(function (t, c) { var i = colonneDe[plier_(dep.valeurs[hp][c])]; if (i != null && norm_(t) !== norm_(d.v[n - 1][i])) voir(n, titres[i], t, { id: 'photo' }, false, false); });
+    });
+  };
+  for (var k = j.aff.length - 1; k >= 1; k--) {
+    var e = entree_(j, k, annulees), n = e ? ligneDe(e.seq) : 0;
+    if (!e || e.annulePar || e.onglet !== ONGLETS.dep || effacees.some(function (z) { return z.de && k > z.de && k < z.a; })) continue;
+    if (e.action === ACTION_REMPLACE && !photo) { photo = true; comparerPhoto(e, k); }
+    if (!n) continue;
+    if (ACTIONS_CELLULE.indexOf(e.action) >= 0) voir(n, e.colonne, e.apres, e, e.action !== 'import', photo);
+    else if (e.action === 'séquence ajoutée' && e.donnees.valeurs) {     // très ancienne : ses textes n'ont pas été gardés case par case
+      var vals = e.donnees.valeurs, main = !e.import;
+      if (main && ajoutees.indexOf(n) < 0) ajoutees.push(n);
+      titres.forEach(function (t) { if (t) voir(n, t, vals[t] || '', e, main && !!vals[t], photo); });
+    }
+  }
+  return { cases: cases, ajoutees: ajoutees, empreinte: empreinteDep_(d.v) };
+}
+
+/* ---------- corriger des numéros de séquence, ligne par ligne ---------- */
+
+/** « 307 → 308, 308 → 309 », coupé si c'est trop long pour être lu. */
+function listeNumeros_(l) { var t = l.slice(0, 60).map(function (x) { return x[1] + ' → ' + x[2]; }).join(', '); return l.length > 60 ? t + '… (' + l.length + ' séquences)' : t; }
+/** Numéro porté par deux séquences une fois ces changements faits ({ligne: nouveau numéro}) ; '' s'il n'y en a pas. Un doublon déjà là n'est pas compté. */
+function numeroEnDouble_(d, change) {
+  var vus = {}, double = '';
+  for (var r = d.h + 1; r < d.v.length; r++) {
+    var neuf = change[r + 1], seq = neuf || norm_(d.v[r][d.iSeq]), k = 's' + cleSeq_(seq);
+    if (!seq) continue;
+    if (vus[k] && (neuf || vus[k].neuf)) double = double || seq;
+    vus[k] = { neuf: !!neuf || !!(vus[k] && vus[k].neuf) };
+  }
+  return double;
+}
+/** Le dépouillement avec ces numéros changés, pour pairesDe_. */
+function avecNumeros_(d, change) {
+  return d.v.slice(d.h + 1).map(function (l, i) { var n = d.h + 2 + i, t = l.slice(); if (change[n]) t[d.iSeq] = change[n]; return { de: n, textes: t }; });
+}
+function ecrireNumeros_(d, change) {
+  ecrireCases_(d.f, Object.keys(change).map(function (n) { return { n: Number(n), c: d.iSeq, v: brut_(change[n]) }; }));
+  depChange_();
+}
+/**
+ * Un administrateur valide de nouveaux numéros, ligne par ligne : {seqColonne, lignes: [{de, ligne, a}]}. Tout est écrit, ou rien. Seule la
+ * colonne des numéros change ; les questions, les propositions et les liens du PDT suivent. Une seule ligne dans le JOURNAL, annulable.
+ */
+function renumeroter_(base, corps) {
+  var L = Array.isArray(corps.lignes) ? corps.lignes : [], change = {}, faites = [], faux = '';
+  if (!L.length) return refus_('INVALIDE', 'Coche au moins une séquence à renuméroter.');
+  var verrou = verrou_(28000);
+  try {
+    var d = lignesDep_(norm_(corps.seqColonne)); if (d.refus) return d.refus;
+    L.slice(0, MAX_IMPORT_LIGNES).forEach(function (x) {
+      var l = ligneSeq_(d.v, d.h, d.iSeq, x && x.de, x && x.ligne), a = titre_(x && x.a);
+      if (l.err || change[l.n]) faux = faux || l.err || 'La séquence ' + norm_(x.de) + ' est deux fois dans la liste.';
+      else if (!rangSeq_(a) || a.length > 20) faux = faux || 'Séquence ' + norm_(x.de) + ' : « ' + a.slice(0, 40) + ' » n’est pas un numéro de séquence.';
+      else if (cleSeq_(a) !== cleSeq_(x.de)) { change[l.n] = a; faites.push([l.n, norm_(d.v[l.n - 1][d.iSeq]), a]); }
+    });
+    var double = faux ? '' : numeroEnDouble_(d, change);
+    if (faux || double) return refus_('CONFLIT', (faux || 'Deux séquences porteraient le numéro ' + double + '.') + ' Rien n’a été renuméroté.');
+    if (!faites.length) return refus_('INCHANGE', 'Ces séquences portent déjà ces numéros.');
+    var dn = { lignes: faites, paires: pairesDe_(d.v, d.h, d.iSeq, avecNumeros_(d, change)) };
+    if (JSON.stringify(dn).length > MAX_CASE) return refus_('INVALIDE', 'Trop de numéros d’un coup : rien n’a été renuméroté. Fais-le en plusieurs fois, épisode par épisode.');
+    var ligne = ecrireJournal_({ EMAIL: base.email, ACTION: ACTION_NUMEROS, ONGLET: ONGLETS.dep, COLONNE: titre_(d.v[d.h][d.iSeq]), APRES: listeNumeros_(faites), DONNEES: JSON.stringify(dn) });
+    SpreadsheetApp.flush();
+    dn.pdt = suivreNumeros_(dn.paires); dn.suivi = true;
+    ecrireNumeros_(d, change); noterDonnees_(ligne, dn);     // le tout en une seule fois
+    SpreadsheetApp.flush();
+  } finally { verrou.releaseLock(); }
+  evenement_({ type: 'numeros', auteur: base.email, n: faites.length, texte: listeNumeros_(faites) });
+  return extend_(base, { fait: 'renumerote', n: faites.length, attente: enAttente_(base) });
+}
+/** Les numéros d'avant reviennent, et ce qui les suivait avec eux. Tout ou rien ; force = sans les séquences qui ne sont plus là. */
+function annulerNumeros_(base, e, corps) {
+  var d = lignesDep_(norm_(corps.seqColonne)), change = {}, absentes = [], dn = e.donnees; if (d.refus) return d.refus;
+  if (depuis_(table_(ONGLETS.journal, JOURNAL_COLS), e).some(changeNumeros_)) return refus_('CONFLIT', 'Des numéros ont encore changé depuis : annule d’abord le changement le plus récent. Rien n’a été annulé.');
+  (dn.lignes || []).forEach(function (l) {
+    if (norm_((d.v[l[0] - 1] || [])[d.iSeq]) === l[1]) return;      // jamais écrit : Google s'était arrêté avant
+    var x = ligneSeq_(d.v, d.h, d.iSeq, l[2], l[0]);
+    if (x.err) absentes.push(l[2]); else change[x.n] = l[1];
+  });
+  if (absentes.length && !corps.force) return refus_('CONFLIT', 'Des séquences renumérotées ne sont plus dans le dépouillement. Annuler quand même remet le numéro des autres.', { actuel: 'Séquences absentes : ' + absentes.join(', ') });
+  var double = numeroEnDouble_(d, change);
+  if (double) return refus_('CONFLIT', 'Une autre séquence porte aujourd’hui le numéro ' + double + '. Rien n’a été annulé.');
+  revenirNumeros_(e); ecrireNumeros_(d, change);
+  SpreadsheetApp.flush();
+  ecrireJournal_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: ONGLETS.dep, COLONNE: e.colonne, AVANT: e.apres, APRES: '(numéros d’avant)', SOUMISSION: marque_(e) });
+  return { ok: true, extra: { attente: enAttente_(base) } };
 }
 
 /* ---------- pour les e-mails : nom du décor d'une ligne ---------- */
@@ -3170,6 +3802,14 @@ function lireOnglet_(nom, avecFonds) {
   return out;
 }
 
+function md5_(t) { return Utilities.base64EncodeWebSafe(Utilities.computeDigest(Utilities.DigestAlgorithm.MD5, t, Utilities.Charset.UTF_8)).replace(/=+$/, ''); }
+/** Empreinte des textes du dépouillement, tels qu'affichés : dit si quelque chose a changé depuis une lecture. */
+function empreinteDep_(v) {
+  var n = v.length;
+  while (n && v[n - 1].join('') === '') n--;
+  return md5_(JSON.stringify(v.slice(0, n)));
+}
+
 /** Tout ce qu'il faut à l'app, avec une empreinte : si l'app a déjà cette version, rien n'est renvoyé. */
 function projet_(connu) {
   var ss = SpreadsheetApp.getActiveSpreadsheet();
@@ -3181,11 +3821,12 @@ function projet_(connu) {
     questions: lireOnglet_(ONGLETS.questions, false).valeurs,
     pdt: pdtEnPlace_(),
     scenarios: listerScenarios_(ss),
+    versions: versionsTapees_(),
     fiches: listeFiches_(false),
     drive: dossiersDrive_(false)
   };
-  var empreinte = Utilities.base64EncodeWebSafe(Utilities.computeDigest(
-    Utilities.DigestAlgorithm.MD5, JSON.stringify(donnees), Utilities.Charset.UTF_8)).replace(/=+$/, '');
+  donnees.dep.empreinte = empreinteDep_(donnees.dep.valeurs);
+  var empreinte = md5_(JSON.stringify(donnees));
   if (connu && connu === empreinte) return { inchange: true, empreinte: empreinte, lu: new Date().toISOString() };
   donnees.empreinte = empreinte;
   donnees.lu = new Date().toISOString();

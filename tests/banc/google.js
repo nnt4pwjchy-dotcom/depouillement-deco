@@ -30,8 +30,18 @@ function creerMonde(options) {
     verrouOccupe: false, mailsAujourdhui: 0, autresClasseurs: {}, coupee: false, forcer: null };   // forcer : variables du script remplacées
   M.maintenant = () => Date.now() + M.decalage;
   M.avancer = ms => { M.decalage += ms; };
+  // Google garde les écritures en attente et les envoie d'un bloc à la lecture suivante, ou à flush(). couperAuBloc = n : il s'arrête juste
+  // avant d'envoyer le n-ième bloc, et rien de ce bloc n'est écrit.
+  const PARTS = ['v', 'bg', 'notes', 'gras', 'merges', 'maxR', 'maxC'], copier = x => x instanceof Map ? new Map(x) : Array.isArray(x) ? x.map(copier) : x;
+  const photo = () => Object.entries(M.onglets).map(([n, F]) => [n, PARTS.map(k => copier(F[k]))]);
+  function envoyer(cle) {
+    if (!/^sheet\.(lire|meta|flush)$/.test(cle)) { M.enAttente = true; return; }
+    if (M.enAttente && ++M.blocs === M.couperAuBloc) { M.coupee = true; for (const [n, x] of M.envoye) PARTS.forEach((k, i) => { M.onglets[n][k] = x[i]; }); return; }
+    M.enAttente = false; M.envoye = photo();
+  }
   // chaque opération est comptée ; elle fait avancer l'horloge si son coût est donné, et l'exécution s'arrête une fois le temps écoulé
   function cout(cle, n) {
+    if (M.couperAuBloc && cle.startsWith('sheet.')) envoyer(cle);
     M.compte[cle] = (M.compte[cle] || 0) + 1;
     if (n) M.compte[cle + ':cellules'] = (M.compte[cle + ':cellules'] || 0) + n;
     const c = o.couts && o.couts[cle];
@@ -88,7 +98,7 @@ function creerMonde(options) {
 
   class Feuille {
     constructor(nom, lignes) {
-      Object.assign(this, { nom, maxR: o.maxR, maxC: o.maxC, bg: new Map(), merges: [] });
+      Object.assign(this, { nom, maxR: o.maxR, maxC: o.maxC, bg: new Map(), notes: new Map(), gras: new Map(), merges: [] });   // gras : mots mis en forme dans une case
       this.v = (lignes || []).map(l => l.map(x => typeof x === 'string' ? x : saisir(x)));   // les données de départ sont déjà du texte
       while (this.maxR < this.v.length) this.maxR += 500;
       this.maxC = Math.max(this.maxC, ...this.v.map(l => l.length));
@@ -98,14 +108,17 @@ function creerMonde(options) {
       while (this.v.length < r) this.v.push([]);
       const l = this.v[r - 1];
       while (l.length < c) l.push('');
-      l[c - 1] = x;
+      l[c - 1] = x; this.gras.delete(cle(r, c));
     }
     dernR() { for (let i = this.v.length; i > 0; i--) if (this.v[i - 1].some(c => affiche(c) !== '')) return i; return 0; }
     dernC() { let w = 0; for (const l of this.v) for (let c = l.length; c > w; c--) if (affiche(l[c - 1]) !== '') { w = c; break; } return w; }
-    decalerFonds(ou) {   // ou(r, c) : la nouvelle place d'une couleur, ou null si sa case disparaît
-      const n = new Map();
-      for (const [k, x] of this.bg) { const y = ou(...k.split(':').map(Number)); if (y) n.set(cle(...y), x); }
-      this.bg = n;
+    decaler(ou) {   // ou(r, c) : la nouvelle place d'une case, ou null si elle disparaît ; ses couleurs, ses notes et ses mots en gras la suivent
+      for (const carte of ['bg', 'notes', 'gras']) {
+        const n = new Map();
+        for (const [k, x] of this[carte]) { const y = ou(...k.split(':').map(Number)); if (y) n.set(cle(...y), x); }
+        this[carte] = n;
+      }
+      this.merges = this.merges.map(([r, c, nr, nc]) => { const y = ou(r, c); return y && [...y, nr, nc]; }).filter(Boolean);
     }
     fond(r, c, x) { if (x == null || x === '#ffffff') this.bg.delete(cle(r, c)); else this.bg.set(cle(r, c), x); }
     // pour les tests : tout le texte affiché, et les lignes par titre de colonne
@@ -140,14 +153,24 @@ function creerMonde(options) {
     setValues(t) { this.taille(t); return this.ecrire(this.nr * this.nc, (r, c, i, j) => this.F.ecrire(r, c, saisir(t[i][j]))); }
     setBackground(x) { return this.ecrire(1, (r, c) => this.F.fond(r, c, x)); }
     setBackgrounds(t) { this.taille(t); return this.ecrire(this.nr * this.nc, (r, c, i, j) => this.F.fond(r, c, t[i][j])); }
+    breakApart() {
+      const dans = m => m[0] < this.r + this.nr && m[0] + m[2] > this.r && m[1] < this.c + this.nc && m[1] + m[3] > this.c, tout = m => m[0] >= this.r && m[0] + m[2] <= this.r + this.nr && m[1] >= this.c && m[1] + m[3] <= this.c + this.nc;
+      if (this.F.merges.some(m => dans(m) && !tout(m))) throw new Error('Vous devez sélectionner toutes les cellules d\'une plage fusionnée pour les fusionner ou les séparer.');
+      this.F.merges = this.F.merges.filter(m => !dans(m));
+      return this.ecrire(1, () => {});
+    }
+    merge() { this.F.merges.push([this.r, this.c, this.nr, this.nc]); return this.ecrire(1, () => {}); }
     clearContent() { return this.ecrire(1, (r, c) => this.F.ecrire(r, c, '')); }
     setWrap() { return this; }
     copyTo(P, opt) {
       P.grille((r, c, i, j) => {
         const r0 = this.r + i % this.nr, c0 = this.c + j % this.nc;
         P.F.fond(r, c, this.F.bg.get(cle(r0, c0)));
-        if (!opt || !opt.formatOnly) P.F.ecrire(r, c, this.F.lire(r0, c0));
+        if (opt && opt.formatOnly) return;
+        P.F.ecrire(r, c, this.F.lire(r0, c0));
+        for (const carte of ['notes', 'gras']) if (this.F[carte].has(cle(r0, c0))) P.F[carte].set(cle(r, c), this.F[carte].get(cle(r0, c0))); else P.F[carte].delete(cle(r, c));
       });
+      cout('sheet.ecrire', P.nr * P.nc);
       return this;
     }
     getRow() { return this.r; }
@@ -173,34 +196,37 @@ function creerMonde(options) {
       return this;
     }
     insertRowAfter(r) { return this.insertRowsAfter(r, 1); }
-    insertRowsAfter(r, n) {   // les nouvelles lignes reprennent la mise en forme de celle du dessus
+    insertRowsBefore(r, n) { return this.insertRowsAfter(r - 1, n, r); }
+    insertRowsAfter(r, n, comme) {   // les nouvelles lignes reprennent la mise en forme de celle du dessus (insertRowsBefore : de celle du dessous)
       cout('sheet.inserer', n);
-      const F = this.F, modele = [...F.bg].filter(([k]) => Number(k.split(':')[0]) === r);
+      if (r < 0 || r > this.F.maxR || (comme || r) > this.F.maxR) throw new Error('Ces lignes sont hors limites.');
+      const F = this.F, modele = [...F.bg].filter(([k]) => Number(k.split(':')[0]) === (comme || r));
       while (F.v.length < r) F.v.push([]);
       F.v.splice(r, 0, ...Array.from({ length: n }, () => []));
-      F.maxR += n; F.decalerFonds((a, c) => [a > r ? a + n : a, c]);
+      F.maxR += n; F.decaler((a, c) => [a > r ? a + n : a, c]);
       for (let i = 1; i <= n; i++) for (const [k, x] of modele) F.bg.set(cle(r + i, k.split(':')[1]), x);
       return this;
     }
     insertColumnsAfter(c, n) {
       cout('sheet.inserer', n);
       for (const l of this.F.v) { while (l.length < c) l.push(''); l.splice(c, 0, ...Array(n).fill('')); }
-      this.F.maxC += n; this.F.decalerFonds((r, x) => [r, x > c ? x + n : x]);
+      this.F.maxC += n; this.F.decaler((r, x) => [r, x > c ? x + n : x]);
       return this;
     }
     deleteColumn(c) {
       cout('sheet.supprimer', 1);
       if (c < 1 || c > this.F.maxC) throw new Error('Ces colonnes sont hors limites.');
       for (const l of this.F.v) if (l.length >= c) l.splice(c - 1, 1);
-      this.F.maxC--; this.F.decalerFonds((r, x) => x === c ? null : [r, x > c ? x - 1 : x]);
+      this.F.maxC--; this.F.decaler((r, x) => x === c ? null : [r, x > c ? x - 1 : x]);
       return this;
     }
     deleteRow(r) { return this.deleteRows(r, 1); }
     deleteRows(r, n) {
       cout('sheet.supprimer', n);
-      if (r < 1 || r > this.F.maxR) throw new Error('Ces lignes sont hors limites.');
+      if (r < 1 || r + n - 1 > this.F.maxR) throw new Error('Ces lignes sont hors limites.');
+      if (n >= this.F.maxR - (this.F.figees || 0)) throw new Error('Impossible de supprimer toutes les lignes non figées.');
       this.F.v.splice(r - 1, n);
-      this.F.maxR -= n; this.F.decalerFonds((a, c) => a >= r && a < r + n ? null : [a >= r + n ? a - n : a, c]);
+      this.F.maxR -= n; this.F.decaler((a, c) => a >= r && a < r + n ? null : [a >= r + n ? a - n : a, c]);
       return this;
     }
   }
@@ -343,7 +369,7 @@ function creerMonde(options) {
   }
   /** contexte neuf, compteurs remis à zéro ; { coupee: true } si Google a arrêté l'exécution */
   M.executer = f => {
-    Object.assign(M, { compte: {}, coupee: false, debut: M.maintenant() });
+    Object.assign(M, { compte: {}, coupee: false, debut: M.maintenant(), blocs: 0, enAttente: false, envoye: M.couperAuBloc ? photo() : null });
     try { return f(contexte()); }
     catch (e) { if (!M.coupee) throw e; return { coupee: true }; }
     finally { M.dernier = { duree: M.maintenant() - M.debut, compte: M.compte, coupee: M.coupee }; M.debut = 0; M.coupee = false; }

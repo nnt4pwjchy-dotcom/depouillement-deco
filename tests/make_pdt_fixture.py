@@ -1,8 +1,10 @@
 # Plans de travail (PDT) inventés pour les tests (version 18) : des « strips », une ligne par séquence, comme les lit src/pdt.js.
-# Usage : python3 tests/make_pdt_fixture.py  ->  tests/fixtures/pdt-3.0.pdf et tests/fixtures/pdt-3.1.pdf
+# Usage : python3 tests/make_pdt_fixture.py  ->  tests/fixtures/pdt-3.0.pdf, pdt-3.1.pdf et pdt-ep1.pdf
 # Contenu entièrement inventé (séquences du jeu de test). Volontairement dedans : un numéro absent du dépouillement (12pel), une ville
 # vide, « LYON ? » et « XXX (Suisse) » à reprendre tels quels, des pages qui ne tombent pas juste (J6), les jours 7 et 8 qui manquent,
 # une séquence à lettres tournée sur deux jours (307A, 307C), une séquence après la dernière bande (311 BIS, sans date).
+# pdt-ep1.pdf (version 19) : l'épisode 1 écrit 101, 102… pour les séquences 1, 2… ; la 104 n'a pas le décor de la séquence 4, et 104A
+# n'est pas dans le dépouillement.
 from pathlib import Path
 from reportlab.lib.pagesizes import A4, landscape
 from reportlab.pdfgen import canvas
@@ -63,4 +65,13 @@ strips('pdt-3.1.pdf', [
     (6, 'mardi 19 janvier 2027', '1', [S301, S307A]),
     (7, 'mercredi 20 janvier 2027', '1 1/8', [S4b, S4Bb]),
     (8, 'jeudi 21 janvier 2027', '1 2/8', [S302, S307C, S311]),
+], [])
+# épisode 1 écrit à partir de 101 ; décor coupé par la largeur de la colonne (« GARAGE - ATEL »)
+S101, S102, S103 = ('101',) + S1[1:3] + ('GARAGE - ATEL',) + S1[4:], ('102',) + S2[1:], ('103',) + S3[1:]
+S104, S104A, S104B = ('104',) + S4[1:3] + ('COMMISSARIAT',) + S4[4:], ('104A',) + S4[1:], ('104 B',) + S4B[1:]
+strips('pdt-ep1.pdf', [
+    (3, 'jeudi 14 janvier 2027', '1 6/8', [S101, S102]),
+    (4, 'vendredi 15 janvier 2027', '1 6/8', [S103, S201]),
+    (5, 'lundi 18 janvier 2027', '1 1/8', [S104, S104B]),
+    (6, 'mardi 19 janvier 2027', '7/8', [S104A]),
 ], [])

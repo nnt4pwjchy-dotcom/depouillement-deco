@@ -1,0 +1,45 @@
+
+/* ---------- version 19 : numéros décalés (decales.js) ---------- */
+.nutete { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin: 22px 0 10px; }
+.nutete .ph { margin: 0 10px 0 0; }
+.nupage .view-title + .pfich, .nupage .view-title + .log { margin-top: 12px; }
+.nudit { color: var(--alert); font-size: 16px; font-weight: 600; }
+.tn .nc label { display: grid; place-items: center; width: 44px; height: 44px; cursor: pointer; }
+.tn .nc input { width: 20px; height: 20px; margin: 0; accent-color: var(--ink); cursor: inherit; }
+.tn .ns > div { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: start; gap: 2px 12px; }
+.tn .na { display: block; margin-top: 2px; color: var(--muted); font-size: 15px; overflow-wrap: anywhere; }
+.tn .nl, .tn .ni { overflow-wrap: anywhere; }
+.tn .nn input { width: 108px; min-height: 44px; padding: 0 12px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); color: var(--fg); font-family: var(--f-mono); font-size: 16px; font-weight: 700; }
+.tn .nn input[aria-invalid="true"] { border-color: var(--alert); }
+.nuerr { display: block; margin-top: 2px; color: var(--alert); font-size: 15px; font-weight: 600; }
+/* onglet Tournage : ce que le PDT écrit sous un numéro à vérifier */
+.tj .cd .chip { margin: 0 6px; }
+.ecartbox a.btn, #impRes a.btn { text-decoration: none; }
+
+@media (min-width: 761px) {
+  .pretour + .vtfixe { margin-top: 0; padding-top: 8px; }   /* le lien de retour reste entier */
+  .tj.tn thead th:nth-child(1) { width: 60px; }
+  .tj.tn thead th:nth-child(2) { width: auto; padding-left: 12px; }
+  .tj.tn thead th:nth-child(3) { width: 21%; }
+  .tj.tn thead th:nth-child(4) { width: 150px; }
+  .tj.tn thead th:nth-child(5) { width: 25%; }
+  .tj.tn tbody th, .tj.tn tbody td { padding: 10px 12px; vertical-align: top; border-top: 1px solid var(--line); background: none; }
+  .tj.tn tbody tr:first-child th, .tj.tn tbody tr:first-child td { border-top: 0; }
+  .tj.tn tbody .nc { padding: 2px 4px 2px 10px; box-shadow: inset 6px 0 0 var(--dc, var(--sunk)); }
+  .tj.tn tbody .nn { padding-block: 5px; }
+  .tj.tn .nl, .tj.tn .ni { padding-top: 13px; }
+}
+@media (max-width: 760px) {
+  .nupage .vtbtns { flex: 1 1 100%; }
+  .nupage .vtbtns:not(:has(.nudit:empty)) { gap: 12px; }
+  .nutete { margin-top: 18px; }
+  .nutete .ph { flex: 1 1 100%; }
+  /* une carte par séquence : la case, la séquence, puis ce que dit la référence et le nouveau numéro */
+  .tj.tn tr { grid-template-columns: 44px minmax(0, 1fr); grid-template-areas: "case seq" "case la" "case num" "case ici"; gap: 0 4px; padding: 10px 16px 12px 10px; box-shadow: inset 6px 0 0 var(--dc, var(--sunk)); }
+  .tj.tn .nc { grid-area: case; }
+  .tj.tn tbody .ns { grid-area: seq; display: block; margin: 0; padding: 0; background: none; }
+  .tj.tn .nl { grid-area: la; padding-top: 8px; font-size: 15px; }
+  .tj.tn .nn { grid-area: num; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding-top: 8px; font-size: 15px; }
+  .tj.tn .ni { grid-area: ici; padding-top: 6px; font-size: 15px; }
+  .tn .nl .smonly, .tn .ni .smonly { color: var(--muted); }
+}

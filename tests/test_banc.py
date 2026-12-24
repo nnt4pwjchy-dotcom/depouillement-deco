@@ -75,11 +75,14 @@ async def revenir(pg):
 
 def pdf(nom, fixture): return {'name': nom, 'mimeType': 'application/pdf', 'buffer': (FIX / fixture).read_bytes()}
 
-def xlsx(nom, lignes):
-    wb = openpyxl.Workbook(); f = io.BytesIO()
-    for l in lignes: wb.active.append([None if x == '' else x for x in l])
-    wb.save(f)
+def classeur(nom, wb):
+    f = io.BytesIO(); wb.save(f)
     return {'name': nom, 'mimeType': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'buffer': f.getvalue()}
+
+def xlsx(nom, lignes):
+    wb = openpyxl.Workbook()
+    for l in lignes: wb.active.append([None if x == '' else x for x in l])
+    return classeur(nom, wb)
 
 
 # ---------- plan de travail et onglet Tournage ----------
@@ -119,8 +122,12 @@ async def plan_de_travail(g):
     check('Tournage par décor : premier jour du GARAGE', '14 janv' in garage and 'GRENOBLE' in garage, garage)
     await aller(p, 'seq-3'); t = await lire(p, '.deppanel .ctxf')
     check('page séquence : ville de tournage, jour et source', 'grenoble · ven. 15 janv. · j4 pdt' in t, t)
+    cadre = """(() => { const e = document.querySelector('.tourb'), c = getComputedStyle(e), b = getComputedStyle(e.querySelector('.src-b')); return [e.innerText.replace(/\\s+/g, ' '), c.borderTopStyle, c.borderTopColor === getComputedStyle(e.querySelector('b')).color, b.borderTopWidth]; })()"""
+    v = await p.evaluate(cadre)
+    check('page séquence : toute la ligne Tournage est dans un encadré bleu, comme l’étiquette PDT', v == ['GRENOBLE · ven. 15 janv. · J4 PDT', 'dashed', True, '0px'], v)
     await aller(p, 'seq-201'); t = await lire(p, '.deppanel .ctxf')
-    check('page séquence : date de la FDS, et ce que le PDT prévoyait', 'jeu. 14 janv.' in t and 'fds' in t and 'le pdt v3.0 la prévoyait ven. 15 janv.' in t, t)
+    check('page séquence : date de la FDS, et ce que le PDT prévoyait', 'jeu. 14 janv.' in t and 'fds' in t and re.search(r'le pdt v3\.0 la prévoyait ven\. 15 janv\.(?!\.)', t), t)
+    check('page séquence : trait plein quand la FDS confirme le jour', await p.evaluate("getComputedStyle(document.querySelector('.tourb')).borderTopStyle") == 'solid')
 
     # nouveau PDT : ce qui a bougé, puis il remplace le précédent
     await g.google('M.avancer(120000)'); await aller(p, 'tournage')
@@ -135,6 +142,8 @@ async def plan_de_travail(g):
 
     c = await g.ouvrir(CONTRIB, TEL); await aller(c, 'tournage'); await c.wait_for_selector('table.tj')
     check('Tournage d’un contributeur : il consulte, sans déposer', await c.locator('#pdtFile').count() == 0 and '20 janv' in await lire(c, '#main'))
+    await aller(c, 'seq-3'); lignes = (await c.locator('.tourb').inner_text()).split('\n')
+    check('page séquence au téléphone : la ville, puis la date dessous', lignes[0] == 'GRENOBLE' and re.fullmatch(r'[a-z]+\. \d+ janv\. · J\d+ PDT', lignes[1]) and len(lignes) == 2, lignes)
 
 
 # ---------- proposition d'un contributeur, validation, annulation ----------
@@ -145,7 +154,14 @@ async def propositions(g):
     check('contributeur : une proposition part, le Sheet ne change pas', ok and await g.google("M.seq('202').ACCESSOIRES") == 'Thermos.')
     p = await g.ouvrir(ADMIN)
     check('administrateur : l’onglet des propositions apparaît', await p.locator('#tabProp').is_visible() and '1 proposition à valider' in await lire(p, '#tabProp'), await lire(p, '#tabs'))
-    await aller(p, 'propositions'); await p.wait_for_selector('.pcard'); await p.locator('.pcard textarea').first.fill('Thermos, carte routière, jumelles.'); await p.click('[data-act=webPValider]')
+    await aller(p, 'propositions'); await p.wait_for_selector('.pcard')
+    check('proposition : l’avant et l’après à la suite, trois boutons, ni champ ni commentaire ouverts', (await lire(p, '.pdiff')).split() == 'thermos. → devient thermos, carte routière.'.split()
+          and [x.strip() for x in await p.locator('.pcard .row button').all_inner_texts()] == ['VALIDER', 'CORRIGER', 'REFUSER', 'COMMENTER'] and not await p.locator('.pcard textarea, .pcard input').count(), await lire(p, '.pcard'))
+    await p.click('[data-act=webPCommOuvrir]'); await p.locator('.pcard .pcin').fill('Laquelle ?'); await p.click('[data-act=webPCommenter]')
+    check('commentaire : ouvert à la demande, refermé une fois envoyé', await attendre(p, '.pcom', 'Laquelle ?') and not await p.locator('.pcard .pcin').count(), await lire(p, '.pcard'))
+    await p.click('[data-act=webPCorriger]'); await p.locator('.pcard textarea').fill('x'); await p.click('[data-act=webPCorrFermer]'); await p.click('[data-act=webPCorriger]')
+    check('« Annuler la correction » oublie ce qui était tapé', await p.locator('.pcard textarea').input_value() == 'Thermos, carte routière.')
+    await p.locator('.pcard textarea').fill('Thermos, carte routière, jumelles.'); await p.click('[data-act=webPValider]')
     ok = await g.google_devient("M.seq('202').ACCESSOIRES === 'Thermos, carte routière, jumelles.'")
     check('administrateur : valider avec une correction écrit le texte corrigé', ok and await attendre(p, '.pcard', 'validée avec ta correction'), await lire(p, '#main'))
     await revenir(c); check('contributeur : le texte validé arrive chez lui', await attendre(c, '#main', 'jumelles'))
@@ -161,6 +177,128 @@ async def propositions(g):
     await c.locator('#qPoser').click(); await c.fill('#qmTexte', 'Quel modèle de voiture ?'); await c.click('#qmSend')
     if await c.locator('#qmErr:visible').count(): await c.click('#qmDeco'); await c.click('#qmSend')
     check('question posée : écrite dans l’onglet QUESTIONS', await g.google_devient("!!M.onglets.QUESTIONS && M.onglets.QUESTIONS.objets().some(q => q.QUESTION === 'Quel modèle de voiture ?')"))
+
+
+async def episode_un(g):
+    """version 19 : le PDT écrit 101, 102… les séquences 1, 2… de l'épisode 1 ; ni numéro changé, ni lien fait à la main"""
+    p = await g.ouvrir(ADMIN); await aller(p, 'tournage')
+    await p.set_input_files('#pdtFile', pdf('PDT 4.0 Strips.pdf', 'pdt-ep1.pdf')); await p.wait_for_selector('.pvers')
+    t = await lire(p, '#main'); doute = p.locator('.pver', has_text='« 104 »')
+    check('épisode 1 : 101, 102… du PDT sont les séquences 1, 2… du dépouillement', '4 numéros de l’épisode 1 reliés : 101 à 104 dans le pdt = 1 à 4 dans le dépouillement' in t, t)
+    choix = await p.locator('.pvers').first.locator('select').evaluate_all('l => l.map(s => s.value)')
+    check('épisode 1 : un autre décor, ou une lettre en plus, reste à relier sans choix par défaut', 'à vérifier · 3 points' in t and choix == ['', ''], (choix, t))
+    check('épisode 1 : les deux décors sont montrés, et la séquence 4 est proposée', 'commissariat séquence 4 dans le dépouillement : appartement lea, salon' in re.sub(r'\s+', ' ', (await doute.inner_text()).lower())
+          and await doute.locator('option[value="4"]').count() == 1, await doute.inner_text())
+    await p.locator('[data-act=pdtAppliquer]').first.click(); await g.google_devient('!!M.onglets.PDT && M.onglets.PDT.dernR() === 8')
+    liens = await g.google("Object.fromEntries(M.onglets.PDT.objets().map(l => [l['NUMERO PDT'], l.SEQUENCE]))")
+    check('épisode 1 : l’onglet PDT garde le numéro écrit et la séquence reliée', liens == {'101': '1', '102': '2', '103': '3', '201': '201', '104': '', '104 B': '4B', '104A': ''}, liens)
+
+    # un PDT appliqué avec la version 18, sans ces liens : la règle vaut aussi, sans le déposer à nouveau
+    await g.google("{ const D = M.onglets.PDT; for (const l of D.objets()) if (/^1/.test(l['NUMERO PDT'])) D.ecrire(l._ligne, 1, ''); }"); await revenir(p); await p.wait_for_timeout(600)
+    await aller(p, 'seq-3'); t = await lire(p, '.deppanel .ctxf')
+    check('épisode 1 : date et ville sur la page de la séquence, avec le numéro du PDT', 'grenoble · ven. 15 janv. · j4 pdt écrit « 103 »' in t, t)
+    await aller(p, 'tournage'); await p.wait_for_selector('.tavis'); t = await lire(p, '#main')
+    check('épisode 1 : seuls les numéros à vérifier sont annoncés', '2 numéros du pdt ne sont pas dans le dépouillement' in t, t)
+
+    # le choix fait à la main passe avant la règle, et se garde
+    await aller(p, 'pdt'); await p.locator('.pver', has_text='« 104 »').locator('select').select_option('4')
+    await p.locator('summary', has_text='de l’épisode 1 reliés').click(); await p.locator('.pver', has_text='« 102 »').locator('select').select_option('-')
+    await p.locator('[data-act=pdtAppliquer]').click()
+    ok = await g.google_devient("(l => l['104'] === '4' && l['102'] === '-' && l['101'] === '1')(Object.fromEntries(M.onglets.PDT.objets().map(l => [l['NUMERO PDT'], l.SEQUENCE])))")
+    await aller(p, 'seq-4'); t = await lire(p, '.deppanel .ctxf')
+    check('épisode 1 : le choix fait à la main passe avant la règle', ok and 'lun. 18 janv.' in t and 'écrit « 104 »' in t, t)
+
+    # FDS : même écriture, même règle (la lecture gardée sur le Drive, réécrite comme si la FDS disait 101, 102, 201, 104B)
+    await g.google("{ const f = Object.values(M.fichiers).find(x => /^fds-.*json$/.test(x.nom)); f.octets = Buffer.from(String(f.octets).replace('\"1\",\"2\",\"201\",\"4B\"', '\"101\",\"102\",\"201\",\"104B\"')); }")
+    q = await g.ouvrir(ADMIN); await aller(q, 'fds'); await q.wait_for_selector('.seqchip'); puces = await q.locator('.seqchip').all_inner_texts(); inconnus = await q.locator('.seqchip.unk').all_inner_texts()
+    await aller(q, 'seq-1'); t = await lire(q, '.deppanel .ctxf')
+    check('épisode 1 : une FDS qui écrit 101 date la séquence 1', puces[:4] == ['101', '102', '201', '104B'] and inconnus == ['999'] and 'jeu. 14 janv.' in t and 'fds écrit « 101 »' in t, (puces, inconnus, t))
+
+    # deux façons d'écrire mélangées, ou un film : 103 n'est plus forcément la séquence 3
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT, n = D.dernR() + 1; D.ecrire(n, 1, '150'); D.ecrire(n, D.txt()[0].indexOf('DECOR') + 1, 'QUAI'); for (const l of M.onglets.PDT.objets()) M.onglets.PDT.ecrire(l._ligne, 1, ''); }")
+    await revenir(p); await p.wait_for_timeout(600); await aller(p, 'pdt'); t = await lire(p, '#main')
+    check('épisode 1 : une séquence 150 dans le dépouillement, et la règle ne joue plus', 'de l’épisode 1' not in t and '« 101 » n’existe pas dans le dépouillement' in t, t)
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT, P = M.onglets.PARAMETRES; D.ecrire(D.dernR(), 1, '250'); for (const l of P.objets()) if (l.PARAMETRE === 'EPISODES') P.ecrire(l._ligne, 2, 'FILM'); }")
+    await revenir(p); await p.wait_for_timeout(600); t = await lire(p, '#main')
+    check('épisode 1 : jamais pour un film', 'de l’épisode 1' not in t and '« 101 » n’existe pas dans le dépouillement' in t, t)
+
+
+async def ecarts(g):
+    """version 19 : INT/EXT ou JOUR/NUIT différent du scénario : un clic met la valeur du scénario, le reste de la case EFFET ne change pas"""
+    p = await g.ouvrir(ADMIN)
+    CAS = [('EXT / NUIT', 'INT/EXT', 'EXT', 'INT', 'INT / NUIT'), ('Ext. jour', 'INT/EXT', 'EXT', 'INT', 'Int. jour'), ('INT./EXT. JOUR', 'INT/EXT', 'INT/EXT', 'EXT', 'EXT. JOUR'), ('int nuit', 'INT/EXT', 'INT', 'INT/EXT', 'int/ext nuit'),
+           ('INT / JOUR (pluie)', 'JOUR/NUIT', 'JOUR', 'NUIT', 'INT / NUIT (pluie)'), ('EXT N', 'JOUR/NUIT', 'NUIT', 'JOUR', 'EXT J'), ('INT / Après-midi', 'JOUR/NUIT', 'JOUR', 'NUIT', 'INT / Nuit'),
+           ('INT JOUR / NUIT', 'JOUR/NUIT', 'NUIT', 'JOUR', ''), ('INT JOUR, EXT NUIT', 'INT/EXT', 'INT', 'EXT', ''), ('EXT N', 'JOUR/NUIT', 'NUIT', 'SOIR', '')]
+    lus = [await p.evaluate("([t, k, dep, scen]) => window.__web.effetAvec(t, { k, dep, scen })", list(c[:4])) for c in CAS]
+    check('écart : seul le mot en cause est remplacé, dans la même casse ; rien si la case dit les deux', lus == [c[4] for c in CAS], lus)
+
+    # page séquence, administrateur : écrit tout de suite, noté à l'historique
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT, i = D.txt()[0].indexOf('EFFET') + 1; for (const l of D.objets()) if (l.SEQUENCE === '202') D.ecrire(l._ligne, i, 'EXT / JOUR'); else if (l.SEQUENCE === '1' || l.SEQUENCE === '2') D.ecrire(l._ligne, i, 'EXT / JOUR'); }")
+    await revenir(p); await p.wait_for_timeout(600); await aller(p, 'seq-202')
+    b = p.locator('.sband .ecartbox [data-act=ecPrendre]'); noms = await b.all_inner_texts()
+    ecart = await lire(p, '.sband .ecartbox')
+    check('écart : un bouton par différence, sur la page de la séquence', len(noms) == ecart.count('le dépouillement indique') and len(noms) >= 1 and all(re.match(r'mettre (int|ext|int/ext|jour|nuit)$', n.lower()) for n in noms), (noms, ecart))
+    for _ in noms: await p.locator('.sband .ecartbox [data-act=ecPrendre]').first.click(); await p.wait_for_timeout(500)
+    eff = await g.google("M.onglets.DEPOUILLEMENT.objets().find(l => l.SEQUENCE === '202').EFFET"); scen = await g.google("JSON.parse(Object.values(M.fichiers).filter(f => /^scenario-/.test(f.nom)).map(f => String(f.octets)).find(x => /\"id\":\"202\"/.test(x))).scenes.find(s => s.id === '202')")
+    check('écart : la case EFFET prend la valeur du scénario, et l’écart disparaît', eff == f"{scen['intExt']} / {scen['moment']}" and await p.locator('.sband .ecartbox').count() == 0, (eff, scen['intExt'], scen['moment']))
+    j = await g.google("M.onglets.JOURNAL.objets().filter(l => l.SEQUENCE === '202' && l.COLONNE === 'EFFET').map(l => [l.AVANT, l.APRES])")
+    check('écart : l’écriture est dans l’historique, donc annulable', len(j) == len(noms) and j[-1][1] == eff, j)
+
+    # tableau : la pastille ouvre une fenêtre avec le même bouton ; Chiffres : un bouton par ligne
+    await aller(p, 'sequences'); await p.locator('#row-seq-1 button.ecart').click(); await p.wait_for_selector('.wmodal .ecl')
+    t = await lire(p, '.wmodal'); check('écart : dans le tableau, ⚠ montre les deux valeurs et le bouton', 'séq. 1' in t and 'le dépouillement indique ext, le scénario int' in t and 'mettre int' in t and p.url.endswith('#sequences'), t)
+    await p.locator('.wmodal [data-act=ecPrendre]').click(); ok = await g.google_devient("M.onglets.DEPOUILLEMENT.objets().find(l => l.SEQUENCE === '1').EFFET === 'INT / JOUR'"); await p.wait_for_timeout(400)
+    check('écart : écrit depuis le tableau, la fenêtre se ferme', ok and await p.locator('.wmodal').count() == 0 and await p.locator('#row-seq-1 .ecart').count() == 0 and await p.evaluate("document.activeElement.className") == 'rowl', await p.evaluate("document.activeElement.outerHTML.slice(0, 80)"))
+    await aller(p, 'chiffres'); l = p.locator('.ecartpanel .trow:has(a[href="#seq-2"])')
+    await l.locator('[data-act=ecPrendre]').dblclick(); ok = await g.google_devient("M.onglets.DEPOUILLEMENT.objets().find(l => l.SEQUENCE === '2').EFFET === 'INT / JOUR'"); await p.wait_for_timeout(400)
+    check('écart : écrit depuis Chiffres, un double clic ne touche pas la ligne suivante', ok and await l.count() == 0, await lire(p, '.ecartpanel'))
+
+    # contributeur : une demande, pas une écriture
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT, i = D.txt()[0].indexOf('EFFET') + 1; for (const l of D.objets()) if (l.SEQUENCE === '1') D.ecrire(l._ligne, i, 'EXT / JOUR'); }")
+    q = await g.ouvrir(CONTRIB); await aller(q, 'seq-1'); await q.locator('.sband [data-act=ecPrendre]').click(); await q.wait_for_selector('.sband .ecartbox .chip.warn')
+    s = await g.google("[M.onglets.DEPOUILLEMENT.objets().find(l => l.SEQUENCE === '1').EFFET, M.onglets.SOUMISSIONS.objets().filter(l => l.SEQUENCE === '1').map(l => [l.COLONNE, l.STATUT])]")
+    check('écart, contributeur : la valeur du scénario est demandée, un administrateur la valide', s[0] == 'EXT / JOUR' and s[1] == [['EFFET', 'en attente']] and 'proposition en attente' in await lire(q, '.sband .ecartbox'), s)
+
+
+async def versions(g):
+    """version 19 : numéros de version tapés par un administrateur ; un numéro ne vaut que pour le fichier en place"""
+    await g.google("M.scenarios[0].nom = 'TEST EPISODE1.pdf'")
+    p = await g.ouvrir(ADMIN)
+    await aller(p, 'tournage'); await p.set_input_files('#pdtFile', pdf('PDT 3.0 Strips.pdf', 'pdt-3.0.pdf')); await p.wait_for_selector('.pvers')
+    await p.locator('[data-act=pdtAppliquer]').first.click(); await g.google_devient('!!M.onglets.PDT')
+    ok = await attendre(p, '#hVers', r'PDT\s*V3\.0'); v = await lire(p, '#hVers')
+    check('versions : un numéro absent du nom d’un scénario se voit', ok and v.startswith('scénario v2, v? pdt v3.0 dépouillement v?'), v)
+
+    # scénario : la fenêtre s'ouvre sur le premier numéro qui manque
+    await p.click('#hVers [data-k=scenario]'); await p.wait_for_selector('#vtForm'); await p.wait_for_timeout(60)
+    t = await lire(p, '.wmodal'); actif = await p.evaluate("document.activeElement.closest('label').innerText.toLowerCase()")
+    check('versions : une ligne par document, avec son fichier ; le champ à remplir est prêt', 'épisode 1' in actif and 'test episode1.pdf' in t and 'test episode2 v2.pdf' in t and 'pdt 3.0 strips.pdf' in t and 'dépouillement' in t, (actif, t))
+    await p.keyboard.type('v 4'); await p.mouse.click(5, 5); garde = await p.locator('.wmconfb').count(); await p.click('#wmGarder')
+    await p.keyboard.press('Enter'); ok = await attendre(p, '#hVers', r'Scénario\s*V2 à V4\s')
+    check('versions : un clic à côté ne perd pas la saisie ; Entrée enregistre', garde == 1 and ok and await p.locator('.wmodal').count() == 0, await lire(p, '#hVers'))
+    check('versions : le focus revient à l’encadré', await p.evaluate("document.activeElement.dataset.k") == 'scenario')
+
+    # contributeur : il voit les numéros, il ne les change pas
+    c = await g.ouvrir(CONTRIB); await c.click('#hVers summary'); t = await lire(c, '#hVers')
+    check('versions, contributeur : il voit le numéro tapé, sans pouvoir le changer', 'scénario v2 à v4' in t and 'épisode 1v4' in t.replace(' v4', 'v4') and await c.locator('#hVers button').count() == 0, t)
+    r = await g.google("M.appel('contrib@test.fr', 'noterVersions', { versions: [{ quoi: 'dep', version: '9' }] })")
+    check('versions : le script refuse un contributeur', r['code'] == 'REFUSE', r)
+
+    # PDT et dépouillement en une fois ; un PDT garde toujours un numéro
+    await p.click('#hVers [data-k=pdt]'); await p.wait_for_selector('#vtForm'); await p.fill('#vtP', ''); await p.click('#vtOk')
+    refus = await lire(p, '#vtErr'); await p.fill('#vtP', 'V3,0 b'); await p.fill('#vtD', 'bleue'); await p.click('#vtOk')
+    ok = await attendre(p, '#hVers', r'PDT\s*V3\.0 b\s*Dépouillement\s*bleue')
+    s = await g.google("[[...new Set(M.onglets.PDT.objets().map(l => l.VERSION))], M.onglets.PARAMETRES.txt().filter(l => /^VERSION/.test(l[0]))]")
+    check('versions : PDT et dépouillement écrits dans le Sheet', 'indique la version' in refus and ok and s == [['3.0 b'], [['VERSION DEPOUILLEMENT', 'bleue'] + [''] * (len(s[1][0]) - 2)]], (refus, s, await lire(p, '#hVers')))
+
+    # annulation, puis PDF remplacé : le numéro tapé ne passe pas au nouveau fichier
+    await aller(p, 'journal'); await p.wait_for_selector('#jList'); l = p.locator('#jList .jrow', has_text='version du PDT').first
+    await l.locator('[data-act=webJAnnuler]').click(); await l.locator('[data-act=webJAnnuler]').click()
+    check('versions : l’Historique remet le numéro d’avant', await attendre(p, '#hVers', r'PDT\s*V3\.0\s*Dép') and 'numéro de version d’avant' in await lire(p, '#jMsg'), await lire(p, '#hVers'))
+    await g.google("{ M.scenarios[0].maj += 86400000; M.avancer(700000); }"); await revenir(p)
+    check('versions : un PDF remplacé ne garde pas le numéro tapé pour l’ancien', await attendre(p, '#hVers', r'Scénario\s*V2, V\?'), await lire(p, '#hVers'))
+    await g.google("{ M.scenarios[0].nom = 'TEST EPISODE1 V5.pdf'; M.scenarios[0].maj += 86400000; M.avancer(700000); }"); await revenir(p)
+    check('versions : le numéro lu dans le nom du nouveau fichier s’affiche', await attendre(p, '#hVers', r'Scénario\s*V2 à V5'), await lire(p, '#hVers'))
 
 
 # ---------- import d'un tableau ----------
@@ -215,6 +353,228 @@ async def import_coupe(g):
     check('import en deux fois : les deux parties s’annulent depuis l’Historique', await g.google_devient(f'{ETAT} === {json.dumps(avant)}'), await g.google(NUMEROS))
 
 
+# ---------- import : remplacer tout le dépouillement ----------
+def tableau_recent(*sans):
+    """le tableau de départ, plus récent : 202 est une nouvelle séquence, 202 à 204 deviennent 203 à 205, 301 a disparu ; sans : épisodes retirés"""
+    D = json.loads((FIX / 'sheet-test.json').read_text(encoding='utf-8'))['tabs']['DEPOUILLEMENT']; H = D[0]
+    col = {' '.join(t.split()): i for i, t in enumerate(H)}; out = [H]
+    for l in ([*l, *[''] * (len(H) - len(l))] for l in D[1:]):
+        s = l[col['SEQUENCE']]
+        if s == '301' or (int(re.match(r'\d+', s)[0]) // 100 or 1) in sans: continue
+        if s == '202':
+            n = [''] * len(H)
+            for t, x in (('SEQUENCE', '202'), ('EFFET', 'INT / JOUR'), ('LIEU', 'PARIS'), ('DECOR', 'CAFE'), ('ACTION', 'MARC boit un café et regarde la rue.')): n[col[t]] = x
+            out.append(n)
+        if s in ('202', '203', '204'): l[col['SEQUENCE']] = str(int(s) + 1)
+        if s == '2': l[col['MEUBLAGE']] = ''
+        if s == '203': l[col['ACCESSOIRES']] = 'Dossier, deux classeurs rouges.'
+        out.append(l)
+    return out
+
+# à la main dans l'app : trois cases, une séquence ; deux questions
+A_LA_MAIN = """(() => {
+    const cel = (seq, colonne, texte) => M.appel('admin@test.fr', 'proposer', { type: 'cellule', champ: 'cellule', seqColonne: 'SEQUENCE', seq, ligne: M.seq(seq)._ligne, colonne, avant: M.seq(seq)[colonne], texte, direct: true });
+    cel('203', 'MEUBLAGE', 'Bureau, canapé vert.'); cel('1', 'ACCESSOIRES', 'Moto rouge, casque.'); cel('301', 'ACCESSOIRES', 'Valise bleue.');
+    M.appel('admin@test.fr', 'poserQuestion', { seq: '301', question: 'Quel quai ?', pour: ['MES'] }); M.appel('admin@test.fr', 'poserQuestion', { seq: '203', question: 'Quel canapé ?', pour: ['MES'] });
+    M.appel('admin@test.fr', 'proposer', { type: 'ajout', seqColonne: 'SEQUENCE', apres: '302', apresLigne: M.seq('302')._ligne, direct: true, valeurs: { SEQUENCE: '303', DECOR: 'TOIT', ACTION: 'LEA regarde la ville.' } });
+  })()"""
+
+async def tout_remplacer(p, nom='Dépouillement V4.xlsx', lignes=None):
+    """dépose le tableau et ouvre l'aperçu du remplacement"""
+    await aller(p, 'excel'); await p.set_input_files('#xlFile', xlsx(nom, lignes or tableau_recent())); await p.wait_for_selector('#impMap')
+    await p.click('#impApercu'); await p.check('#impModes input[value=tout]'); await p.wait_for_selector('#impRemplacer')
+
+async def remplacer_tout(g):
+    await g.google(A_LA_MAIN); avant = await g.google(ETAT); p = await g.ouvrir(ADMIN)
+    await aller(p, 'excel'); await p.set_input_files('#xlFile', xlsx('Dépouillement V4.xlsx', tableau_recent())); await p.wait_for_selector('#impMap'); await p.click('#impApercu')
+    t = await lire(p, '#impDecalees')
+    check('import case par case : les numéros décalés sont annoncés', '3 séquences ont changé de numéro' in t and '202 → 203, 203 → 204, 204 → 205' in t, t)
+    await p.check('#impModes input[value=tout]'); await p.wait_for_selector('#impRemplacer'); t = await lire(p, '#impApercuBox')
+    check('remplacer : l’aperçu donne le compte, avant et après', await lire(p, '#impCompte') == '14 séquences après le remplacement, 14 aujourd’hui' and '1 nouvelle, 2 disparues, 3 changent de numéro' in t, t)
+    quai, toit = p.locator('#impRetirees .impli', has_text='Séq. 301'), p.locator('#impRetirees .impli', has_text='Séq. 303'); q = await quai.inner_text()
+    check('remplacer : une séquence disparue est montrée avec ce qui se perd (question, texte écrit dans l’app)', 'QUAI' in q and '1 question' in q and 'Valise bleue.' in q and 'écrit dans l’app par admin@test.fr' in q, q)
+    check('remplacer : elle est retirée sauf si on la garde ; celle ajoutée dans l’app est gardée d’office', not await quai.locator('input').is_checked() and await toit.locator('input').is_checked())
+    main = [re.sub(r'\s+', ' ', x) for x in await p.locator('#impMain .impli').all_inner_texts()]
+    check('remplacer : les textes écrits dans l’app et différents du tableau sont gardés d’office', len(main) == 2 and 'Séq. 1 · ACCESSOIRES' in main[0] and 'Séq. 204 · MEUBLAGE aujourd’hui 203' in main[1] and await p.locator('#impMain input[value=""]:checked').count() == 2, main)
+    check('remplacer : la case que le tableau vide est annoncée', 'séq. 2 · meublage' in re.sub(r'\s+', ' ', await p.locator('#impVidees').evaluate('e => e.textContent')).lower())
+    check('remplacer : rien n’est écrit avant l’accord', await g.google(ETAT) == avant)
+    await p.click('#impRemplacer'); arme = await lire(p, '#impRemplacer'); await quai.locator('input').check(); apres = await lire(p, '#impRemplacer')
+    check('remplacer : deux clics, et un choix changé redemande la confirmation', arme == 'confirmer : 14 séquences à la place de 14' and apres == 'remplacer tout le dépouillement' and '15 séquences après' in await lire(p, '#impCompte'), (arme, apres))
+    await quai.locator('input').uncheck(); await p.locator('#impMain .impli', has_text='Séq. 1 ').locator('input[value="1"]').check(); await p.check('#impVides')
+    await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes'); t = await lire(p, '#impRes')
+    check('remplacé : le résultat dit ce qui a été fait', '14 séquences (14 avant). 1 nouvelle, 1 retirée, 3 ont changé de numéro' in t, t)
+    n, L = await g.google(NUMEROS), await g.google("['1', '2', '202', '204'].map(n => M.seq(n))")
+    check('remplacé : les séquences du tableau, et celle ajoutée dans l’app à sa place', n == '1 2 3 4 4 B 201 202 203 204 205 302 303 307 311 BIS', n)
+    check('remplacé : chaque choix est suivi', L[0]['ACCESSOIRES'] == 'Clé à molette, chiffon.' and L[1]['MEUBLAGE'] == 'Bureau métal.' and L[2]['DECOR'] == 'CAFE' and L[3]['MEUBLAGE'] == 'Bureau, canapé vert.' and L[3]['ACCESSOIRES'] == 'Dossier, deux classeurs rouges.', L)
+    check('remplacé : version du dépouillement en haut', await attendre(p, '#hVers', r'Dépouillement\s*V4'))
+    await aller(p, 'seq-204'); check('remplacé : la question suit sa séquence', await attendre(p, '#main', 'Quel canapé'))
+    await aller(p, 'projet'); check('remplacé : la question d’une séquence disparue est à rattacher', await attendre(p, '#aVerifier', 'Quel quai'))
+    await aller(p, 'excel'); await p.click('#impUndo'); await p.click('#impUndo'); ok = await attendre(p, '#impOk', 'revenu comme avant')
+    check('remplacement annulé en un clic : tout revient', ok and await g.google(ETAT) == avant and await g.google("M.onglets.QUESTIONS.objets().map(q => q.SEQUENCE).join(' ')") == '301 203' and await attendre(p, '#hVers', r'Dépouillement\s*V\?'), await g.google(NUMEROS))
+
+async def remplacer_incidents(g):
+    """le dépouillement change pendant l'aperçu, ou après ; Google s'arrête en route"""
+    await g.google(A_LA_MAIN); avant = await g.google(ETAT); p = await g.ouvrir(ADMIN); await tout_remplacer(p)
+    await p.locator('#impRetirees .impli', has_text='Séq. 301').locator('input').check()
+    await g.google("M.onglets.DEPOUILLEMENT.ecrire(M.seq('302')._ligne, 12, 'Une clé')"); change = await g.google(ETAT)
+    await p.click('#impRemplacer'); await p.click('#impRemplacer'); ok = await attendre(p, '#impErr', 'a changé depuis l’aperçu')
+    check('remplacer : dépouillement changé entre-temps : refusé, rien n’est écrit', ok and await g.google(ETAT) == change)
+    await p.click('#impRelance'); await p.wait_for_selector('#impRemplacer'); t = await lire(p, '#impApercuBox')
+    check('remplacer : l’aperçu relancé garde les choix, et compte ce qui vient d’être tapé dans le Sheet', await p.locator('#impRetirees .impli', has_text='Séq. 301').locator('input').is_checked() and 'cases vides dans le tableau · 2' in t, t)
+    await g.google("M.forcer = { suivreNumeros_: () => { throw new Error('service indisponible'); } }")
+    await p.click('#impRemplacer'); await p.click('#impRemplacer'); ok = await attendre(p, '#impErr', 's’est arrêté en route'); await g.google('M.forcer = null')
+    check('remplacer : arrêté en route, l’app propose de tout remettre', ok and await g.google(ETAT) != change and await lire(p, '#impUndo') == 'remettre le dépouillement comme avant')
+    await p.click('#impUndo'); ok = await attendre(p, '#impOk', 'revenu comme avant')
+    check('remplacer : arrêté en route puis annulé : tout revient, l’aperçu peut être relancé', ok and await g.google(ETAT) == change and await p.locator('#impRelance').count() == 1)
+    await p.click('#impRelance'); await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes')
+
+    # écrit après le remplacement : le tableau suivant n'écrase rien sans le dire, l'annulation montre d'abord ce qui serait perdu
+    await g.google("M.appel('admin@test.fr', 'proposer', { type: 'cellule', champ: 'cellule', seqColonne: 'SEQUENCE', seq: '205', ligne: M.seq('205')._ligne, colonne: 'NOTES', avant: M.seq('205').NOTES, texte: 'Peinture à refaire', direct: true })")
+    await g.google("M.onglets.DEPOUILLEMENT.ecrire(M.seq('201')._ligne, 8, 'Bureau scié')"); await p.click('[data-act=webImpReset]'); await tout_remplacer(p); t = await lire(p, '#impMain')
+    check('tableau suivant : ce qui a été écrit depuis, dans l’app ou dans le Sheet, est gardé d’office', 'bureau scié' in t and 'changé directement dans le sheet' in t and 'peinture à refaire' in t and await p.locator('#impMain input[value="1"]:checked').count() == 0, t)
+    await aller(p, 'journal'); await p.wait_for_selector('#jImports')
+    b = p.locator('[data-act=webJImport]').first; await b.click(); await b.click(); ok = await attendre(p, '[data-impconf]', r'Séq\. 205 · NOTES[\s\S]*Séq\. 201 · MEUBLAGE · directement dans le Sheet'); n = await g.google(NUMEROS)
+    check('annuler un remplacement : ce qui a été écrit depuis est montré avant', ok and n == '1 2 3 4 4 B 201 202 203 204 205 301 302 303 307 311 BIS', n)
+    await p.click('[data-act=webJImpForcer]'); ok = await attendre(p, '#jMsg', 'revenu comme avant')
+    check('annuler quand même : le dépouillement d’avant revient', ok and await g.google(ETAT) == change)
+
+async def remplacer_par_episode(g):
+    """le tableau d'un contributeur, sans l'épisode 1 ; l'administrateur fait tout au téléphone"""
+    c = await g.ouvrir(CONTRIB); await aller(c, 'excel'); await c.set_input_files('#xlFile', xlsx('Épisodes 2 et 3.xlsx', tableau_recent(1))); await c.click('#impEnvoyer'); await attendre(c, '#impOk', 'envoyé')
+    check('remplacer : un contributeur n’a pas ce choix', await c.locator('#impModes').count() == 0)
+    p = await g.ouvrir(ADMIN, TEL); await aller(p, 'propositions'); await p.click('[data-act=webPTableau]'); await p.wait_for_selector('#impMap')
+    await p.click('#impApercu'); await p.check('#impModes input[value=tout]'); await p.wait_for_selector('#impRemplacer'); t = await lire(p, '#impEps')
+    check('remplacer : un épisode absent du tableau est annoncé, et gardé d’office', 'épisode absent du tableau : 1' in t and 'leurs 5 lignes telles quelles' in t and await p.is_checked('#impAbsents'), t)
+    check('remplacer au téléphone : rien ne dépasse', await p.evaluate('document.documentElement.scrollWidth') <= 390)
+    un = await g.google("JSON.stringify(M.onglets.DEPOUILLEMENT.txt().slice(1, 6))")
+    await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes'); n = await g.google(NUMEROS)
+    check('remplacé : l’épisode absent n’a pas bougé, les autres sont ceux du tableau', n == '1 2 3 4 4 B 201 202 203 204 205 302 307 311 BIS' and await g.google("JSON.stringify(M.onglets.DEPOUILLEMENT.txt().slice(1, 6))") == un, n)
+    check('remplacé : le tableau envoyé n’attend plus', await g.google("M.onglets.SOUMISSIONS.objets().every(s => s.STATUT !== 'en attente')"), await g.google("M.onglets.SOUMISSIONS.objets().map(s => s.STATUT)"))
+
+async def excel_telecharge(g):
+    """le fichier téléchargé depuis l'app puis modifié : comparé à la version téléchargée, ou mis à la place de tout le dépouillement"""
+    # un autre tableau de la même personne a été importé avant, avec ses colonnes à lui
+    await g.google("""M.appel('admin@test.fr', 'importerTableau', { fichier: 'Autre.xlsx', membre: 'admin@test.fr', seqColonne: 'SEQUENCE', changements: [],
+      correspondance: [{ fichier: 'N°', colonne: 'SEQUENCE' }, { fichier: 'MEUBLAGE', colonne: '' }] })""")
+    avant = await g.google(ETAT); p = await g.ouvrir(ADMIN); await aller(p, 'excel')
+    async with p.expect_download() as d: await p.click('#xlDown')
+    wb = openpyxl.load_workbook(io.BytesIO((await (await d.value).path()).read_bytes())); ws = wb['DEPOUILLEMENT']; col = {' '.join(str(c.value).split()): c.column for c in ws[1]}
+    await p.set_input_files('#xlFile', classeur('Dépouillement.xlsx', wb)); t = await lire(p, '.xlres')
+    check('Excel téléchargé, sans changement : l’app le dit, et peut le mettre à la place de tout', 'rien n’a changé' in t and await p.locator('#xlTout').count() == 1 and await p.locator('#impDecalees').count() == 0, t)
+    for l in range(2, ws.max_row + 1):
+        c = ws.cell(l, col['SEQUENCE'])
+        if c.value == '202': ligne = l
+        if c.value in ('202', '203', '204'): c.value = str(int(c.value) + 1)
+        if c.value == '4 B': ws.cell(l, col['MEUBLAGE']).value = 'Deux chaises.'
+    ws.insert_rows(ligne); ws.cell(ligne, col['SEQUENCE']).value = '202'; ws.cell(ligne, col['DECOR']).value = 'CAFE'
+    f = classeur('Dépouillement modifié.xlsx', wb)
+    c = await g.ouvrir(CONTRIB); await aller(c, 'excel'); await c.set_input_files('#xlFile', f); await c.wait_for_selector('#xlSend')
+    check('Excel téléchargé puis modifié : un contributeur envoie ses changements, comme avant', await c.locator('#xlTout').count() == 0)
+    await p.set_input_files('#xlFile', f); t = await lire(p, '#impDecalees')
+    check('Excel téléchargé puis renuméroté : les numéros décalés sont annoncés', '3 séquences ont changé de numéro' in t and '202 → 203, 203 → 204, 204 → 205' in t, t)
+    await p.click('#xlTout'); await p.wait_for_selector('#impRemplacer'); t = await lire(p, '#impApercuBox')
+    check('Excel téléchargé : l’aperçu du remplacement, rien d’écrit', '14 séquences après le remplacement, 13 aujourd’hui' in t and '1 nouvelle, 3 changent de numéro, 1 case différente' in t and await g.google(ETAT) == avant, t)
+    await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes')
+    n, t = await g.google(NUMEROS), await g.google("M.seq('4 B').MEUBLAGE + ' ' + M.seq('204').ACTION")
+    check('Excel téléchargé : il remplace tout, toutes ses colonnes comprises', n == '1 2 3 4 4 B 201 202 203 204 205 301 302 307 311 BIS' and t.startswith('Deux chaises.') and t != 'Deux chaises. ', (n, t))
+    # les colonnes de l'autre tableau n'ont pas bougé : elles sont pré-remplies la fois suivante, même avec les titres sur la première ligne
+    await p.click('[data-act=webImpReset]'); await p.set_input_files('#xlFile', xlsx('Autre.xlsx', [['N°', 'DECOR', 'MEUBLAGE', 'SFX'], ['202', 'BAR', 'Banc.', 'Fumée']])); await p.wait_for_selector('#impMap')
+    ok = True
+    try: await p.wait_for_function("() => [...document.querySelectorAll('[data-impcol]')].map(s => s.value).join() === 'SEQUENCE,DECOR,,'")
+    except Delai: ok = False
+    check('import : les colonnes reliées la dernière fois sont reprises', ok, await p.evaluate("[...document.querySelectorAll('[data-impcol]')].map(s => s.value)"))
+    await p.click('#impApercu'); await p.locator('#impApercuBox input[value=remplacer]').check(); await p.click('#impGo'); await p.wait_for_selector('#impRes')
+    memo = await g.google("M.onglets.CORRESPONDANCES.objets().map(c => c['COLONNE DU FICHIER'] + ' > ' + c['COLONNE DU DEPOUILLEMENT']).join(', ')")
+    check('import : une colonne absente du dépouillement et laissée de côté n’est pas gardée comme un choix', memo == 'N° > SEQUENCE, DECOR > DECOR, MEUBLAGE > (non reprise)', memo)
+
+
+# ---------- numéros décalés entre le dépouillement et le scénario ----------
+# le même tableau, avec cinq numéros en avance sur ceux du scénario
+DECALES = {'201': '202', '202': '203', '203': '204', '204': '205', '302': '303'}
+DECALER = """(() => { const D = M.onglets.DEPOUILLEMENT, c = D.txt()[0].indexOf('SEQUENCE') + 1, n = %s;
+    D.objets().filter(l => n[l.SEQUENCE]).forEach(l => D.ecrire(l._ligne, c, n[l.SEQUENCE])); })()""" % json.dumps(DECALES)
+LISTE = "() => [...document.querySelectorAll('.tn tbody tr')].map(l => [l.querySelector('.seqlink').textContent, l.querySelector('[data-nun]').value, l.querySelector('[data-nuc]').checked, l.querySelector('.ni').innerText.replace(/\\s+/g, ' ').trim()])"
+
+def tableau_decale():
+    D = json.loads((FIX / 'sheet-test.json').read_text(encoding='utf-8'))['tabs']['DEPOUILLEMENT']; i = [' '.join(t.split()) for t in D[0]].index('SEQUENCE')
+    return [D[0]] + [[DECALES.get(x, x) if j == i else x for j, x in enumerate(l)] for l in D[1:]]
+
+async def numeros_decales(g):
+    await g.google(DECALER); await g.google("M.appel('admin@test.fr', 'poserQuestion', { seq: '204', question: 'Quelle table ?', pour: ['MES'] })"); avant = await g.google(ETAT)
+    p = await g.ouvrir(ADMIN); await aller(p, 'projet'); t = await lire(p, '#aVerifier')
+    check('numéros décalés : comptés dans Projet, par épisode', '5 numéros décalés entre le scénario et le dépouillement' in t and '4 dans l’épisode 2 et 1 dans l’épisode 3' in t, t)
+    await aller(p, 'seq-203'); t = await lire(p, '.sband .ecartbox')
+    check('numéros décalés : la page de la séquence dit ce que le scénario a sous ce numéro, et ce qui lui ressemble', 'la 203 est commissariat, bureau. cette séquence y ressemble à la 202, parking.' in t and 'le dépouillement indique' not in t, t)
+    await aller(p, 'chiffres'); t = await lire(p, '.ecartpanel'); check('numéros décalés : pas d’écart annoncé avec la scène d’une autre séquence', '5 séquences au numéro décalé ne sont pas comparées' in t and await p.locator('.ecartpanel .trow').count() == 0, t)
+
+    # la liste, ouverte depuis la 303 : sa ligne est à l'écran ; rien n'est coché d'avance
+    await aller(p, 'seq-303'); await p.click('.sband a[href="#numeros"]'); await p.wait_for_selector('#nuGo'); await p.wait_for_timeout(300)
+    vue = await p.evaluate("(() => { const b = document.getElementById('nu-seq-303').getBoundingClientRect(); return b.top >= 0 && b.bottom <= innerHeight; })()"); L = await p.evaluate(LISTE)
+    check('liste des numéros : ancien, nouveau, et ce que le scénario écrit sous le nouveau ; rien de coché', [l[:3] for l in L] == [['202', '201', False], ['203', '202', False], ['204', '203', False], ['205', '204', False], ['303', '302', False]] and [l[3] for l in L][:2] == ['GARAGE, BUREAU', 'PARKING'] and vue and await p.is_disabled('#nuGo'), (vue, L))
+    await p.check('#nu-seq-203 [data-nuc]'); L = await p.evaluate(LISTE)
+    check('liste des numéros : une ligne qui prendrait le numéro d’une autre est bloquée, avec la raison', 'C’est aujourd’hui le numéro de la 202, GARAGE, BUREAU. Coche-la aussi' in L[1][3] and await p.is_disabled('#nuGo') and await lire(p, '#nuDit') == '1 numéro à corriger', L[1])
+    await p.locator('[data-act=nuTout][data-v="1"]').click(); await p.fill('#nu-seq-303 [data-nun]', '301'); L = await p.evaluate(LISTE)
+    check('liste des numéros : « Tout cocher » pour l’épisode ; taper un numéro coche sa ligne', all(l[2] for l in L) and 'C’est aujourd’hui le numéro de la 301, QUAI, QUAI. Change celui-ci.' in L[4][3] and not any('⚠' in l[3] for l in L[:4]) and await p.is_disabled('#nuGo'), L)
+    faux = []
+    for n in ('', 'bis', '303', '202', '302 B'): await p.fill('#nu-seq-303 [data-nun]', n); faux.append((await p.evaluate(LISTE))[4][3])
+    check('liste des numéros : numéro vide, sans chiffre, inchangé ou choisi deux fois : refusé ; numéro libre : accepté', 'Tape le nouveau numéro' in faux[0] and 'commence par un chiffre' in faux[1] and 'déjà son numéro' in faux[2] and 'Même nouveau numéro que la 203' in faux[3] and '⚠' not in faux[4], faux)
+    check('liste des numéros : rien n’est écrit avant l’accord', await g.google(ETAT) == avant and await p.inner_text('#nuGo') == 'RENUMÉROTER 5 SÉQUENCES', await p.inner_text('#nuGo'))
+    await p.fill('#nu-seq-303 [data-nun]', '302'); await p.click('#nuGo'); ok = await attendre(p, '#main', 'Rien à vérifier')
+    check('renuméroté : chaque séquence a le numéro du scénario, le reste de sa ligne n’a pas changé', ok and await g.google(NUMEROS) == '1 2 3 4 4 B 201 202 203 204 301 302 307 311 BIS' and await g.google("M.seq('203').DECOR + M.seq('302').ACTION") == 'COMMISSARIATLEA vide la valise.', (ok, await g.google(NUMEROS)))
+    check('renuméroté : annoncé, et le curseur est en haut de l’écran', '5 séquences renumérotées' in await lire(p, '#webToast') and await p.evaluate("document.activeElement.id") == 'nuT', await p.evaluate("document.activeElement.outerHTML.slice(0, 90)"))
+    await aller(p, 'seq-203'); check('renuméroté : la question suit sa séquence, et l’avis disparaît', await attendre(p, '#main', 'Quelle table') and await p.locator('.sband .ecartbox').count() == 0)
+    await aller(p, 'projet'); check('renuméroté : plus rien dans À vérifier', 'numéros décalés' not in await lire(p, '#main'), await lire(p, '#main'))
+
+    # une seule ligne dans l'Historique ; annulée, les numéros d'avant reviennent et l'app les signale de nouveau
+    await aller(p, 'journal'); l = p.locator('#jList .jrow', has_text='renumérot').first; b = l.locator('[data-act=webJAnnuler]'); t = await l.inner_text(); await b.click(); await b.click()
+    ok = await g.google_devient(f'{ETAT} === {json.dumps(avant)}'); await aller(p, 'seq-204')
+    check('renumérotation annulée depuis l’Historique : numéros et question reviennent', ok and '202 → 201' in t and await attendre(p, '#main', 'Quelle table') and await attendre(p, '.sband .ecartbox', 'Numéro à vérifier'), (ok, t))
+
+    # quelqu'un écrit dans le Sheet pendant la saisie : refusé, rien n'est écrit, et les cases cochées restent
+    await aller(p, 'numeros'); await p.locator('[data-act=nuTout][data-v="1"]').click(); await g.google("M.onglets.DEPOUILLEMENT.ecrire(M.seq('205')._ligne, 1, '206')"); await p.click('#nuGo')
+    ok = await attendre(p, '.nupage .log.err', r'\S'); await p.wait_for_timeout(500); L = await p.evaluate(LISTE)
+    check('renuméroter : un numéro changé entre-temps dans le Sheet arrête tout, la liste est relue et ce qui était coché le reste', ok and await g.google("M.seq('202').DECOR") == 'GARAGE' and [l[0] for l in L] == ['202', '203', '204', '206', '303'] and [l[2] for l in L][:3] == [True] * 3, (await lire(p, '#main'), L))
+
+    # téléphone : textes, cibles et largeur ; contributeur : l'avis sans le bouton, et rien à changer
+    t = await g.ouvrir(ADMIN, TEL); await aller(t, 'numeros'); await t.locator('[data-act=nuTout][data-v="1"]').click(); m = await t.evaluate(MESURE, [12.5, True])
+    check('liste des numéros, téléphone : textes d’au moins 12,5 px, commandes de 44 px, rien ne dépasse', not m['petits'] and not m['bas'] and m['depasse'] <= 0, m)
+    c = await g.ouvrir(CONTRIB, TEL); await aller(c, 'seq-203'); avis = await lire(c, '.sband .ecartbox'); n = await c.locator('a[href="#numeros"]').count(); await aller(c, 'numeros')
+    check('numéros décalés, contributeur : l’avis sans le bouton, l’écran est réservé', 'numéro à vérifier' in avis and n == 0 and 'réservé aux administrateurs' in await lire(c, '#main'), (avis, n))
+
+async def dates_a_verifier(g):
+    """le tableau est décalé et un PDT arrive : il donne la date d'une autre séquence ; un lien fait à la main est sûr"""
+    await g.google(DECALER); p = await g.ouvrir(ADMIN); await aller(p, 'tournage')
+    await p.set_input_files('#pdtFile', pdf('PDT 3.0.pdf', 'pdt-3.0.pdf')); await p.wait_for_selector('.pvers'); t = await lire(p, '.pvers')
+    check('PDT à relire : les séquences dont il écrit un autre décor sont nommées', '2 séquences n’ont pas le même décor dans ce pdt et dans le dépouillement' in t and '202 : parking dans ce pdt, garage, bureau dans le dépouillement' in t and '203 : commissariat dans ce pdt, parking dans le dépouillement' in t, t)
+    for n, a in (('12pel', '204'), ('307A', '307'), ('307C', '307')):
+        x = p.locator('.pver', has_text=n); await x.locator('select').select_option(label='Autre séquence…'); await x.locator('input').fill(a); await p.keyboard.press('Enter'); await p.wait_for_timeout(100)
+    await p.locator('[data-act=pdtAppliquer]').first.click(); await g.google_devient('!!M.onglets.PDT && M.onglets.PDT.dernR() > 5'); await p.wait_for_timeout(400); await aller(p, 'tournage')
+    t, j = await lire(p, '.tavis'), re.sub(r'\s+', ' ', await p.locator('table.tj tbody', has_text='19 janv').inner_text())
+    check('Tournage : les dates à vérifier sont comptées en haut', '2 séquences ont une date à vérifier' in t and 'le scénario n’a pas la même séquence' in t and 'voir les numéros' in t, t)
+    check('Tournage par jour : le décor du PDT à côté du nôtre ; un lien fait à la main n’est pas mis en doute', re.search(r'GARAGE ↳ BUREAU.{0,3}À VÉRIFIER.{0,3}PARKING dans le PDT', j) and re.search(r'PARKING.{0,3}À VÉRIFIER.{0,3}COMMISSARIAT dans le PDT', j) and '202 ?' in j and '203 ?' in j and re.search(r'\b204\b(?! \?)', j), j)
+    await aller(p, 'tournage-decor'); L = {l.split(' ')[0]: l for l in [re.sub(r'\s+', ' ', x) for x in await p.locator('table.tj tbody tr').all_inner_texts()] if '19 janv' in l}
+    check('Tournage par décor : la date à vérifier est marquée, celle du lien fait à la main ne l’est pas', sorted(L) == ['COMMISSARIAT', 'GARAGE', 'PARKING'] and 'À VÉRIFIER' in L['GARAGE'] and 'À VÉRIFIER' in L['PARKING'] and 'À VÉRIFIER' not in L['COMMISSARIAT'], L)
+    dates = {}
+    for h in ('seq-203', 'seq-204', 'decor-paris-parking', 'decor-paris-commissariat'): await aller(p, h); dates[h] = 'à vérifier' in re.sub(r'(?i)numéros? à vérifier', '', await p.locator('#main').evaluate('e => e.textContent')).lower()
+    check('page de la séquence et fiche décor : même marque', dates == {'seq-203': True, 'seq-204': False, 'decor-paris-parking': True, 'decor-paris-commissariat': False}, dates)
+
+    # une FDS cite un numéro décalé : son décor n'est pas celui de la ligne
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT; D.ecrire(M.seq('4 B')._ligne, D.txt()[0].indexOf('SEQUENCE') + 1, '4 C'); D.ecrire(M.seq('205')._ligne, D.txt()[0].indexOf('SEQUENCE') + 1, '201'); }")
+    await revenir(p); await p.wait_for_timeout(700); await aller(p, 'tournage'); await p.locator('a[href^="#fds-"]').first.click(); await p.wait_for_selector('.view-title'); t = await lire(p, '#main')
+    check('FDS : les numéros qui mènent peut-être à une autre séquence sont dits en tête de page', re.search(r'201.{0,80}', t.split('note à l’équipe')[0]) and 'numéro' in t.split('note à l’équipe')[0], t[:700])
+
+    # numéros remis d'accord : toutes les marques partent
+    await g.google("{ const D = M.onglets.DEPOUILLEMENT, c = D.txt()[0].indexOf('SEQUENCE') + 1, n = { 201: '204', 202: '201', 203: '202', 204: '203', 303: '302', '4 C': '4 B' }; D.objets().filter(l => n[l.SEQUENCE]).forEach(l => D.ecrire(l._ligne, c, n[l.SEQUENCE])); }")
+    await revenir(p); await p.wait_for_timeout(700); await aller(p, 'tournage'); t = await p.locator('#main').evaluate('e => e.textContent')
+    check('numéros d’accord : plus aucune date à vérifier', 'à vérifier' not in t.lower() and await p.locator('.tavis').count() == 0, t[:600])
+
+async def import_decale(g):
+    p = await g.ouvrir(ADMIN); await tout_remplacer(p, 'Ancien tableau.xlsx', tableau_decale()); t = await lire(p, '#impNumeros')
+    check('import : les numéros du tableau qui ne sont pas ceux du scénario sont annoncés dans l’aperçu', '5 numéros de ce tableau à vérifier' in t and re.search(r'séq\. 203 · parking[^:]*: dans le scénario, commissariat, bureau', t) and re.search(r'séq\. 205 · commissariat[^:]*: pas dans le scénario', t), t)
+    await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes #impNumeros'); t = await lire(p, '#impNumeros'); await p.click('#impNumeros a[href="#numeros"]'); await p.wait_for_selector('#nuGo')
+    check('import : après le remplacement, le résultat mène à la liste des numéros', '5 numéros à vérifier' in t and [l[1] for l in await p.evaluate(LISTE)] == ['201', '202', '203', '204', '302'], t)
+
+
 # ---------- carte « À vérifier » ----------
 async def a_verifier(g):
     await g.google("""{ const D = M.onglets.DEPOUILLEMENT, H = D.txt()[0], n = D.dernR() + 1;
@@ -234,9 +594,87 @@ async def a_verifier(g):
 
 
 # ---------- rien de tapé ne se perd ----------
+GARAGE = """(() => {   // six séquences de plus au garage, épisode 2 : le décor en a neuf
+    const D = M.onglets.DEPOUILLEMENT, h = D.txt()[0];
+    for (let i = 0; i < 6; i++) { const L = { SEQUENCE: String(210 + i), EFFET: 'INT / JOUR', LIEU: 'LYON', DECOR: 'GARAGE', 'SOUS-DECOR': i < 5 ? 'BUREAU' : '', ACTION: 'Action ' + i, MEUBLAGE: 'Bureau métal.', ACCESSOIRES: 'Objet ' + i, 'QUESTIONS MES': i < 3 ? 'Question ' + i + ' ?' : '' }, r = D.dernR() + 1;
+      Object.keys(L).forEach(k => { if (L[k]) D.ecrire(r, h.indexOf(k) + 1, L[k]); }); }
+  })()"""
+CARTES = "() => ({ ouvertes: [...document.querySelectorAll('.fcarte[open] > summary > h3')].map(x => x.textContent), sous: (document.querySelector('.fsous [aria-pressed=true]') || { dataset: {} }).dataset.val, y: Math.round(scrollY), focus: document.activeElement.getAttribute('href') })"
+
+async def fiche_decor(g):
+    """version 19 : page d'un décor en cartes repliables"""
+    await g.google(GARAGE); p = await g.ouvrir(ADMIN); await aller(p, 'decor-lyon-garage')
+    carte = lambda nom: p.locator('.fcarte', has=p.locator('h3', has_text=re.compile('^' + nom + '$')))
+    r = await p.evaluate(CARTES); t = await lire(p, '.fneeds')
+    check('décor de neuf séquences : les cartes sont fermées au départ, questions comprises (il y en a quatre)', r['ouvertes'] == [], r)
+    check('carte fermée : début de ce qui est écrit et nombre de textes', 'bureau métal.' in t and '7 textes' not in t and await lire(p, '#' + await carte('MEUBLAGE').get_attribute('id') + ' .fcn') == '2 textes', t[:300])
+    check('épisode fermé : ses numéros restent des liens', await p.locator('.fepn .seqlink:visible').count() == 9 and not await p.get_by_text('Tout ouvrir').count())
+    # le sous-décor choisi vaut pour toute la page
+    await p.locator('.fsous button', has_text='BUREAU').click(); await carte('ACCESSOIRES').locator('summary').click()
+    r = await p.evaluate("() => ({ num: [...document.querySelectorAll('.fepn .seqlink')].map(x => x.textContent), sous: document.querySelectorAll('.nsub').length, onglet: document.querySelector('.fneeds').innerText })")
+    check('sous-décor choisi : besoins et séquences de ce sous-décor seulement', r['num'] == ['2', '201', '210', '211', '212', '213', '214'] and not r['sous'] and 'Établi' not in r['onglet'] and 'Agenda.' in r['onglet'], r)
+    # une séquence, puis retour : la page est retrouvée comme elle était
+    await p.set_viewport_size({'width': 1360, 'height': 500}); await p.evaluate("addEventListener('click', () => { window.Y = Math.round(scrollY); }, true)"); await p.locator('.fcarte[open] .seqlink', has_text='212').click(); await p.wait_for_selector('.sband')
+    haut = await p.evaluate('scrollY'); await p.go_back(); await p.wait_for_selector('.fgrid'); r = await p.evaluate(CARTES)
+    check('retour d’une séquence : même endroit, mêmes cartes ouvertes, même sous-décor, focus sur le numéro', not haut and r == {'ouvertes': ['ACCESSOIRES'], 'sous': 'bureau', 'y': await p.evaluate('Y'), 'focus': '#seq-212'} and r['y'] > 100, r)
+    # fiche décor : modifier, annuler, enregistrer ; le message ne suit pas sur un autre décor
+    await p.click('#fc-lieu > summary'); await p.click('[data-act=editDecor]'); await p.click('[data-act=cancelDecor]')
+    check('« Annuler » laisse la carte ouverte', await p.locator('#fc-lieu [data-act=editDecor]').is_visible())
+    await p.click('[data-act=editDecor]'); await p.fill('#df-parking', 'Quai B'); await p.click('#dfSave'); await attendre(p, '#dfMsg', 'Écrit dans le dépouillement')
+    check('fiche enregistrée : message et texte dans la carte', 'quai b' in await lire(p, '#fc-lieu') and await g.google("M.onglets.DECORS.txt().some(l => l.includes('Quai B'))"), await lire(p, '#fc-lieu'))
+    await aller(p, 'decor-paris-commissariat'); r = await p.evaluate(CARTES)
+    check('autre décor, deux séquences : tout est ouvert sauf la fiche, sans le message d’avant', 'MEUBLAGE' in r['ouvertes'] and 'Fiche décor' not in r['ouvertes'] and not await p.locator('#dfMsg').count(), r)
+    await aller(p, 'decor-lyon-garage'); r = await p.evaluate(CARTES); check('décor rouvert plus tard : cartes et sous-décor repartent de zéro', r['ouvertes'] == [] and r['sous'] == '', r)
+    # adresse lue dans une FDS : écrite d'un clic ; la réponse, bonne ou mauvaise, se voit sur la page de la FDS
+    await g.google("{ const F = M.onglets.DECORS; F.ecrire(2, F.txt()[0].indexOf('ADRESSE') + 1, ''); pannes.push({ action: 'ficheDecor', quoi: 'html', fois: 9 }); }"); await revenir(p); await p.wait_for_timeout(600)
+    await aller(p, 'fds'); await p.locator('a[href^="#fds-"]').first.click(); b = p.locator('[data-act=useAddr]'); await b.click(); rate = await attendre(p, '#webToast', 'La fiche n’est pas enregistrée', 30000)
+    await g.google('pannes.length = 0'); await b.click(); ok = await attendre(p, '#webToast', 'Adresse écrite dans la fiche du décor GARAGE')
+    check('adresse d’une FDS : l’échec est dit, puis l’écriture', rate and ok and await b.count() == 0 and await g.google("M.onglets.DECORS.txt()[1].includes('1 rue Inventée, 69000 Lyon')"), (rate, ok, await lire(p, '#webToast')))
+    # téléphone
+    t = await g.ouvrir(CONTRIB, TEL); await aller(t, 'decor-lyon-garage')
+    check('téléphone : besoins déco d’abord, sous-décors dans un menu', await t.locator('.fneeds').is_visible() and await t.locator('.fseqs').is_hidden() and await t.locator('.fsous').is_hidden() and await t.locator('#fSous option').all_inner_texts() == ['Tout le décor (9)', 'BUREAU (7)', 'ATELIER (1)', 'Sans sous-décor (1)'], await t.locator('#fSous option').all_inner_texts())
+    await t.select_option('#fSous', 'bureau'); await t.click('[data-act=ficheTab][data-val=seq]'); await t.locator('.fep summary').last.click(); await t.locator('.fseq').last.click(); await t.wait_for_selector('.sband'); await t.go_back(); await t.wait_for_selector('.fgrid')
+    check('téléphone, retour d’une séquence : même onglet, même sous-décor, épisode resté ouvert', await t.locator('.fseqs').is_visible() and await t.input_value('#fSous') == 'bureau' and await t.locator('.fseq:visible').count() == 6, await t.locator('.fseq:visible').count())
+
+async def tableau(g):
+    """version 19 : une case se modifie d'un clic, la place est gardée au retour d'une séquence, le tableau prend toute la largeur"""
+    await g.google(GARAGE); p = await g.ouvrir(ADMIN); await aller(p, 'sequences')
+    place = "() => { const w = document.querySelector('.tablewrap.big'); return [w.scrollTop, w.scrollLeft].map(Math.round).concat(document.activeElement.getAttribute('href')); }"
+    colonne = lambda nom: p.evaluate("n => [...document.querySelectorAll('table.dep th')].findIndex(x => x.textContent === n)", nom)
+    case = lambda seq, i: p.locator(f'#row-seq-{seq} td').nth(i)
+    await p.evaluate("() => { const w = document.querySelector('.tablewrap.big'); w.scrollTop = 300; w.scrollLeft = 200; }")
+    await p.click('#row-seq-201 .rowl'); await p.wait_for_selector('.sband'); await p.go_back(); await p.wait_for_selector('table.dep')
+    check('retour d’une séquence : le tableau est au même endroit, focus sur le numéro', await p.evaluate(place) == [300, 200, '#seq-201'], await p.evaluate(place))
+    await p.click('#row-seq-201 .rowl'); await p.wait_for_selector('.sband'); await p.click('#tabs a[data-v=sequences]'); await p.wait_for_selector('table.dep')
+    check('… par l’onglet Dépouillement aussi', (await p.evaluate(place))[:2] == [300, 200], await p.evaluate(place))
+    await p.click('#row-seq-201 .rowl'); await p.wait_for_selector('.sband'); await p.evaluate("location.hash = '#seq-311BIS'"); await p.wait_for_timeout(150); await p.evaluate("location.hash = '#sequences'"); await p.wait_for_selector('table.dep')
+    check('… et la dernière séquence vue est à l’écran', await p.evaluate("() => { const r = document.querySelector('#row-seq-311BIS').getBoundingClientRect(), w = document.querySelector('.tablewrap.big').getBoundingClientRect(); return r.top >= w.top && r.bottom <= w.bottom + 1; }"))
+    await aller(p, 'questions'); await aller(p, 'sequences'); check('par un autre onglet : le tableau repart du haut', await p.evaluate(place) == [0, 0, None], await p.evaluate(place))
+    # clic sur une case
+    i = await colonne('ACCESSOIRES'); await case('202', i).click(); await p.wait_for_function("document.activeElement.id === 'crTexte'")
+    check('clic sur une case : fenêtre de cette case, texte prêt à modifier, ni séquence ni colonne à choisir', 'accessoires' in await lire(p, '#wmTitre') and 'séq. 202' in await lire(p, '#wmSous') and await p.input_value('#crTexte') == 'Thermos.' and not await p.locator('#crSeq, #crCol').count(), await lire(p, '#webModal'))
+    await p.fill('#crTexte', 'Thermos, plaid.'); await p.click('#crSend')
+    check('case modifiée : écrite dans le Sheet, affichée, notée dans l’historique', await g.google_devient("M.seq('202').ACCESSOIRES === 'Thermos, plaid.'") and await attendre(p, '#row-seq-202', 'plaid') and await g.google('M.onglets.JOURNAL.objets().length') == 1)
+    await case('203', i).click(); await p.fill('#crTexte', 'Autre'); await p.click('[data-act=webCrSeq]')
+    check('« Ouvrir la séquence » avec un texte tapé : question avant de le perdre', await attendre(p, '#webModal', 'Abandonner la saisie')); await p.click('[data-act=webFenAbandon]')
+    await p.wait_for_selector('.sband'); check('… puis la séquence s’ouvre, rien n’est écrit', await p.evaluate('location.hash') == '#seq-203' and await g.google("M.seq('203').ACCESSOIRES") == 'Dossier.')
+    await aller(p, 'sequences'); await case('202', await colonne('DATE TOURNAGE')).click(); await p.wait_for_selector('.sband')
+    check('clic sur une case qui ne se modifie pas (date de tournage) : la séquence s’ouvre', await p.evaluate('location.hash') == '#seq-202')
+    await aller(p, 'sequences'); await case('202', i).dblclick(position={'x': 20, 'y': 14}, delay=30); await p.wait_for_timeout(100); await p.keyboard.press('Escape')
+    b = await case('1', i).bounding_box(); await p.mouse.move(b['x'] + 10, b['y'] + 12); await p.mouse.down(); await p.mouse.move(b['x'] + 70, b['y'] + 14, steps=4); await p.mouse.up(); await p.wait_for_timeout(100)
+    check('texte sélectionné dans une case : aucune fenêtre ne s’ouvre', await p.evaluate('String(getSelection()).length') > 3 and await p.locator('#webModal').is_hidden())
+    # largeur
+    for l in (1700, 1000):
+        await p.set_viewport_size({'width': l, 'height': 800}); r = await p.evaluate("[document.querySelector('.tablewrap.big').getBoundingClientRect().width, document.documentElement.scrollWidth - innerWidth, document.querySelector('.searchbox').getBoundingClientRect().left - document.querySelector('.view-title').getBoundingClientRect().left]")
+        check(f'fenêtre de {l} px : le tableau prend la largeur, la page ne défile pas de côté', r[0] >= l - 50 and r[1] <= 0 and abs(r[2]) < 12, r)
+    # contributeur : une demande
+    c = await g.ouvrir(CONTRIB); await aller(c, 'sequences'); await c.locator('#row-seq-203 td').nth(i).click(); await c.fill('#crTexte', 'Dossier rouge.'); await c.click('#crSend')
+    check('contributeur : le clic sur une case prépare une demande', await g.google_devient('!!M.onglets.SOUMISSIONS && M.onglets.SOUMISSIONS.objets().length === 1') and await g.google("M.seq('203').ACCESSOIRES") == 'Dossier.')
+
+
 async def saisie_gardee(g):
     p = await g.ouvrir(ADMIN); await aller(p, 'decor-lyon-garage')
-    await p.locator('[data-act=editDecor]').first.click(); await p.fill('#df-notes', 'Note en cours')
+    await p.click('#fc-lieu > summary'); await p.click('[data-act=editDecor]'); await p.fill('#df-notes', 'Note en cours')
     await g.google("M.onglets.DEPOUILLEMENT.ecrire(2, 7, 'Action changée dans le Sheet'); appels.length = 0"); await revenir(p)
     ok = await g.google_devient("appels.some(a => a.action === 'projet' && a.reponse)"); await p.wait_for_timeout(400)
     check('fiche décor en cours de saisie : gardée quand le Sheet est relu', ok and await p.input_value('#df-notes') == 'Note en cours')
@@ -343,7 +781,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, propositions, import_tableau, import_coupe, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
+            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])

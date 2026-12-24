@@ -45,10 +45,6 @@ rep("      if (skip.has(c.key) || ctxKeys.includes(c.key)) continue;\n      if (
 # jalon 4 : écran Questions (onglet QUESTIONS du Sheet, filtres état / pour qui)
 rep("  else if (S.view === 'questions') m.innerHTML = viewQuestions();", "  else if (S.view === 'questions') m.innerHTML = window.__web.questionsHTML(viewQuestions);")
 # jalon 4 : FDS lues dans le dossier FDS du Drive par le script ; dépôt par un administrateur
-# jalon 4 : fiche décor écrite dans l'onglet DECORS (nom du décor et lieu passés au script, signée par le compte Google)
-rep('<div class="dform" id="decorForm" data-key="${esc(ficheKey(d.name, d.ville))}"', "<div class=\"dform\" id=\"decorForm\" data-key=\"${esc(ficheKey(d.name, d.ville))}\" data-decor=\"${esc(d.name)}\" data-ville=\"${esc(d.ville || '')}\"")
-rep("${k === 'notes' || k === 'acces' ? `<textarea id=\"df-${k}\">", "${k === 'notes' || k === 'acces' ? `<textarea id=\"df-${k}\"${k === 'notes' && !window.__web.peut('noteFiche') ? ' readonly title=\"Notes : contributeurs et administrateurs\"' : ''}>")
-rep('<label><span class="label">Ton prénom (pour l’historique)</span><input id="df-author" value="${esc(me)}" autocomplete="given-name"></label>', '<p class="hint" style="margin:0">Écrit dans l’onglet DECORS du dépouillement, à ton nom, noté dans l’historique.</p>')
 # jalon 4 : remarques écrites dans l'onglet REMARQUES du Sheet
 rep("Ton message s’ajoute au Doc « Remarques équipe » sur le Drive.", "Ton message s’ajoute à l’onglet REMARQUES du dépouillement, avec ton adresse Google.")
 # retours du 07/12/2026 : bulle « Envoyer une remarque » retirée de l'app web (les questions font le même travail)
@@ -65,20 +61,16 @@ rep("  const nCols = shown.length + 1 + (S.snap.scen ? 1 : 0);", "  const nCols 
 rep("}).join('')}${S.snap.scen ? `<td class=\"num\">${s.scene ? esc(eighthsLabel(s.scene.eighths)) : '—'}</td>` : ''}</tr>`;", "}).join('')}</tr>`;")
 rep("  h += `<tr class=\"end\"><td colspan=\"${shown.length + 1 + (S.snap.scen ? 1 : 0)}\">", "  h += `<tr class=\"end\"><td colspan=\"${shown.length + 1}\">")
 rep(", { key: '_c', name: 'Personnages (estimé)' }];", "];")
-rep("  const pg = !!(S.snap && S.snap.scen);", "  const pg = false;")
 # jalon 4b : crayon du tableau (« Demander une modification » ; admin : écrit directement) et lien Excel
 # retours du 07/12/2026 : un seul crayon, à côté du bouton Excel, sur la ligne du titre ; plus de « N / N séquences » ni de « Colonnes vides masquées »
-rep("<h1>Dépouillement</h1><span class=\"hint num\">${S.ep !== '' ? esc(epName(+S.ep)) + ' · ' : ''}${rows.length} / ${S.seqs.length} séquences</span></div>", "<h1>Dépouillement</h1><span class=\"vtbtns smonly\"><button class=\"btn${af.length ? ' on' : ''}\" type=\"button\" data-act=\"sheet\" data-val=\"table\">Filtres${af.length ? ' · ' + af.length : ''}</button>${window.__web.crayonTab(true)}</span></div>")
+# (version 19 : avec « Écrans et animations », et cette ligne reste visible quand la page défile)
+rep("<div class=\"view-title\"><h1>Dépouillement</h1><span class=\"hint num\">${S.ep !== '' ? esc(epName(+S.ep)) + ' · ' : ''}${rows.length} / ${S.seqs.length} séquences</span></div>", "<div class=\"view-title vtfixe\"><h1>Dépouillement</h1><span class=\"vtbtns\"><button class=\"btn smonly${af.length ? ' on' : ''}\" type=\"button\" data-act=\"sheet\" data-val=\"table\">Filtres${af.length ? ' · ' + af.length : ''}</button>${aEcr ? window.__web.ecransBtn(ecrOn) : ''}${window.__web.excelLien()}${window.__web.crayonTab()}</span></div>")
 rep("      ${emptyNames.length ? `<span class=\"hint nosm\">Colonnes vides masquées : ${emptyNames.map(esc).join(', ')}</span>` : ''}\n", "")
 # jalon 4b : questions comptées = onglet QUESTIONS seulement (colonnes du tableau visibles, non comptées)
 rep("(onglet PARAMETRES du Sheet, ou colonne ÉPISODE)", "(onglet PARAMETRES du dépouillement, ou colonne ÉPISODE)")   # 4b : « Sheet » → « dépouillement »
 rep("${hasScen ? '' : ' Les pages seront disponibles après l’import des PDF.'}", "")   # jalon 4b : plus de pages (estimations retirées)
 rep("  const qs = L.reduce((a, s) => a + s.questions.length, 0);", "  const qs = window.__web.qOuvertes(L);")
 rep("${tile(qs, 'questions ouvertes', qs ? 'voir l’onglet Questions →' : 'colonnes Questions vides', '#questions')}", "${tile(qs, 'questions ouvertes', qs ? 'voir l’onglet Questions →' : 'aucune question ouverte', '#questions')}")
-rep("      ${qs.length ? `<div class=\"needq\"><h3>Questions ouvertes · ${qs.length}</h3><ul>${qs.map(it => item(Object.assign({}, it, { text: it.col + ' : ' + it.text }))).join('')}</ul></div>` : ''}",
-    "      ${window.__web.needQ(seqs, qs.map(it => item(Object.assign({}, it, { text: it.col + ' : ' + it.text }))))}")
-# jalon 4b : fiche d'intervention (dossier FICHES INTERVENTION, un PDF « LIEU - DÉCOR.pdf » par décor)
-rep("${ficheLine}</div>", "${ficheLine}${window.__web.interventionHTML(d)}</div>")
 
 # ---------- retours du 07/12/2026 ----------
 # Recherche : plus de texte d'aide sous le titre (exemples gardés)
@@ -86,22 +78,37 @@ rep("<p>Tape un numéro de séquence (Entrée pour l’ouvrir directement), un d
 # une colonne RÉGION ou LIEU entièrement vide compte comme absente (filtres et regroupements disparaissent)
 rep("const hasRegion = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.region);", "const hasRegion = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.region) && (S.all || []).some(s => s.region);")
 rep("const hasVille = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.ville);", "const hasVille = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.ville) && (S.all || []).some(s => s.ville);")
-# Décors : région en menu déroulant à côté de « Tous les lieux », « Tout déplier » sur la même ligne, légende en bas de page
+# Décors : région en menu déroulant à côté de « Tous les lieux », légende en bas de page
 rep("      ${lieuMenu ? `<select class=\"sel nosm\" id=\"decLieuSel\" aria-label=\"Filtrer par lieu\"><option value=\"\">Tous les lieux</option>${vs.map(v => `<option value=\"${esc(lieuVal(v))}\" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}</div>",
-    "      ${rs.length > 1 ? `<select class=\"sel nosm\" id=\"decRegSel\" aria-label=\"Filtrer par région\"><option value=\"\">Toutes les régions</option>${rs.map(g => `<option value=\"${esc(regionVal(g))}\" ${S.decRegion === regionVal(g) ? 'selected' : ''}>${esc(g.name)} · ${g.n} séq.</option>`).join('')}</select>` : ''}${hasVille() && vs.length > 1 ? `<select class=\"sel nosm\" id=\"decLieuSel\" aria-label=\"Filtrer par lieu\"><option value=\"\">Tous les lieux</option>${vs.map(v => `<option value=\"${esc(lieuVal(v))}\" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}${mode === 'ville' && hasVille() ? `<button class=\"btn small nosm\" type=\"button\" data-act=\"openAll\" data-val=\"${S.openAll ? '' : '1'}\">${S.openAll ? 'Tout replier' : 'Tout déplier'}</button>` : ''}</div>")
+    "      ${rs.length > 1 ? `<select class=\"sel nosm\" id=\"decRegSel\" aria-label=\"Filtrer par région\"><option value=\"\">Toutes les régions</option>${rs.map(g => `<option value=\"${esc(regionVal(g))}\" ${S.decRegion === regionVal(g) ? 'selected' : ''}>${esc(g.name)} · ${g.n} séq.</option>`).join('')}</select>` : ''}${hasVille() && vs.length > 1 ? `<select class=\"sel nosm\" id=\"decLieuSel\" aria-label=\"Filtrer par lieu\"><option value=\"\">Tous les lieux</option>${vs.map(v => `<option value=\"${esc(lieuVal(v))}\" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}</div>")
 rep("    ${rs.length > 1 ? `<div class=\"vjump rjump\" role=\"group\"", "    ${rs.length > 1 ? `<div class=\"vjump rjump smonly\" role=\"group\"")
 rep("    ${hasVille() && vs.length > 1 && !lieuMenu ? `<div class=\"vjump\" role=\"group\"", "    ${hasVille() && vs.length > 1 && !lieuMenu ? `<div class=\"vjump smonly\" role=\"group\"")
 rep("    ${mode !== 'ep' ? decLegend(mode) : ''}`;", "`;\n  S.decLeg = mode !== 'ep' ? decLegend(mode) : '';")
-rep("  const tools = mode === 'ville' && hasVille() ? `<div class=\"dtools\">", "  const tools = mode === 'ville' && hasVille() ? `<div class=\"dtools smonly\">")
 rep("function viewDecors() {", "function viewDecors() { S.decLeg = ''; const h = viewDecors0(); return h + (S.decLeg || ''); }\nfunction viewDecors0() {")
 rep("    if (e.target.id === 'decLieuSel' || e.target.id === 'decLieuSel2') { S.decLieu = e.target.value; render(); }", "    if (e.target.id === 'decRegSel') { S.decRegion = e.target.value; S.decLieu = ''; render(); }\n    if (e.target.id === 'decLieuSel' || e.target.id === 'decLieuSel2') { S.decLieu = e.target.value; render(); }")
 # Chiffres : plan de tournage replié (jour même ou prochain jour ouvert ; jours passés et à venir repliés)
 rep("      <div class=\"plan\">${tgs.map(g => `<div class=\"pday\">", "      ${window.__web.planJours(tgs, g => `<div class=\"pday\">")
 rep("<span class=\"seqs\">${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`).join('')}</div>", "<span class=\"seqs\">${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`)}")
 
+# version 19 : Décors garde deux vues, « Par lieu » et « Par épisode ». « Décors et sous-décors » disait la même chose que « Par lieu », et
+# « Tout déplier » est retiré : chaque décor se déplie un par un. Une seule vue possible (projet sans épisode) : pas de bouton.
+rep("['liste', 'Décors et sous-décors'], ", "")
+rep("  // téléphone : pas de tableau « Décors et sous-décors » (illisible en 390 px)\n", "")
+rep("  if (mob && mode === 'liste') mode = 'ville';\n", "")
+rep("  if (mode === 'liste') return head + decorTable();\n", "")
+i = src.index("// toutes les villes, décors et sous-décors dans un seul tableau\n"); src = src[:i] + src[src.index("// décors et sous-décors (lignes) x épisodes (colonnes)", i):]
+rep("<div class=\"seg\" role=\"group\" aria-label=\"Présentation\">${modes.map(([v, l]) => `<button data-act=\"decMode\" data-val=\"${v}\" aria-pressed=\"${mode === v}\"${v === 'liste' ? ' class=\"nosm\"' : ''}>${l}</button>`).join('')}</div>",
+    "${modes.length > 1 ? `<div class=\"seg\" role=\"group\" aria-label=\"Présentation\">${modes.map(([v, l]) => `<button data-act=\"decMode\" data-val=\"${v}\" aria-pressed=\"${mode === v}\">${l}</button>`).join('')}</div>` : ''}")
+rep("${mode === 'liste'\n    ? fx.map(([k, l]) => `<span><a class=\"seqlink ${k}\" tabindex=\"-1\">12</a>${l}</span>`).join('') + '<span>numéro de séquence, couleur de l’effet</span>'\n    : fx.map(", "${fx.map(")
+rep("<details class=\"drow2\"${S.openAll ? ' open' : ''}>", "<details class=\"drow2\">")
+rep("  if (mode === 'ville' && hasVille()) S.openAll = !!S.openAll;\n", "")
+i = src.index("  const tools = mode === 'ville' && hasVille() ?"); src = src[:i] + src[src.index("\n", i) + 1:]
+rep("  return head + tools + scope.map(", "  return head + scope.map(")
+rep("    else if (act === 'openAll') { S.openAll = !!b.dataset.val; render(); }\n", "")
+
 # ---------- version 14 ----------
 # Excel (télécharger, importer un tableau) rangé sous l'onglet Dépouillement (plus dans Projet ni Plus) ; barre fixe en haut :
-# recherche, crayon et Excel (vue Dépouillement, ordinateur), bouton Drive (dossiers racine du projet) ; web.js : majBarre()
+# recherche et bouton Drive (dossiers racine du projet) ; web.js : majBarre()
 rep("function render() {", "function render() { render0(); if (window.__web && window.__web.apresRendu) window.__web.apresRendu(); }\nfunction render0() {")
 
 # ---------- version 17 : simplification (maquettes validées le 22/12/2026) ----------
@@ -121,7 +128,7 @@ rep_bloc('    <nav class="tabs" id="tabs" aria-label="Vues">', '  </div>\n</head
 # accueil = Dépouillement ; anciennes adresses : #ecrans = tableau filtré, #plus = Projet ; Recherche n'a plus d'onglet (barre du haut)
 rep("  const h = (location.hash || '#recherche').slice(1);", "  let h = (location.hash || '#sequences').slice(1);\n  if (h === 'ecrans') { S.ecrOn = true; h = 'sequences'; }\n  if (h === 'plus') h = 'projet';")
 rep("  const active = S.view === 'seq' ? (S.q ? 'recherche' : 'sequences') : S.view === 'fdsday' ? 'fds' : S.view === 'decor' ? 'decors' : S.view;",
-    "  const active = S.view === 'seq' || S.view === 'excel' ? 'sequences' : S.view === 'fdsday' ? 'fds' : S.view === 'decor' ? 'decors' : ['personnes', 'chiffres', 'journal'].includes(S.view) ? 'projet' : S.view;")
+    "  const active = S.view === 'seq' || S.view === 'excel' ? 'sequences' : S.view === 'fdsday' ? 'fds' : S.view === 'decor' ? 'decors' : ['personnes', 'chiffres', 'journal', 'numeros'].includes(S.view) ? 'projet' : S.view;")
 rep_bloc("  // sur téléphone, Questions, Projet et FDS sont rangés sous « Plus »", "  document.querySelectorAll('#tabs a')", "")
 rep("if (a.dataset.v === active || (a.dataset.v === 'plus' && inPlus))", "if (a.dataset.v === active)")
 # revenir aux résultats : un clic dans la barre de recherche encore remplie
@@ -131,7 +138,7 @@ rep("  $('#qclear').addEventListener('click',", "  q.addEventListener('focus', (
 rep("  const tgs = r.tournage ? tourGroups() : [];\n  if (S.tourFilter === '_none')", "  const ec = ecrCols(), aEcr = !!(ec.tel || ec.anim), ecrOn = aEcr && !!S.ecrOn, ecrKeys = [ec.anim, ec.tel].filter(Boolean);\n  if (ecrOn) rows = rows.filter(s => s.cells && ecrKeys.some(k => String(s.cells[k] || '').trim()));\n  const tgs = r.tournage ? tourGroups() : [];\n  if (S.tourFilter === '_none')")
 rep("  const shown = cols.length ? cols.filter(c => !hide.has(c.key) && used.has(c.key))", "  const shown = ecrOn ? [r.effet, r.ville, r.decor, r.sousDecor, ...ecrKeys].map(k => cols.find(c => c.key === k)).filter(c => c && used.has(c.key)) : cols.length ? cols.filter(c => !hide.has(c.key) && used.has(c.key))")
 rep("  const afBar = af.length ?", "  if (ecrOn) af.push('Écrans et animations');\n  const afBar = af.length ?")
-rep("    ${sheetFoot('Voir ' + rows.length", "      ${aEcr ? `<button class=\"btn ecrbtn\" type=\"button\" data-act=\"ecrF\" id=\"fEcr\" aria-pressed=\"${ecrOn}\"><svg viewBox=\"0 0 24 24\" width=\"16\" height=\"16\" fill=\"none\" stroke=\"currentColor\" stroke-width=\"2\" stroke-linecap=\"round\" aria-hidden=\"true\"><rect x=\"7\" y=\"2.5\" width=\"10\" height=\"19\" rx=\"2\"/><path d=\"M11 18.5h2\"/></svg>Écrans et animations</button>` : ''}\n    ${sheetFoot('Voir ' + rows.length")
+rep("    ${sheetFoot('Voir ' + rows.length", "      ${aEcr ? window.__web.ecransBtn(ecrOn, true) : ''}\n    ${sheetFoot('Voir ' + rows.length")
 rep("${stripHTML(s)}${s.cells && act && s.cells[act] ?", "${stripHTML(s)}${ecrOn ? `<div class=\"hits ecrhits\">${ecrKeys.filter(k => String(s.cells[k] || '').trim()).map(k => `<div class=\"hit\"><span class=\"k\">${esc(k === ec.tel ? ec.telName : ec.animName)}</span><span class=\"v\">${esc(s.cells[k])}</span></div>`).join('')}</div>` : s.cells && act && s.cells[act] ?")
 rep("    else if (act === 'clearFilters') {", "    else if (act === 'ecrF') { S.ecrOn = !S.ecrOn; render(); }\n    else if (act === 'clearFilters') { S.ecrOn = false;")
 rep("    else if (act === 'mcell') {", "    else if (act === 'mcell') { S.ecrOn = false;")
@@ -177,23 +184,24 @@ rep_bloc("// ---------- Plus (téléphone) :", '// ---------- import (propriéta
 rep("  else if (S.view === 'plus') m.innerHTML = viewPlus();\n", "")
 
 # ---------- version 18 : onglet Tournage, versions en haut, lisibilité et accessibilité ----------
-# Les fonctions entières qui changent sont dans src/web/ecrans.js et src/web/tournage.js, placés dans le script de l'app ;
+# Les fonctions entières qui changent sont dans src/web/ecrans.js, tournage.js, fiche.js et decales.js, placés dans le script de l'app ;
 # les originales sont retirées ici. Le reste : remplacements exacts, comme plus haut.
 rep_bloc("function renderHeader() {", "function render() {", "")
-rep_bloc("async function saveDecorForm() {", "// ---------- feuilles de service ----------", "")
+rep_bloc("// besoins déco d'un décor :", "// décors dans l'ordre de la liste", "")
+rep_bloc("function viewDecor() {", "// ---------- feuilles de service ----------", "")
 rep_bloc("async function compareVersion(id) {", "// ---------- import (propriétaire) ----------", "")
 rep_bloc("function tourGroups() {", "function depCols()", "")
 rep_bloc("async function loadFDS() {", "function seqChip(it) {", "")
 rep_bloc("function viewFDS() {", "function isDecoDept(name)", "")
-rep("// ---------- import (propriétaire) ----------", open(root / 'src' / 'web' / 'ecrans.js', encoding='utf-8').read() + '\n' + open(root / 'src' / 'web' / 'tournage.js', encoding='utf-8').read() + '\n// ---------- import (propriétaire) ----------')
+rep("// ---------- import (propriétaire) ----------", ''.join(open(root / 'src' / 'web' / f, encoding='utf-8').read() + '\n' for f in ['ecrans.js', 'tournage.js', 'decales.js', 'fiche.js']) + '// ---------- import (propriétaire) ----------')
 
 # menu : l'onglet FDS devient Tournage (par jour, par décor, FDS) ; « Tournage » reste l'onglet actif sur ses autres écrans
 rep('<a href="#fds" data-v="fds" id="tabFds" aria-label="Feuilles de service" hidden>', '<a href="#tournage" data-v="tournage" aria-label="Tournage">')
 rep("</svg>FDS</a>", "</svg>Tournage</a>")
 rep("    $('#tabFds').hidden = false;\n", "")
-rep("'questions', 'fds', 'projet', 'plus', 'personnes'", "'questions', 'tournage', 'tournage-decor', 'fds', 'pdt', 'projet', 'plus', 'personnes'")
+rep("'questions', 'fds', 'projet', 'plus', 'personnes'", "'questions', 'tournage', 'tournage-decor', 'fds', 'pdt', 'numeros', 'projet', 'plus', 'personnes'")
 rep("S.view === 'fdsday' ? 'fds' : S.view === 'decor'", "['tournage-decor', 'fds', 'fdsday', 'pdt'].includes(S.view) ? 'tournage' : S.view === 'decor'")
-rep("  else if (S.view === 'fds') m.innerHTML = viewFDS();", "  else if (S.view === 'tournage') m.innerHTML = viewTournage();\n  else if (S.view === 'tournage-decor') m.innerHTML = viewTournageDecor();\n  else if (S.view === 'pdt') m.innerHTML = viewPdt();\n  else if (S.view === 'fds') m.innerHTML = viewFDS();")
+rep("  else if (S.view === 'fds') m.innerHTML = viewFDS();", "  else if (S.view === 'tournage') m.innerHTML = viewTournage();\n  else if (S.view === 'tournage-decor') m.innerHTML = viewTournageDecor();\n  else if (S.view === 'pdt') m.innerHTML = viewPdt();\n  else if (S.view === 'numeros') m.innerHTML = viewNumeros();\n  else if (S.view === 'fds') m.innerHTML = viewFDS();")
 
 # en-tête (ordinateur) : titre, puis un encadré par document avec sa version (web.js : W.entete)
 rep_bloc('<div class="brand">', '<button class="btn primary small" id="btnImport"', '<div class="brand"><span class="proj" id="projTitle">Dépouillement</span></div><div class="hvers" id="hVers"></div>\n      ')
@@ -204,7 +212,7 @@ rep("function render() { render0(); if (window.__web && window.__web.apresRendu)
 rep("    S.current = cur; S.status = 'loading'; render();", "    S.current = cur; if (!S.all.length) { S.status = 'loading'; render(); }")
 rep_bloc("  if (S.status === 'nodb') {", "  if (S.view === 'seq') m.innerHTML = viewSeq();", "  if (S.status !== 'ready') { m.innerHTML = window.__web.videHTML(S.status === 'error' ? S.error : ''); return; }\n")
 rep("loadFDS: () => loadFDS(), seq:", "loadFDS: () => loadFDS(), oublier: toutOublier, seq:")
-rep("function go(v) {", "// déconnexion : plus rien du dépouillement n'est gardé dans la page\nfunction toutOublier() {\n  Object.keys(snapCache).forEach(k => delete snapCache[k]);\n  Object.assign(S, { current: null, snap: null, all: [], seqs: [], byId: {}, project: null, versions: [], fds: null, decorInfo: null, editDecor: false, decorMsg: '', q: '', status: 'empty' });\n  $('#q').value = ''; $('#qclear').hidden = true; applyEp(); renderHeader();\n}\nfunction go(v) {")
+rep("function go(v) {", "// déconnexion : plus rien du dépouillement n'est gardé dans la page\nfunction toutOublier() {\n  Object.keys(snapCache).forEach(k => delete snapCache[k]);\n  Object.assign(S, { current: null, snap: null, all: [], seqs: [], byId: {}, project: null, versions: [], fds: null, decorInfo: null, editDecor: false, decorMsg: '', q: '', status: 'empty' });\n  oublierNumeros(); $('#q').value = ''; $('#qclear').hidden = true; applyEp(); renderHeader();\n}\nfunction go(v) {")
 
 # couleurs du Sheet : noir ou blanc, celui qui se lit le mieux (.198 = luminance où les deux se valent) ; le fond ne change pas
 rep("  return L > .28 ? '#15171C' : '#FFFFFF';", "  return L > .198 ? '#15171C' : '#FFFFFF';")
@@ -221,20 +229,13 @@ rep("<h2>Plan de tournage · d’après la colonne ${esc((depCols().find(c => c.
 rep_bloc("  const days = S.fds && S.fds.bySeq ?", "  const chips = (s.chars.length", "")
 rep_bloc("  const dates = (s.tour ? [", "  const nav = `<div class=\"bnav\">", "")
 rep("          ${dates.length ? `<div class=\"bdates\"><span>Tournage :</span>${dates.join('')}</div>` : ''}\n", "")
-rep("  const ctx = [], needs = [], emptyCols = [];\n", "  const ctx = [], needs = [], emptyCols = [], dates = tournageSeqHTML(s), tourDD = dates && !enMod ? `<dt>Tournage</dt><dd class=\"tourdd\">${dates}</dd>` : '';\n")
+rep("  const ctx = [], needs = [], emptyCols = [];\n", "  const ctx = [], needs = [], emptyCols = [], dates = tournageSeqHTML(s), tourDD = dates && !enMod ? `<dt class=\"tourdt\">Tournage</dt><dd class=\"tourdd\">${dates}</dd>` : '';\n")
 rep("for (const key of ctxKeys) { const c = cols.find(x => x.key === key); if (!c) continue; if", "for (const key of ctxKeys) { const c = cols.find(x => x.key === key); if (key === r.action) ctx.push(tourDD); if (!c) continue; if")
 rep("  const body = !s.cells ? '<p class=\"hint\">Cette séquence n’a pas de ligne dans le dépouillement.</p>'", "  if (!ctx.includes(tourDD)) ctx.push(tourDD);\n  const contexte = ctx.join('') ? `<dl class=\"fields ctxf\">${ctx.join('')}</dl>` : '';\n  const body = !s.cells ? contexte + '<p class=\"hint\">Cette séquence n’a pas de ligne dans le dépouillement.</p>'")
 rep("    : !ctx.length && !needs.length ? '<p class=\"hint\">Ligne présente, aucune colonne remplie.</p>'\n", "    : !ctx.join('') && !needs.length ? '<p class=\"hint\">Ligne présente, aucune colonne remplie.</p>'\n")
 rep("    : `<dl class=\"fields\">${ctx.length ? `<div class=\"ctxf\">${ctx.join('')}</div>` : ''}${needs.length ? `<div class=\"fsep\"><i></i>Besoins déco</div>${needs.join('')}` : ''}</dl>`;", "    : contexte + (needs.length ? `<h2 class=\"fsep\">Besoins déco</h2><dl class=\"fields\">${needs.join('')}</dl>` : '');")
 rep("<h2>Séquence introuvable</h2><p>Elle n’existe pas dans la version actuelle. Elle a peut-être été renumérotée.</p>", "<h1>Séquence introuvable</h1><p>Elle n’est plus dans le dépouillement : supprimée, ou renumérotée.</p>")
 rep("S.error = 'Impossible de charger la version publiée (' + (e.message || e) + ').';", "S.error = (e && e.message) || String(e);")
-# page décor : jours de tournage avec leur source ; une fiche en erreur garde la saisie et dit pourquoi
-rep_bloc("  const days = S.fds && S.fds.days ? S.fds.days.filter(", "  const srow = s =>", "  const anyTour = d.seqs.some(tourCourt);\n")
-rep("${s.tour ? esc(tourLabel(s)) : ''}</span>` : ''}</div>`;", "${esc(tourCourt(s))}</span>` : ''}</div>`;")
-rep_bloc("      ${days.length ? `<h2 style=\"margin-top:16px\">Jours de tournage</h2>", "    </section>\n    ${decorNeeds(d)}", "      ${tournageDecorHTML(d)}\n")
-rep("    let me = ''; try { me = localStorage.getItem('depouillement-prenom') || ''; } catch (e) {}\n    infoHTML", "    infoHTML")
-rep(" data-base=\"${esc(info.updatedAt || '')}\">", ">")
-rep("      ${S.decorMsg ? `<p class=\"log err\" style=\"margin:0\">${esc(S.decorMsg)}</p>` : ''}\n      <div style", "      ${S.decorMsg ? `<p class=\"log${S.decorErr ? ' err' : ''}\" id=\"dfMsg\" style=\"margin:0\">${esc(S.decorMsg)}</p>` : ''}\n      <div style")
 rep("act === 'editDecor') { S.editDecor = true; S.decorMsg = ''; render();", "act === 'editDecor') { S.editDecor = true; S.decorMsg = ''; S.decorErr = false; render();")
 # FDS : toutes celles d'un même jour ; numéros non reconnus listés ; le jour reste affiché pendant une relecture
 rep("<span class=\"seqchips\">${day.items.map(seqChip).join('')}</span>", "<span class=\"seqchips\">${itemsDu(day).map(seqChip).join('')}</span>")
@@ -251,7 +252,9 @@ rep("(g.villes || '—') + ' villes · '", "(g.villes || '—') + (g.villes > 1 
 rep("    if (f.note && f.note.length) h += `<div class=\"fdsnote\"", "    if (day.plusieurs) h += `<div class=\"ecartbox\"><b>${F.days.filter(d => d.date === day.date && d.kind === 'fds').length} FDS pour ce jour</b><span>Leurs séquences sont réunies dans l’onglet Tournage. Si une FDS en remplace une autre, retire l’ancien PDF du dossier FDS.</span></div>`;\n    h += fdsAVerifier(day);\n    if (f.note && f.note.length) h += `<div class=\"fdsnote\"")
 
 # clavier et lecteur d'écran : numéro de séquence = vrai lien, épisodes et nombres = vrais boutons ; à la souris, toute la ligne reste cliquable
-rep("    else if (act === 'row') { go(b.dataset.h); }", "    else if (act === 'row') { if (!e.target.closest('a')) go(b.dataset.h); }")
+rep("    else if (act === 'row') { go(b.dataset.h); }", "    else if (act === 'row') ligneCliquee(e, b);")   # numéro : ouvre la séquence ; case : la modifie (version 19, ecrans.js)
+rep("${shown.map(c => `<th class=\"${hc[c.key] ? 'colored' : ''}\"", "${shown.map(c => `<th${caseModifiable(c) ? ` data-col=\"${esc(c.key)}\"` : ''} class=\"${hc[c.key] ? 'colored' : ''}\"")
+rep("c.key === r.effet || c.key === r.chrono || c.key === r.tournage ? 'narrow' : ''].join(' ')", "c.key === r.effet || c.key === r.chrono || c.key === r.tournage ? 'narrow' : '', s.cells && caseModifiable(c) ? 'mod' : ''].join(' ')")
 rep("><span class=\"sw\"></span>${esc(s.label)}</td>${shown.map(c => {", "><span class=\"sw\"></span><a class=\"rowl\" href=\"#${s.hash}\">${esc(s.label)}</a></td>${shown.map(c => {")
 rep("<span class=\"epgo\">Afficher seulement cet épisode →</span>", "<button class=\"epgo\" type=\"button\" data-act=\"ep\" data-val=\"${curEp}\">Afficher seulement cet épisode →</button>")
 rep("<td class=\"first\"><span class=\"car\" aria-hidden=\"true\">${open ? '▾' : '▸'}</span>${esc(epName(e))}</td>", "<td class=\"first\"><button class=\"chtog\" type=\"button\" data-act=\"chOpen\" data-val=\"${e}\" aria-expanded=\"${open}\"><span class=\"car\" aria-hidden=\"true\">${open ? '▾' : '▸'}</span>${esc(epName(e))}</button></td>")
@@ -263,7 +266,27 @@ rep(" : ${d.eff[k]}\"></i>`).join('')}</span></span>", " : ${d.eff[k]}\"></i>`).
 rep("      <b class=\"dc num\">${d.seqs.length}</b>\n", "      <b class=\"dc num\">${d.seqs.length}<span class=\"sr\"> séquence${d.seqs.length > 1 ? 's' : ''}</span></b>\n")
 rep("<span class=\"deps\">${eps.map(", "<span class=\"deps\"><span class=\"sr\">Épisodes </span>${eps.map(")
 rep("<span class=\"pips\" aria-label=", "<span class=\"pips\" role=\"img\" aria-label=")
-rep("<a class=\"seqlink ${k}\" tabindex=\"-1\">12</a>", "<span class=\"seqlink ${k}\" aria-hidden=\"true\">12</span>")
+
+# version 19 : écart avec le scénario corrigé d'un clic (ecrans.js) : page séquence, tableau, Chiffres
+rep("${s.ecart.map(x => `<span>${esc(x.k)} : le dépouillement indique <b>${esc(x.dep)}</b>, le scénario <b>${esc(x.scen)}</b>.</span>`).join(' ')}", "${s.ecart.map(x => ecartPhrase(s, x)).join(' ')}")
+rep("${esc(v)}${(c.key === r.effet || c.key === '_e') ? ecartBadge(s) : ''}</td>`;", "${esc(v)}${(c.key === r.effet || c.key === '_e') ? ecartTableau(s) : ''}</td>`;")
+rep("<span class=\"tl\">${esc(ecartText(s))}</span></div>`", "<span class=\"tl\">${esc(ecartText(s))}</span>${s.ecart.map(x => ecartBtn(s, x)).join('')}</div>`")
+
+# version 19 : numéros décalés entre le dépouillement, le scénario et le PDT (decales.js) : repérés à chaque lecture, dits partout où une date ou
+# une scène peut être celle d'une autre séquence
+rep("S.all = enrich(S.snap); S.byId = {};", "S.all = enrich(S.snap); marquerDecales(); S.byId = {};")
+rep("          ${s.ecart && s.ecart.length ? `<div class=\"ecartbox\" role=\"note\">", "          ${avisNumero(s)}\n          ${s.ecart && s.ecart.length ? `<div class=\"ecartbox\" role=\"note\">")
+rep("${esc(it.tok)}${it.approx ? ' ≈' + esc(it.s.label) : ''}</span>`;", "${esc(it.tok)}${it.approx ? ' ≈' + esc(it.s.label) : ''}${doute(it.s)}</span>`;")
+rep("${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`)", "${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}${g.key[0] === '~' ? '' : doute(s, infoTour(s).dates.find(d => d.iso === g.key))}</a>`).join('')}</span></div>`)")
+# l'adresse d'une FDS n'est proposée que pour un décor dont on est sûr
+rep("day.items.forEach(it => { if (it.s && it.s.decor) { const k = ficheKey(", "day.items.forEach(it => { if (it.s && it.s.decor && !douteuse(it.s)) { const k = ficheKey(")
+rep("  const ecarts = L.filter(s => s.ecart && s.ecart.length);\n", "  const ecarts = L.filter(s => s.ecart && s.ecart.length), nDecales = L.filter(s => s.decale && s.decale.ref === 'scen').length;\n")
+rep("INT/EXT et JOUR/NUIT du dépouillement concordent avec le scénario.</p>'}</section>`;", "INT/EXT et JOUR/NUIT du dépouillement concordent avec le scénario.</p>'}${nDecales ? `<p class=\"hint\">${pluriel(nDecales, 'séquence')} au numéro décalé ${nDecales > 1 ? 'ne sont pas comparées' : 'n’est pas comparée'}.</p>` : ''}</section>`;")
+
+# version 19 : au retour d'une séquence, la page est reprise où elle en était (web.js : W.reprendre) ; un décor garde aussi son sous-décor,
+# sa vue et ses cartes ouvertes (fiche.js : ficheArrivee)
+rep("  if (slug !== S.decorSlug) { S.needSub = ''; S.ficheTab = 'seq'; }\n  S.decorSlug = slug;\n", "  ficheArrivee(slug);\n")
+rep("  if (S.view !== 'sequences' || !S.flashId) window.scrollTo(0, 0);", "  if (!window.__web.reprendre()) window.scrollTo(0, 0);")
 
 # tailles de texte : la règle « 12 px » du téléphone laisse la place à celles de web.css (12,5 px au moins, aides à 13,5)
 rep('''  /* texte : 12 px minimum */
@@ -284,13 +307,15 @@ rep('<!--FONTS-->\n', font_blocks())
 parser = open(root / 'src' / 'parser.js', encoding='utf-8').read()
 fdsjs = open(root / 'src' / 'fds.js', encoding='utf-8').read()
 pdtjs = open(root / 'src' / 'pdt.js', encoding='utf-8').read()
+numeros = open(root / 'src' / 'numeros.js', encoding='utf-8').read()
+remplacer = open(root / 'src' / 'remplacer.js', encoding='utf-8').read()
 web = open(root / 'src' / 'web' / 'web.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
-css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css'])
-for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('web', web), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
+css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css', 'decales.css'])
+for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('numeros', numeros), ('remplacer', remplacer), ('web', web), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
     assert '</script' not in js.lower(), n
     check_js(js)
 rep('<script src="parser.js"></script>\n<script src="numbers-colors.js"></script>\n<script src="fds.js"></script>',
-    '<script src="config.js?v=%s"></script>\n' % V['n'] + '\n'.join('<script>\n' + js + '\n</script>' for js in [parser, fdsjs, pdtjs, web]))
+    '<script src="config.js?v=%s"></script>\n' % V['n'] + '\n'.join('<script>\n' + js + '\n</script>' for js in [parser, fdsjs, pdtjs, numeros, remplacer, web]))
 rep('</style>\n', '</style>\n<style>\n' + css + '</style>\n')
 
 head = '<!doctype html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n'

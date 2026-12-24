@@ -1,0 +1,93 @@
+
+/* ---------- version 19 : page d'un décor en cartes repliables (fiche.js) ---------- */
+.dband:has(.fpdf) { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; }
+.dband:has(.fpdf) .bmeta { grid-column: 1; }
+.fpdf { grid-column: 2; grid-row: 1 / span 2; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+.fgrid { display: grid; grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr); gap: 0 24px; align-items: start; }
+.fh { margin: 22px 0 10px; font-family: var(--f-cond); font-weight: 800; font-size: 22px; line-height: 1.2; letter-spacing: .05em; text-transform: uppercase; }
+
+/* pile de cartes : un seul cadre, un filet entre deux cartes */
+.fpile, .fquest { margin-top: 12px; background: var(--surface); border: 1px solid var(--line); border-radius: var(--r); }
+.fh + .fpile, .fh + .fquest { margin-top: 0; }
+.fpile > .fcarte + .fcarte, .fep + .fep { border-top: 1px solid var(--line); }
+.fcarte > summary { display: grid; grid-template-columns: 12px 118px minmax(0, 1fr) auto; gap: 10px; align-items: center; min-height: 48px; padding: 6px 14px; list-style: none; cursor: pointer; }
+.fcarte > summary::-webkit-details-marker { display: none; }
+.fcarte > summary::before { content: ""; width: 7px; height: 7px; border: solid var(--ink); border-width: 2px 2px 0 0; transform: rotate(45deg); }
+.fcarte[open] > summary::before { transform: translateY(-2px) rotate(135deg); }
+.fcarte > summary:hover { background: var(--cell); }
+.fcarte > summary:focus-visible { outline: 3px solid var(--ink); outline-offset: -3px; }
+.fct { margin: 0; font-family: var(--f-cond); font-weight: 700; font-size: 17px; line-height: 1.2; letter-spacing: .04em; text-transform: uppercase; overflow-wrap: anywhere; }
+.fca { color: var(--muted); font-size: 14px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.fcarte[open] > summary .fca { visibility: hidden; }
+.fcn { color: var(--muted); font-size: 13px; white-space: nowrap; }
+.fcb { padding: 2px 16px 10px 36px; }
+.fcb > .fields { max-width: 760px; margin: 0; }
+.fcb > .hint { margin: 10px 0 0; }
+.fcpied { margin: 12px 0 4px; }
+.fcb .dform { max-width: 760px; padding: 4px 0 6px; }
+.fcb .dform > .hint, .fcb .dform > .log { margin: 0; }
+
+/* textes d'une colonne : à gauche ce qui est écrit, à droite les séquences */
+.fl { margin: 0; padding: 0; list-style: none; }
+.fl > li { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 46%); gap: 5px 16px; padding: 7px 0; border-top: 1px solid var(--line); }
+.fl > li:first-child { border-top: 0; }
+.fl .nt { white-space: pre-wrap; overflow-wrap: anywhere; }
+.fl .ns { display: flex; flex-wrap: wrap; justify-content: flex-end; align-content: flex-start; align-items: center; gap: 4px; }
+.fl .nsub { margin-left: 0; }
+
+/* questions ouvertes */
+.fquest { background: var(--warn-soft); border-color: var(--warn); }
+.fquest > summary { grid-template-columns: 12px auto minmax(0, 1fr) auto; }
+.fquest > summary:hover { background: none; }
+.fquest .fct, .fquest .fcn { color: var(--warn); font-weight: 700; }
+.fquest .fl > li { grid-template-columns: 46px minmax(0, 1fr); gap: 8px; align-items: center; }
+.fquest .seqlink { justify-self: start; }
+
+/* un épisode : ses numéros quand la carte est fermée, une ligne par séquence quand elle est ouverte */
+.fep .fcarte > summary { grid-template-columns: 12px minmax(0, 1fr) auto; }
+.fep .fca { display: none; }
+.fep .fcb { padding: 0 14px 8px; }
+.fepn { display: flex; flex-wrap: wrap; gap: 4px; padding: 0 14px 12px 36px; }
+.fcarte[open] + .fepn { display: none; }
+.fseq { display: grid; grid-template-columns: 46px minmax(0, 1fr); gap: 1px 8px; padding: 8px 0; border-top: 1px solid var(--line); color: var(--fg); font-size: 14px; text-decoration: none; }
+.fseq:hover { background: var(--cell); }
+.fseq > .seqlink { grid-row: span 2; align-self: center; justify-self: start; }
+.fs1 { display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 10px; color: var(--muted); font-size: 13px; }
+.fs1 b { color: var(--fg); font-family: var(--f-cond); font-size: 15px; letter-spacing: .04em; }
+.fsd { margin-left: auto; color: var(--ink); font-weight: 600; }
+.fs2 { overflow-wrap: anywhere; }
+
+/* sous-décor choisi pour toute la page */
+.fsous { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 14px; }
+.fsous button { min-height: 34px; padding: 4px 11px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); font-family: var(--f-cond); font-weight: 700; font-size: 15px; letter-spacing: .04em; text-transform: uppercase; }
+.fsous button span { color: var(--muted); font-weight: 400; }
+.fsous button:hover { border-color: var(--ink); }
+.fsous button[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+.fsous button[aria-pressed="true"] span { color: inherit; }
+
+@media (max-width: 760px) {
+  .dband:has(.fpdf) { grid-template-columns: minmax(0, 1fr); }
+  .fpdf { grid-column: 1; grid-row: auto; justify-content: flex-start; }
+  .fpdf .btn, .fcb .btn { min-height: 44px; }
+  .fgrid { display: block; margin: 0 -16px; }
+  .ft-need > .fseqs, .ft-seq > .fneeds { display: none; }
+  .fh { position: absolute; width: 1px; height: 1px; margin: 0; overflow: hidden; clip-path: inset(50%); }   /* déjà écrit sur l'onglet, gardé pour la lecture à la voix */
+  .fpile, .fquest { margin-top: 0; border-width: 0 0 1px; border-radius: 0; }
+  .fseqs > .fpile + .fpile { margin-top: 12px; border-top-width: 1px; }
+  .dband + .fpile { margin: 0 -16px; }
+  .fneeds > .hint { margin: 12px 16px; }
+  .fsoust { display: flex; align-items: center; gap: 10px; margin: 0 -16px; padding: 8px 16px; background: var(--surface); font-size: 15px; font-weight: 600; }
+  .fsoust select { flex: 1; min-width: 0; min-height: 44px; padding: 0 10px; border: 1px solid var(--edge); border-radius: var(--r); background: var(--surface); font-size: 16px; }
+  .fcarte > summary, .fquest > summary { grid-template-columns: 12px minmax(0, 1fr) auto; gap: 1px 10px; min-height: 56px; padding: 8px 16px; }
+  .fcarte > summary::before { grid-row: 1; }
+  .fct { grid-column: 2; grid-row: 1; }
+  .fcn { grid-column: 3; grid-row: 1; }
+  .fca { grid-column: 2 / -1; grid-row: 2; }
+  .fcarte[open] > summary .fca, .fca:empty { display: none; }
+  .fcb { padding: 0 16px 12px 38px; }
+  .fep .fcb { padding: 0 16px 8px; }
+  .fepn { gap: 6px; padding: 0 16px 12px 38px; }
+  .fl > li { grid-template-columns: minmax(0, 1fr); padding: 9px 0; }
+  .fl .ns { justify-content: flex-start; }
+  .fquest .fl > li, .fseq { grid-template-columns: 52px minmax(0, 1fr); }
+}

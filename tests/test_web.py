@@ -568,7 +568,7 @@ NORM = [(r'Calculés sur (la version (publiée|enregistrée)|le Sheet|le dépoui
 async def view_text(pg, base, h):
     await pg.goto(base + '#' + h); await pg.wait_for_timeout(250)
     t = await pg.evaluate("""() => { const m = document.querySelector('#main').cloneNode(true);
-      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone,.qblock,.tabpen,#xlLien,.xlbtn,.needqcol,.sr,h2.fsep').forEach(x => x.remove()); return m.innerText; }""")
+      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone,.qblock,.tabpen,#xlLien,.xlbtn,.needqcol,.ecbtn,.sr,h2.fsep').forEach(x => x.remove()); return m.innerText; }""")
     for a, b in NORM: t = re.sub(a, b, t)
     return t.strip()
 
@@ -675,7 +675,9 @@ async def main():
                 t = re.sub(r'([a-zéû]{3})\. (\d\d)/(\d\d)(?:/\d+)?', lambda m: f"{m.group(1)}. {'1er' if m.group(2) == '01' else int(m.group(2))} {MOIS[int(m.group(3)) - 1]}", t)
             t = re.sub(r'Légende.*?apparaît', '', t)
             # version 17 (écarts voulus) : bouton « Écrans et animations », pas de « Affichage : compact », retour « ‹ Projet » dans Chiffres
-            t = re.sub(r'(?m)^\s*(Affichage : \w+|Écrans et animations)\s*$', '', re.sub(r'Filtres(Affichage : \w+)?', '', t))
+            t = re.sub(r'(?m)^\s*Affichage : \w+\s*$', '', re.sub(r'Filtres(Affichage : \w+)?', '', t)).replace('Écrans et animations', '')
+            # version 19 (écarts voulus) : plus de vue « Décors et sous-décors » ni de « Tout déplier »
+            t = re.sub(r'Décors et sous-décors(?=Par épisode)|Tout déplier', '', t)
             return '\n'.join(l.strip() for l in t.split('\n') if l.strip() and 'Tous les lieux' not in l)
         for k in list(web):
             if k != 'sub': web[k] = ret4(web[k])
@@ -737,8 +739,8 @@ async def main():
         # fiche décor : onglet DECORS
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250)
         await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
-        t = await pg.inner_text('#main')
-        check('fiche décor GARAGE : adresse lue dans l’onglet DECORS', '1 rue Inventée, 69000 Lyon' in t and 'Porte latérale' in t)
+        t = await pg.inner_text('#fc-lieu'); await pg.click('#fc-lieu > summary')
+        check('fiche décor GARAGE : adresse lue dans l’onglet DECORS, visible carte fermée ; l’accès, carte ouverte', '1 rue Inventée, 69000 Lyon' in t and 'Porte latérale' not in t and 'Porte latérale' in await pg.inner_text('#fc-lieu'), t)
         # Projet
         await pg.goto(base + '#projet'); await pg.wait_for_timeout(300)
         check('v17 · Projet : réglages techniques repliés à l’ouverture', not await pg.evaluate("document.getElementById('techCard').open") and not await pg.locator('#verCard').is_visible())
@@ -1050,7 +1052,7 @@ async def main():
         check('libellé du conflit : « État actuel de la cellule »', 'état actuel de la cellule' in (await pg.inner_text('#pAtt')).lower())
         await pg.click('[data-act=webPValider]'); ok = await wait_text(pg, '#pAtt', r'⚠ La cellule a changé')
         check('conflit : « Valider » n’écrit rien', ok and cel('201', 'ACCESSOIRES') == 'Pied de biche (modifié dans le Sheet).' and S.soum[-1]['statut'] == 'en attente')
-        await pg.fill('[data-pedit]', 'Pied de biche (modifié dans le Sheet), lampe torche.')
+        await pg.click('[data-act=webPCorriger]'); await pg.fill('[data-pedit]', 'Pied de biche (modifié dans le Sheet), lampe torche.')
         await pg.click('[data-act=webPForcer]'); await pg.wait_for_timeout(100)
         check('conflit : « Valider quand même » demande confirmation', 'Confirmer' in await pg.text_content('[data-act=webPForcer]') and S.soum[-1]['statut'] == 'en attente')
         await pg.click('[data-act=webPForcer]')
@@ -1161,16 +1163,16 @@ async def main():
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250)
         await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
         decor_url = pg.url
-        await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
+        await pg.click('#fc-lieu > summary'); await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
         check('fiche décor : plus de prénom à taper (compte Google)', await pg.locator('#df-author').count() == 0)
         await pg.fill('#df-parking', 'Cour intérieure'); await pg.click('[data-act=saveDecor]')
-        ok = await wait_text(pg, '#main', r'onglet DECORS')
+        ok = await wait_text(pg, '#dfMsg', r'onglet DECORS')
         dec = S.tabs['DECORS']
         check('fiche décor écrite dans l’onglet DECORS, signée, notée au journal', ok and dec[1][5] == 'Cour intérieure' and dec[1][9] == 'admin@test.fr' and S.jrnl[-1]['action'] == 'fiche décor', dec[1])
         dec[1][6] = '7 h - 20 h'
         await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
         await pg.fill('#df-horaires', '9 h - 18 h'); await pg.click('[data-act=saveDecor]')
-        ok = await wait_text(pg, '#main', r'onglet DECORS')
+        ok = await wait_text(pg, '#dfMsg', r'onglet DECORS')
         check('jalon 4b · fiche décor : pas de conflit, la dernière écriture l’emporte', ok and dec[1][6] == '9 h - 18 h' and 'entre-temps' not in await pg.inner_text('#main'))
         # remarques : onglet REMARQUES
         # retours du 07/12 : bulle de remarques retirée de l'app (elle reste dans l'outil v4)
@@ -1207,10 +1209,10 @@ async def main():
         await pg.goto(base + '#fds'); ok = await wait_text(pg, '#main', r'14 janvier 2027', 20000)
         check('contributeur : FDS lues depuis CACHE (aucun PDF téléchargé), pas de dépôt', ok and S.calls.count('fdsLues') >= 1 and 'FDS1xxxxxxxxxxxxxxxxxxxx' not in str([c for c in S.calls if c == 'fdsPdf']) and await pg.locator('.fdsdep').count() == 0, S.calls)
         await pg.goto(decor_url); await pg.wait_for_timeout(300)
-        await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
+        await pg.click('#fc-lieu > summary'); await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
         check('contributeur : notes de la fiche modifiables', await pg.locator('#df-notes').get_attribute('readonly') is None)
         await pg.fill('#df-contact', 'Gérant fictif · 01 02 03 04 05'); await pg.click('[data-act=saveDecor]')
-        ok = await wait_text(pg, '#main', r'onglet DECORS')
+        ok = await wait_text(pg, '#dfMsg', r'onglet DECORS')
         check('contributeur : complète une fiche décor (écrit directement)', ok and S.tabs['DECORS'][1][3] == 'Gérant fictif · 01 02 03 04 05')
         await pg.goto(base + '#projet'); await pg.wait_for_timeout(200)
         check('contributeur : carte Informations sans bouton Modifier', await pg.locator('#infoEdit').count() == 0)
@@ -1286,7 +1288,7 @@ async def main():
         check('4b · Mes e-mails : choix enregistré par le script', ok and S.prefs['admin@test.fr'] == {'recap': False, 'alertes': 'concerne', 'heure': 8, 'decors': [], 'defaut': False}, S.prefs)
         # crayon du tableau : l'admin écrit directement (espaces nettoyés), sans quitter le tableau
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
-        check('retours 4 · tableau : un seul crayon, à côté d’Excel (v14 : dans la barre fixe en haut)', await pg.locator('table.dep .tabpen').count() == 0 and await pg.locator('#webHBtns #crOpen').count() == 1 and await pg.locator('#webHBtns #xlLien').count() == 1)
+        check('retours 4 · tableau : un seul crayon, à côté d’Excel (v19 : à côté du titre)', await pg.locator('table.dep .tabpen').count() == 0 and await pg.locator('.tabpen').count() == 1 and await pg.locator('.view-title #xlLien + #crOpen').count() == 1)
         t = await pg.inner_text('#main')
         check('retours 4 · tableau : ni « 13 / 13 séquences » ni « Colonnes vides masquées »', '13 / 13' not in t and 'masquées' not in t.lower())
         await pg.click('#crOpen'); await pg.wait_for_timeout(150)
@@ -1316,22 +1318,22 @@ async def main():
         await annuler_saisie(pg)
         # fiche d'intervention
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250); await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
-        check('4b · fiche décor GARAGE : fiche d’intervention « LYON - GARAGE » trouvée (majuscules et accents tolérés)', 'lyon - garage.pdf' in (await pg.inner_text('.dinter')).lower(), (pg.url, await pg.evaluate("document.getElementById('main').innerText.slice(0,900)"), errs[:3]))
+        check('4b · fiche décor GARAGE : fiche d’intervention « LYON - GARAGE » trouvée (majuscules et accents tolérés)', await pg.locator('.dband [data-act=webFicheInt][data-id=FI1xxxxxxxxxxxxxxxxxxxxx]').count() == 1, (pg.url, await pg.evaluate("document.getElementById('main').innerText.slice(0,900)"), errs[:3]))
         async with ctx.expect_page() as pop: await pg.click('[data-act=webFicheInt]')
         await (await pop.value).close()
         check('4b · fiche d’intervention : ouverte depuis le Drive par le script', 'ficheInterventionPdf' in S.calls)
         h = await pg.evaluate("[...document.querySelectorAll('a[href^=\"#decor-\"]')].map(a => a.getAttribute('href')).find(x => /commissariat/.test(x)) || ''")
         h = h or '#decor-paris-commissariat'
-        await pg.goto(base + h); await pg.wait_for_timeout(300)
-        check('4b · autre décor : « Aucune fiche d’intervention »', 'aucune fiche d’intervention' in (await pg.inner_text('.dinter')).lower(), await pg.evaluate("document.getElementById('main').innerText.slice(0,300)"))
+        await pg.goto(base + h); await pg.wait_for_timeout(300); await pg.click('#fc-lieu > summary')
+        check('4b · autre décor : « Aucune fiche d’intervention »', 'aucune fiche d’intervention' in (await pg.inner_text('#fc-lieu')).lower(), await pg.evaluate("document.getElementById('main').innerText.slice(0,300)"))
         # questions comptées dans l'onglet QUESTIONS seulement
         S.handle(json.dumps({'action': 'poserQuestion', 'idToken': jwt('admin@test.fr'), 'seq': '1', 'question': 'Clé anglaise ou à molette ?', 'pour': ['DECO']}))
         await pg.goto(base + '#projet'); await pg.click('[data-act=webReload]'); await pg.wait_for_timeout(800)
         await pg.goto(base + '#chiffres'); await pg.wait_for_timeout(300)
         check('retours 4 · Chiffres : 2 questions ouvertes (onglet QUESTIONS + colonne QUESTIONS MES)', re.search(r'(?i)\b2\s*questions ouvertes', await pg.inner_text('#main')) is not None)
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250); await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
-        t = await pg.inner_text('#main')
-        check('retours 4 · fiche décor : « Questions ouvertes · 2 », onglet et colonnes au même niveau', 'questions ouvertes · 2' in t.lower() and 'Clé anglaise' in t and 'Quel modèle de téléphone' in t and 'non comptées' not in t, t[:600])
+        t = await pg.inner_text('#fc-questions')
+        check('retours 4 · fiche décor : « Questions ouvertes », 2, onglet et colonnes au même niveau', 'questions ouvertes' in t.lower() and await pg.inner_text('#fc-questions .fcn') == '2' and 'Clé anglaise' in t and 'Quel modèle de téléphone' in t and 'non comptées' not in t, t[:600])
         # Excel : téléchargement (couleurs, feuille cachée), modification, réimport
         await pg.goto(base + '#excel'); await pg.wait_for_timeout(200)
         async with pg.expect_download() as dl: await pg.click('#xlDown')
@@ -1362,7 +1364,7 @@ async def main():
         check('4b · réimport (admin) : 3 propositions, une seule envoi, rien écrit dans le Sheet', ok and S.calls.count('importer') == 1 and len(S.soum) == 3 and cel('202', 'ACCESSOIRES') == 'Thermos.' and S.ligne('311 BIS') > 0, S.soum[:1])
         await pg.goto(base + '#propositions'); ok = await wait_text(pg, '#pAtt', r'(?i)Import de fichier')
         t = await pg.inner_text('#pAtt')
-        check('4b · Propositions : import regroupé, « Tout valider », « Tout refuser », versions Téléchargée / Importée / Actuelle', ok and await pg.locator('.pimport [data-act=webPLot]').count() == 2 and all(x in t.lower() for x in ['téléchargée', 'importée', 'actuelle dans le dépouillement']), t[:500])
+        check('4b · Propositions : import regroupé, « Tout valider », « Tout refuser », l’avant et l’après à la suite', ok and await pg.locator('.pimport [data-act=webPLot]').count() == 2 and any('Thermos.' in x and 'Thermos rouge.' in x for x in await pg.locator('.pimport .pdiff').all_inner_texts()), t[:500])
         b1 = '.pimport [data-act=webPLot][data-decision=valider]'
         await pg.click(b1); await pg.wait_for_timeout(100)
         check('4b · Tout valider : demande confirmation', 'confirmer' in (await pg.text_content(b1)).lower() and S.calls.count('deciderLot') == 0)
@@ -1422,17 +1424,27 @@ async def main():
         ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(base); await login(pg, 'admin@test.fr'); await wait_text(pg, '#projSub', r'séquences'); await pg.wait_for_timeout(1200)
-        # barre fixe en haut (ordinateur) : recherche, crayon, Excel, Drive
+        # barre fixe en haut (ordinateur) : recherche, épisode et Drive, la même dans tous les onglets (v19) ; Écrans, Excel et crayon à côté du titre
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
-        check('v14 · barre du haut (Dépouillement) : recherche, crayon, Excel et Drive', await pg.locator('header.top .searchbar #q').count() == 1 and await pg.locator('header.top #webHBtns #crOpen').is_visible()
-              and await pg.locator('header.top #webHBtns #xlLien').is_visible() and await pg.locator('header.top #driveBtn').is_visible() and not await pg.locator('.view-title .vtbtns').first.is_visible())
+        BARRE = "[...document.querySelectorAll('header.top .searchbar .searchbox, header.top .searchbar select, header.top .searchbar .btn')].map(e => { const b = e.getBoundingClientRect(); return [e.id || e.className, Math.round(b.left), Math.round(b.width)]; })"
+        barres = {}
+        for v in ('sequences', 'decors', 'questions', 'fds', 'projet'):
+            await pg.goto(base + '#' + v); await pg.wait_for_timeout(200); barres[v] = await pg.evaluate(BARRE)
+        check('v19 · barre du haut : recherche, épisode et Drive, à la même place dans tous les onglets', [x[0] for x in barres['sequences']] == ['searchbox', 'epSel', 'driveBtn'] and all(x == barres['sequences'] for x in barres.values()), barres)
+        await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
+        BTN = "['#main .vtfixe h1', '#fEcr', '#xlLien', '#crOpen', 'table.dep th'].map(s => { const b = document.querySelector(s).getBoundingClientRect(); return [Math.round(b.left), Math.round(b.top), Math.round(b.bottom)]; })"
+        l = await pg.evaluate(BTN)
+        check('v19 · Écrans et animations, Excel et Modifier à côté du titre « Dépouillement »', l[0][0] < l[1][0] < l[2][0] < l[3][0] and all(x[1] < l[0][2] and x[2] > l[0][1] for x in l[1:4]) and not await pg.locator('.view-title [data-act=sheet]').is_visible(), l)
         cr = await pg.evaluate("(() => { const s = getComputedStyle(document.getElementById('crOpen')); return [s.backgroundColor, s.color]; })()")
-        check('v17 · crayon de la barre du haut : carré bleu, comme les autres boutons Modifier', cr == ['rgb(31, 79, 216)', 'rgb(255, 255, 255)'], cr)
-        await pg.evaluate('window.scrollTo(0, 1500)'); await pg.wait_for_timeout(200)
-        top = await pg.evaluate("[document.querySelector('header.top').getBoundingClientRect().top, document.getElementById('crOpen').getBoundingClientRect().top, window.scrollY]")
-        check('v14 · au défilement, recherche et Modifier restent en haut', top[2] > 60 and abs(top[0]) < 2 and 0 <= top[1] < 140, top)
+        check('v17 · crayon : carré bleu, comme les autres boutons Modifier', cr == ['rgb(31, 79, 216)', 'rgb(255, 255, 255)'], cr)
+        await pg.evaluate("document.querySelector('.tablewrap.big').scrollTop = 5000; window.scrollTo(0, 5000)"); await pg.wait_for_timeout(200)
+        bas = await pg.evaluate(BTN), await pg.evaluate("[document.querySelector('.tablewrap.big').scrollTop, window.scrollY, document.documentElement.scrollHeight - innerHeight]")
+        check('v19 · en bas du tableau : boutons, titre et titres de colonnes toujours en vue, la page ne défile pas', bas[0] == l and bas[1][0] > 60 and bas[1][1:] == [0, 0], bas)
+        await pg.set_viewport_size({'width': 1280, 'height': 460}); await pg.evaluate('window.scrollTo(0, 5000)'); await pg.wait_for_timeout(200)
+        haut = await pg.evaluate("[window.scrollY, document.querySelector('header.top').getBoundingClientRect().bottom]"); bas = await pg.evaluate(BTN)
+        check('v19 · fenêtre basse : la page défile, le titre et ses boutons restent sous la barre du haut', haut[0] > 60 and all(haut[1] <= x[1] < haut[1] + 60 for x in bas[:4]), (haut, bas))
+        await pg.set_viewport_size({'width': 1280, 'height': 900})
         await pg.goto(base + '#decors'); await pg.wait_for_timeout(250)
-        check('v14 · hors Dépouillement : pas de crayon ni Excel dans la barre, Drive gardé', await pg.locator('#webHBtns #crOpen').count() == 0 and await pg.locator('#driveBtn').is_visible())
         await pg.click('#driveBtn'); await pg.wait_for_timeout(150)
         lk = await pg.evaluate("[...document.querySelectorAll('#driveMenu a')].map(a => [a.textContent.replace('↗', '').trim(), a.getAttribute('href'), a.target])")
         check('v14 · Drive ▾ : dossier du projet puis ses dossiers racine, ouverts dans Drive', [x[0] for x in lk] == ['TEST projet', 'DECORS', 'FDS', 'SCENARIOS'] and lk[1][1] == 'https://drive.test/f/DECORS' and all(x[2] == '_blank' for x in lk), lk)
@@ -1475,7 +1487,7 @@ async def main():
         await notoast(pg); await pg.click('#impGo'); ok = await wait_text(pg, '#impRes', r'(?i)2 écritures')
         check('v14 · import écrit : case remplacée, séquence ajoutée à la place de son numéro (après 203 A), case vide sans effet', ok and cel('202', 'ACCESSOIRES') == 'Thermos bleu.' and S.ligne('203 Z') == S.ligne('203 A') + 1 and cel('203', 'DECOR') == dec203 and cel('203 Z', 'ACCESSOIRES') == 'Lampe.', (cel('202', 'ACCESSOIRES'), S.ligne('203 Z'), S.ligne('203 A')))
         imp1 = S.imports[-1]
-        check('v14 · import : correspondance mémorisée pour le membre (admin par défaut)', S.corr.get('admin@test.fr', {}).get('N° SEQ') == 'SEQUENCE' and S.corr['admin@test.fr'].get('COMMENTAIRE PERSO') == '(non reprise)', S.corr)
+        check('v14 · import : correspondance mémorisée pour le membre (admin par défaut), sans la colonne que le dépouillement n’a pas (v19)', S.corr.get('admin@test.fr') == {'N° SEQ': 'SEQUENCE', 'ACCESSOIRES': 'ACCESSOIRES', 'DECOR': 'DECOR'}, S.corr)
         check('v14 · import : chaque écriture notée au journal avec le numéro de l’import', len([e for e in S.jrnl if e.get('import')]) == 2)
         await pg.click('#impUndo'); await pg.wait_for_timeout(100)
         check('v14 · Annuler cet import : demande confirmation', 'confirmer' in (await pg.inner_text('#impUndo')).lower() and S.ligne('203 Z') > 0)
@@ -1681,10 +1693,12 @@ async def main():
         check('retours 4 · Écrans : plus de mention « Lecture seule… »', 'lecture seule' not in (await pg.inner_text('#main')).lower())
         await pg.goto(base + '#recherche'); await pg.wait_for_timeout(250)
         check('retours 4 · Recherche : plus de texte d’aide', 'tape un numéro' not in (await pg.inner_text('#main')).lower())
-        # Décors : région en liste déroulante à côté des lieux, « Tout déplier » sur la même ligne, légende en bas
+        # Décors : région en liste déroulante à côté des lieux, légende en bas ; v19 : deux vues, plus de « Tout déplier »
         await pg.goto(base + '#decors'); await pg.wait_for_timeout(300)
-        same = await pg.evaluate("(() => { const a = document.getElementById('decRegSel'), b = document.getElementById('decLieuSel'), c = document.querySelector('#main [data-act=openAll]'); if (!a || !b || !c) return null; const t = e => Math.round(e.getBoundingClientRect().top); return Math.abs(t(a) - t(b)) < 12 && Math.abs(t(c) - t(b)) < 12; })()")
-        check('retours 4 · Décors : régions et lieux en listes déroulantes, « Tout déplier » sur la même ligne', same is True, same)
+        same = await pg.evaluate("(() => { const a = document.getElementById('decRegSel'), b = document.getElementById('decLieuSel'); if (!a || !b) return null; const t = e => Math.round(e.getBoundingClientRect().top); return Math.abs(t(a) - t(b)) < 12; })()")
+        check('retours 4 · Décors : régions et lieux en listes déroulantes, sur la même ligne', same is True, same)
+        vues = await pg.locator('[data-act=decMode]').all_inner_texts(); await pg.locator('.drow2 summary').first.click()
+        check('v19 · Décors : « Par lieu » et « Par épisode » seulement, chaque décor se déplie un par un', [v.lower() for v in vues] == ['par lieu', 'par épisode'] and await pg.locator('.drow2[open]').count() == 1 and 'tout déplier' not in (await pg.inner_text('#main')).lower(), vues)
         check('retours 4 · Décors : légende en bas de la page', await pg.evaluate("(() => { const m = document.getElementById('main'); const l = m.querySelector('.dlegend'); return !!l && !l.nextElementSibling; })()"))
         # une colonne RÉGION vide compte comme absente
         dep = S.tabs['DEPOUILLEMENT']; ir = dep[0].index('REGION'); sauve = [r[ir] for r in dep]

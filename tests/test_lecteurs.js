@@ -1,10 +1,11 @@
-// Tests des lecteurs (version 18) : numéros de séquence, colonnes du tableau, feuilles de service (FDS), plans de travail (PDT).
+// Tests des lecteurs (version 18) : numéros de séquence, colonnes du tableau, feuilles de service (FDS), plans de travail (PDT) ;
+// et de la comparaison de deux versions aux numéros décalés (version 19).
 // Lancer : node tests/test_lecteurs.js
 // Tout est inventé : tests/fixtures/fds-test.pdf, pdt-3.0.pdf et pdt-3.1.pdf, plus des lignes écrites ici.
 'use strict';
 const fs = require('fs'), path = require('path');
 const R = path.join(__dirname, '..');
-const P = require(path.join(R, 'src/parser.js')), F = require(path.join(R, 'src/fds.js')), T = require(path.join(R, 'src/pdt.js'));
+const P = require(path.join(R, 'src/parser.js')), F = require(path.join(R, 'src/fds.js')), T = require(path.join(R, 'src/pdt.js')), N = require(path.join(R, 'src/numeros.js'));
 const pdfjs = require(path.join(R, 'src/vendor/pdf.min.js'));
 pdfjs.GlobalWorkerOptions.workerSrc = path.join(R, 'src/vendor/pdf.worker.min.js');
 
@@ -39,6 +40,39 @@ const ligne = (y, ...c) => ({ page: 1, x: c[0][0], y, h: 10, text: c.map(x => x[
   test('colonnes : un texte dans une colonne sans titre est compté pour être signalé', egal(d.sansTitre, [{ idx: 3, n: 1 }]), d.sansTitre);
   d = dep(['SEQUENCE', 'EFFET', 'DECOR'], ['1', 'INT JOUR', 'GARAGE'], ['1', 'INT NUIT', 'GARAGE']);
   test('numéro en double : les deux lignes restent, distinctes', egal(d.rows.map(r => r.id), ['1', '1~2']), d.rows.map(r => r.id));
+}
+
+// ---------- numéros décalés ----------
+{
+  // une histoire inventée : numéro, décor, action
+  const HISTOIRE = [['1', 'GARAGE', 'LEA répare la moto rouge pendant que SAM fait le guet'], ['2', 'BAR DU PORT', 'SAM commande un café et cherche son briquet'],
+    ['3', 'RUE DES LILAS', 'Une camionnette verte suit LEA jusqu’au carrefour'], ['4', 'APPARTEMENT LEA', 'LEA cache une enveloppe derrière le radiateur'],
+    ['5', 'COMMISSARIAT', 'SAM interroge un témoin qui refuse de parler'], ['6', 'PARKING SOUTERRAIN', 'Échange de mallettes, les phares s’éteignent'],
+    ['7', 'APPARTEMENT LEA', 'La porte est fracturée, l’enveloppe a disparu'], ['8', 'QUAI DE GARE', 'LEA monte dans le dernier train avec un chien']];
+  const suite = L => L.map(x => ({ num: P.normId(x[0]), lieu: x[1], texte: x[2] }));
+  // le scénario raconte la même chose avec d'autres mots autour
+  const scenario = L => suite(L.map(x => [x[0], x[1], x[2] + '. Un long silence. On entend la pluie contre les vitres.']));
+  const decalees = (T, R) => N.comparer(T, R).map((x, i) => (x.decale ? T[i].num + '→' + (x.j < 0 ? '?' : R[x.j].num) : '')).filter(Boolean);
+  const T = suite(HISTOIRE);
+  test('numéros décalés : mêmes numéros partout, rien à signaler', egal(decalees(T, scenario(HISTOIRE)), []), decalees(T, scenario(HISTOIRE)));
+  const ajout = HISTOIRE.slice(0, 2).concat([['3', 'HÔPITAL', 'Un médecin range des radios dans une armoire']], HISTOIRE.slice(2).map(x => [String(+x[0] + 1), x[1], x[2]]));
+  test('numéros décalés : une séquence ajoutée dans le scénario décale toutes les suivantes, une par une', egal(decalees(T, scenario(ajout)), ['3→4', '4→5', '5→6', '6→7', '7→8', '8→9']), decalees(T, scenario(ajout)));
+  test('numéros décalés : la séquence du scénario absente du tableau n’est donnée à aucune ligne', !N.comparer(T, scenario(ajout)).some(x => x.j === 2));
+  const morceaux = suite([...HISTOIRE.slice(0, 4), ['4 A', 'APPARTEMENT LEA', 'LEA cherche une cachette'], ['4 B', 'APPARTEMENT LEA - CUISINE', 'LEA fait couler de l’eau'], ...HISTOIRE.slice(4)]);
+  test('numéros décalés : 4, 4 A et 4 B dans le tableau pour la séquence 4 du scénario, rien à signaler', egal(decalees(morceaux, scenario(HISTOIRE)), []), decalees(morceaux, scenario(HISTOIRE)));
+  const reecrite = HISTOIRE.map(x => (x[0] === '5' ? ['5', 'CAFÉ DE LA PLACE', 'Une serveuse retrouve un gant noir sous la banquette'] : x));
+  test('numéros décalés : une séquence réécrite qui garde son numéro et sa place n’est pas signalée', egal(decalees(T, scenario(reecrite)), []), decalees(T, scenario(reecrite)));
+  const retiree = HISTOIRE.filter(x => x[0] !== '4').map(x => (+x[0] > 4 ? [String(+x[0] - 1), x[1], x[2]] : x));
+  test('numéros décalés : une séquence retirée du scénario reste sans correspondance, les suivantes sont décalées', egal(decalees(T, scenario(retiree)).filter(x => !/^4/.test(x)), ['5→4', '6→5', '7→6', '8→7']) && N.comparer(T, scenario(retiree))[3].j === -1, decalees(T, scenario(retiree)));
+  const deplacee = [0, 1, 6, 2, 3, 4, 5, 7].map((i, k) => [String(k + 1), HISTOIRE[i][1], HISTOIRE[i][2]]);
+  test('numéros décalés : une séquence déplacée dans l’histoire est retrouvée à sa nouvelle place', egal(N.rapprocher(T, suite(deplacee)), [0, 1, 3, 4, 5, 6, 2, 7]), N.rapprocher(T, suite(deplacee)));
+  test('numéros décalés : une liste vide ne signale rien', egal(decalees(T, []), []) && egal(N.rapprocher([], T), []) && N.comparer(T, []).every(x => x.j === -1));
+  // nouveaux numéros proposés : [numéro actuel, numéro de la séquence du scénario qui lui ressemble]
+  const proposes = (L, pris) => N.proposer(L.map(([num, vers]) => ({ num, vers })), pris || []).join(' ');
+  test('nouveaux numéros : une suite décalée prend ceux du scénario', proposes([['307', '308'], ['308', '309'], ['309', '310']], ['306', '311']) === '308 309 310');
+  test('nouveaux numéros : 307, 307 A et 307 B gardent leurs lettres', proposes([['307', '308'], ['307A', '308'], ['307B', '308']]) === '308 308A 308B' && proposes([['307A', '308']]) === '308');
+  test('nouveaux numéros : jamais deux fois le même, ni un numéro déjà pris', proposes([['12', '14'], ['13', '14']]) === '14 14B' && proposes([['12', '14'], ['13', '14']], ['14', '14B']) === '14C 14D', proposes([['12', '14'], ['13', '14']], ['14', '14B']));
+  test('nouveaux numéros : la lettre du scénario est reprise, « 24CD » (deux séquences d’un tenant) donne 24, rien ne ressemble : rien', proposes([['310BIS', '311BIS'], ['25', '24CD'], ['20', '']]) === '311BIS 24 ', proposes([['310BIS', '311BIS'], ['25', '24CD'], ['20', '']]));
 }
 
 // ---------- FDS ----------

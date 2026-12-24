@@ -27,7 +27,7 @@
   'use strict';
   const C = window.DEP_CONFIG || {};
   const APPV = '__APP_VERSION_N__';
-  const SCRIPT_MIN = 18;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
+  const SCRIPT_MIN = 19;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
   // à changer quand la lecture des PDF change (parser.js) : les scénarios sont alors relus
   const LECTURE_V = 'lecture-2';
   const P = window.DepParser;
@@ -179,7 +179,7 @@
   const ECRITURES = new Set(['ajouterPersonne', 'modifierPersonne', 'retirerPersonne', 'accepterAcces', 'refuserAcces', 'proposer', 'proposerLot',
     'retirerProposition', 'commenterProposition', 'decider', 'deciderLot', 'annuler', 'poserQuestion', 'repondreQuestion', 'ficheDecor', 'remarque',
     'modifierInfos', 'mesEmails', 'deposerFds', 'deposerPdt', 'appliquerPdt', 'garderPdt', 'importer', 'envoyerTableau', 'importerTableau',
-    'annulerImport', 'rattacherFiche', 'rattacherQuestion']);
+    'annulerImport', 'rattacherFiche', 'rattacherQuestion', 'noterVersions', 'remplacerDepouillement', 'renumeroter']);
   const AVEC_FICHIER = new Set(['scenarioPdf', 'scenarioLu', 'fdsPdf', 'fdsLues', 'pdtPdf', 'pdtLus', 'ficheInterventionPdf', 'lireDrive', 'tableauImport', 'photo']);
   const ATTENTE_MAX = 390000;    // Google arrête une opération au bout de 6 minutes
   const enSuspens = new Map();   // écritures restées sans réponse : contenu → clé, reprise si la personne recommence à l'identique
@@ -459,7 +459,7 @@
       // PDF numéroté à partir de 1 alors que le dépouillement suit la règle des centaines : « 1 » de l'ép. 7 = séquence 701
       const nums = s.scenes.map(x => P.leadNum(x.id)).filter(n => isFinite(n));
       const dec = mode === 'CENTAINES' && epNom >= 2 && nums.length && nums.every(n => n < 100) ? epNom * 100 : 0;
-      parts.push({ ep, name: s.nom, numPages: s.numPages, count: s.scenes.length, removed: s.removed, epNom: !!epNom,
+      parts.push({ ep, name: s.nom, cle: s.id + '-' + s.maj, numPages: s.numPages, count: s.scenes.length, removed: s.removed, epNom: !!epNom,
         decalage: dec ? { de: Math.min(...nums), a: Math.max(...nums) } : null });
       // jalon 4b : aucune estimation (durée en huitièmes, personnages repérés dans le PDF) : l'outil ne devine rien
       scenes.push(...s.scenes.map(x => Object.assign({}, x, { ep, eighths: 0, characters: [] }, dec ? { id: decaler(x.id, ep), label: decaler(x.label, ep), numPdf: x.label } : {})));
@@ -588,6 +588,11 @@
     AV.liens = {};
     if (W.scriptVieux) out.push({ t: 'Le script Google est plus ancien que l’app', d: 'Colle le nouveau script dans l’éditeur, puis publie-le : Déployer › Gérer les déploiements › Nouvelle version.' });
     if (!d || !W.payload) return out;
+    // numéros décalés (decales.js) : en premier, ce qui suit en vient souvent
+    const dec = W.decales ? W.decales() : [], eps = [...new Set(dec.map(s => s.ep))];
+    if (dec.length) out.push({ t: `${nb(dec.length, 'numéro décalé', 'numéros décalés')} entre ${W.nomRefs(dec)} et le dépouillement`,
+      d: `${eps.length > 1 ? enListe(eps.map(ep => `${dec.filter(s => s.ep === ep).length} dans l’épisode ${ep}`)) + '. ' : ''}Sous ${dec.length > 1 ? 'ces numéros' : 'ce numéro'}, ce n’est pas la même séquence. ${dec.length > 1 ? 'Leurs dates sont marquées' : 'Sa date est marquée'} « à vérifier ».`,
+      a: '<a class="btn" href="#numeros">Voir les numéros</a>' });
     // choisir puis rattacher : jamais de choix par défaut
     const rattacher = (k, lab, vide, options) => {
       const v = AV.choix[k] || '', i = Object.keys(AV.liens).length;
@@ -628,7 +633,8 @@
     const scenes = S.filter(s => !s.cells && s.scene);
     if (scenes.length) {
       const L = scenes.map(s => `<a class="seqlink ${s.cls || ''}" href="#${s.hash}">${esc(s.label)}</a>`).join(' ');
-      out.push({ t: nb(scenes.length, 'scène du scénario n’a pas de ligne dans le dépouillement', 'scènes du scénario n’ont pas de ligne dans le dépouillement'), d: scenes.length > 12 ? '' : `<span class="seqs">${L}</span>`,
+      out.push({ t: nb(scenes.length, 'scène du scénario n’a pas de ligne dans le dépouillement', 'scènes du scénario n’ont pas de ligne dans le dépouillement'),
+        d: (dec.length ? 'Commence par les numéros décalés : une partie de ces scènes a sans doute sa ligne sous un autre numéro. ' : '') + (scenes.length > 12 ? '' : `<span class="seqs">${L}</span>`),
         a: scenes.length > 12 ? `<details class="avscenes"><summary>Voir les ${scenes.length} scènes</summary><p class="seqs">${L}</p></details>` : '' });
     }
     return out;
@@ -817,11 +823,9 @@
   const rerenderSeq = () => { const A = W.app; if (A && ['seq', 'propositions', 'journal', 'projet', 'plus'].indexOf(A.view()) >= 0) A.render(); };
 
   // à côté du nom d'un champ (page séquence) : une proposition en attente est signalée (plus de crayon par champ au jalon 4)
-  W.cellBtn = function (s, c) {
-    if (!s.cells || !dep()) return '';
-    const att = attenteDe(seqText(s)).some(a => a.colonne === c.name.replace(/\s+/g, ' ').trim());
-    return att ? ' <span class="chip warn">proposition en attente</span>' : '';
-  };
+  const EN_ATTENTE = '<span class="chip warn">proposition en attente</span>';
+  const caseEnAttente = (s, c) => attenteDe(seqText(s)).some(a => a.colonne === c.name.replace(/\s+/g, ' ').trim());
+  W.cellBtn = (s, c) => (s.cells && dep() && caseEnAttente(s, c) ? ' ' + EN_ATTENTE : '');
   // sous le dépouillement de la page séquence : propositions en attente ; en mode Modifier, ajouter / supprimer la séquence
   W.seqHTML = function (s) {
     if (!s.cells || !dep()) return '';
@@ -867,6 +871,11 @@
     });
     return p;
   }
+  // le dépouillement relu tel qu'il est maintenant : après les écritures en cours, et après une lecture déjà commencée
+  async function relire() {
+    await chaine; while (W.fetching) await pause(200);
+    await refresh(true); if (W.panne) throw panne('SANS_REPONSE', W.panne);
+  }
   function majEcritures() {
     if (W.ecritures > 0) setMsg('Enregistrement dans le dépouillement…' + (W.ecritures > 1 ? ' (' + W.ecritures + ')' : ''), 'busy');
     else if (W.msgKind === 'busy' && /^Enregistrement/.test(W.msg)) setMsg('', '');
@@ -904,11 +913,11 @@
     quandLibre(publish);
   }
   // ne pas redessiner l'écran sous les doigts de quelqu'un qui écrit (champ actif de la page) : on attend qu'il en sorte.
-  // La recherche et les fenêtres sont hors de la page : elles ne sont pas redessinées, rien n'attend.
+  // La recherche et les fenêtres sont hors de la page : elles ne sont pas redessinées, rien n'attend. Une case à cocher n'a pas de texte à perdre.
   let enAttenteLibre = null;
   function quandLibre(f) {
     const a = document.activeElement;
-    if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || !a.closest('#main')) { enAttenteLibre = null; return f(); }
+    if (!a || !/^(INPUT|TEXTAREA|SELECT)$/.test(a.tagName) || /^(checkbox|radio)$/.test(a.type) || !a.closest('#main')) { enAttenteLibre = null; return f(); }
     const premier = !enAttenteLibre; enAttenteLibre = f;
     if (premier) a.addEventListener('blur', () => setTimeout(() => { const g = enAttenteLibre; enAttenteLibre = null; if (g) quandLibre(g); }, 400), { once: true });
   }
@@ -1024,7 +1033,7 @@
       if (rep.questions && W.payload) { W.payload.questions = rep.questions; put('projet', W.payload); }
       delete PROP.conflits[id]; delete PROP.armed[id];
       PROP.msg[id] = { validee: rep.statut === 'validée avec correction' ? 'Validée avec ta correction : écrite dans le dépouillement.' : 'Validée : écrite dans le dépouillement.', refusee: 'Refusée.', commentee: 'Commentaire ajouté.', retiree: 'Proposition retirée.' }[rep.fait] || 'Fait.';
-      if (rep.fait === 'commentee') PROP.comments[id] = '';
+      delete PROP[rep.fait === 'commentee' ? 'comments' : 'edits'][id];
       if (rep.fait === 'validee' && !appliquer(rep) && !ess) refresh(true);
     } catch (e) {
       if (ancien && p) { p.statut = ancien; if (W.payload) W.payload.attente = (W.payload.attente || []).concat([{ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email }]); }
@@ -1037,45 +1046,41 @@
     } finally { delete PROP.enCours[id]; renderMsg(); quandLibre(rerenderSeq); }
   }
   const STAT = { 'en attente': 'warn', 'validée': 'ink', 'validée avec correction': 'ink', 'refusée': '', 'retirée': '' };
+  const TYPE_CEL = ['cellule', 'réponse à une question'];
+  const avantApres = (avant, apres) => `<p class="pdiff"><span class="pav">${avant ? esc(avant) : '(vide)'}</span><span class="pap"><span aria-hidden="true">→</span><span class="sr">devient</span><b>${apres ? esc(apres) : '(vide)'}</b></span></p>`;
+  // version 19 : l'avant et l'après à la suite, puis Valider, Corriger, Refuser ; le texte à corriger (PROP.edits) et le commentaire
+  // (PROP.comments) s'ouvrent à la demande
   function carte(p) {
-    const admin = estAdmin(), moi = p.email === W.email, att = p.statut === 'en attente', dis = PROP.enCours[p.id] ? ' disabled' : '';
+    const admin = estAdmin(), att = p.statut === 'en attente', dis = PROP.enCours[p.id] ? ' disabled' : '';
     const conf = PROP.conflits[p.id] != null ? PROP.conflits[p.id] : p.conflit ? (p.actuel != null ? p.actuel : true) : null;
-    const rq = p.type === 'réponse à une question', cel = p.type === 'cellule' || rq;
+    const rq = p.type === 'réponse à une question', tableau = p.type === TYPE_TABLEAU, corr = PROP.edits[p.id], com = PROP.comments[p.id];
     const quoi = p.type === 'cellule' ? esc(p.colonne) : rq ? 'Réponse à une question' : esc(p.type);
-    let h = `<div class="pcard" data-pid="${esc(p.id)}"><div class="phead"><span>Séq. ${seqLink(p.seq)} · <b>${quoi}</b></span><span class="chip ${STAT[p.statut] || ''}">${esc(p.statut)}</span></div>
+    const bouton = (act, nom, cls) => `<button class="${cls || 'btn'}" type="button" data-act="${act}" data-id="${esc(p.id)}"${dis}>${nom}</button>`;
+    let h = `<div class="pcard" data-pid="${esc(p.id)}"><div class="phead"><span>${tableau ? '<b>Tableau à importer</b>' : `Séq. ${seqLink(p.seq)} · <b>${quoi}</b>`}</span><span class="chip ${STAT[p.statut] || ''}">${esc(p.statut)}</span></div>
       <p class="hint" style="margin:4px 0 0">${esc(p.email)} · ${esc(quand(p.date))}${p.motif ? ' · motif : ' + esc(p.motif) : ''}${p.decidePar ? ' · décidé par ' + esc(p.decidePar) + (p.decideLe ? ' le ' + esc(quand(p.decideLe)) : '') : ''}</p>`;
-    if (rq) h += `<div><span class="label">Question</span>${bloc(p.question || p.colonne.replace(/^Question : /, ''))}</div>`;
     // version 14 : tableau envoyé par un contributeur ; l'administrateur relie les colonnes, voit l'aperçu, choisit
-    if (p.type === TYPE_TABLEAU) {
-      h = h.replace(`Séq. ${seqLink(p.seq)} · <b>${quoi}</b>`, '<b>Tableau à importer</b>');
-      h += `<div>${bloc(p.texte)}</div>`;
-      if (p.ecrit) h += `<p class="hint" style="margin:0">${esc(p.ecrit)}</p>`;
-      if (PROP.msg[p.id]) h += `<p class="log${/^⚠/.test(PROP.msg[p.id]) ? ' err' : ''}" style="margin:8px 0 0">${esc(PROP.msg[p.id])}</p>`;
-      if (att && admin) h += `<div class="row"><button class="btn primary" type="button" data-act="webPTableau" data-id="${esc(p.id)}"${dis}>Préparer l’import ›</button><button class="btn" type="button" data-act="webPRefuser" data-id="${esc(p.id)}"${dis}>Refuser</button></div>`;
-      if (att && W.peut('commenter')) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(PROP.comments[p.id] || '')}" placeholder="Commenter…" autocomplete="off"><button class="btn small" type="button" data-act="webPCommenter" data-id="${esc(p.id)}"${dis}>Commenter</button></div>`;
-      return h + '</div>';
-    }
-    const imp = p.donnees && p.donnees.import;
-    if (cel && imp && att && admin) {
-      // jalon 4b : réimport Excel, trois versions ; la version importée se corrige avant validation
-      h += `<div class="pcols p3"><div><span class="label">Téléchargée</span>${bloc(p.avant)}</div><div><span class="label">Importée</span>${bloc(p.texte, 'new')}</div><div><span class="label">Actuelle dans le dépouillement</span>${p.actuel != null ? bloc(p.actuel) : '<span class="hint">?</span>'}</div></div>`;
-    } else if (cel) {
-      h += `<div class="pcols"><div><span class="label">${rq ? 'Réponse actuelle' : imp ? 'Téléchargée' : 'Avant (au moment de la proposition)'}</span>${bloc(p.avant)}</div><div><span class="label">${rq ? 'Réponse proposée' : imp ? 'Importée' : 'Proposé'}</span>${bloc(p.texte, 'new')}</div></div>`;
-      if (p.ecrit && p.ecrit !== p.texte) h += `<div><span class="label">Écrit après correction</span>${bloc(p.ecrit, 'new')}</div>`;
-    } else h += `<div><span class="label">${p.type === 'ajout de séquence' ? esc(p.avant) : 'Ligne à supprimer'}</span>${bloc(p.type === 'ajout de séquence' ? p.texte : p.avant, p.type === 'ajout de séquence' ? 'new' : '')}</div>`;
+    if (tableau) h += `<div>${bloc(p.texte)}</div>${p.ecrit ? `<p class="hint" style="margin:0">${esc(p.ecrit)}</p>` : ''}`;
+    else if (rq) h += `<div><span class="label">Question</span>${bloc(p.question || p.colonne.replace(/^Question : /, ''))}</div>` + (p.avant ? avantApres(p.avant, p.ecrit || p.texte) : `<div><span class="label">Réponse proposée</span>${bloc(p.ecrit || p.texte, 'new')}</div>`);
+    else if (p.type === 'cellule') h += avantApres(p.avant, p.ecrit || p.texte);
+    else h += `<div><span class="label">${p.type === 'ajout de séquence' ? esc(p.avant) : 'Ligne à supprimer'}</span>${bloc(p.type === 'ajout de séquence' ? p.texte : p.avant, p.type === 'ajout de séquence' ? 'new' : '')}</div>`;
     if (att && conf != null) h += `<div class="ecartbox pconf" role="note"><b>⚠ Conflit</b> <span>${esc(p.conflit || 'Le dépouillement a changé depuis la proposition.')}</span>${conf !== true ? `<span class="label" style="display:block;margin-top:6px">État actuel de la cellule</span>${bloc(conf)}` : ''}</div>`;
     if (p.commentaires) h += `<div class="pcom">${p.commentaires.split('\n').map(l => `<p>${esc(l)}</p>`).join('')}</div>`;
     if (PROP.msg[p.id]) h += `<p class="log${/^⚠/.test(PROP.msg[p.id]) ? ' err' : ''}" style="margin:8px 0 0">${esc(PROP.msg[p.id])}</p>`;
-    if (att && admin) {
-      const val = PROP.edits[p.id] != null ? PROP.edits[p.id] : p.texte;
-      if (cel) h += `<label class="pl"><span class="label">Texte à écrire (corrigeable)</span><textarea rows="3" data-pedit="${esc(p.id)}"${dis}>${esc(val)}</textarea></label>`;
-      h += `<div class="row"><button class="btn primary" type="button" data-act="webPValider" data-id="${esc(p.id)}"${dis}>Valider</button>
-        ${conf != null ? `<button class="btn" type="button" data-act="webPForcer" data-id="${esc(p.id)}"${dis}>${PROP.armed[p.id] ? 'Confirmer : écrire quand même' : 'Valider quand même'}</button>` : ''}
-        <button class="btn" type="button" data-act="webPRefuser" data-id="${esc(p.id)}"${dis}>Refuser</button></div>`;
-    }
-    if (att && moi && !admin) h += `<div class="row"><button class="btn small" type="button" data-act="webPRetirer" data-id="${esc(p.id)}"${dis}>Retirer ma proposition</button></div>`;
-    if (att && W.peut('commenter')) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(PROP.comments[p.id] || '')}" placeholder="Commenter…" autocomplete="off"><button class="btn small" type="button" data-act="webPCommenter" data-id="${esc(p.id)}"${dis}>Commenter</button></div>`;
+    if (!att) return h + '</div>';
+    if (corr != null) h += `<label class="pl"><span class="label">Ta correction</span><textarea rows="${Math.min(10, Math.max(2, corr.split('\n').length + 1))}" data-pedit="${esc(p.id)}"${dis}>${esc(corr)}</textarea></label>`;
+    const commenter = !W.peut('commenter') || com != null ? '' : bouton('webPCommOuvrir', 'Commenter', 'linkbtn');
+    h += `<div class="row">${!admin ? '' : tableau ? bouton('webPTableau', 'Préparer l’import ›', 'btn primary') + bouton('webPRefuser', 'Refuser')
+      : bouton('webPValider', corr != null ? 'Valider la correction' : 'Valider', 'btn primary') + (conf != null ? bouton('webPForcer', PROP.armed[p.id] ? 'Confirmer : écrire quand même' : 'Valider quand même') : '')
+        + (TYPE_CEL.includes(p.type) ? corr != null ? bouton('webPCorrFermer', 'Annuler la correction') : bouton('webPCorriger', 'Corriger') : '') + bouton('webPRefuser', 'Refuser')}${commenter}</div>`;
+    if (com != null) h += `<div class="row"><input class="pcin" data-pcom="${esc(p.id)}" value="${esc(com)}" placeholder="Commentaire…" aria-label="Commentaire" autocomplete="off">${bouton('webPCommenter', 'Envoyer', 'btn small')}</div>`;
     return h + '</div>';
+  }
+  // ouvre (texte) ou ferme (null) la correction ou le commentaire d'une proposition
+  function propOuvrir(quoi, id, texte) {
+    if (texte == null) delete PROP[quoi][id]; else PROP[quoi][id] = texte;
+    rerenderSeq();
+    const x = document.querySelector(`[data-${quoi === 'edits' ? 'pedit' : 'pcom'}="${CSS.escape(id)}"]`) || document.querySelector(`[data-act="webPCorriger"][data-id="${CSS.escape(id)}"]`);
+    if (x) { x.focus(); if (x.setSelectionRange) x.setSelectionRange(x.value.length, x.value.length); }
   }
   // jalon 4b : les propositions d'un même réimport Excel sont regroupées (« Tout valider (sauf conflits) », « Tout refuser »)
   function groupes(L) {
@@ -1183,8 +1188,8 @@
     const e0 = PROP.journal && PROP.journal.find(x => cleJ(x) === k);
     if (!e0) return;
     let ess = null;
-    const surDep = !e0.onglet || e0.onglet === 'DEPOUILLEMENT';
-    if (surDep && (force || PROP.jconf[k] == null)) {
+    const surDep = !e0.onglet || e0.onglet === 'DEPOUILLEMENT', numeros = e0.action === 'séquences renumérotées';
+    if (surDep && !numeros && (force || PROP.jconf[k] == null)) {
       const d = dep(), c = d && d.columns.find(x => P.fold(x.name).trim() === P.fold(e0.colonne || '').trim());
       const ligne = d && (d.rows.find(r => String(r.cells[d.roles.seq] || '').trim() === String(e0.seq || '').trim()) || {}).row;
       if (c && ligne) ess = essayer(ligne, colIdx(c.key), e0.avant || '');
@@ -1198,10 +1203,14 @@
         : act === 'séquence ajoutée' ? `Annulé : la séquence ${e0.seq} est retirée du dépouillement.`
         : act === 'séquence supprimée' ? `Annulé : la séquence ${e0.seq} est remise dans le dépouillement, à sa place.`
         : act === 'informations du projet' ? 'Annulé : les informations du projet reprennent leur texte d’avant.'
+        : numeros ? 'Annulé : ces séquences ont repris leur numéro d’avant.'
+        : rep.versions ? 'Annulé : le numéro de version d’avant est remis.'
         : rep.pdt !== undefined ? 'Annulé : le plan de travail d’avant est remis en place.'
         : 'Annulé : le texte d’avant est remis dans le dépouillement' + (e0.onglet && !surDep ? ' (onglet ' + e0.onglet + ')' : '') + '.';
       // jalon 4b : fiches décors (onglet DECORS) et questions (onglet QUESTIONS) annulables aussi
-      if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
+      if (numeros) refresh(true);
+      else if (rep.versions) versionsRecues(rep);
+      else if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
       else if (rep.questions && W.payload) { W.payload.questions = rep.questions; majLocale(); }
       else if (rep.pdt !== undefined && W.payload) { W.payload.pdt = rep.pdt; majLocale(); }
       else if (rep.parametres && W.payload) { W.payload.parametres = rep.parametres; majLocale(); }
@@ -1214,6 +1223,21 @@
     }
     finally { delete PROP.jEnCours[k]; delete PROP.jarmed[k]; renderMsg(); quandLibre(rerenderSeq); }
   }
+  // version 19 : nouveaux numéros validés par un administrateur, L = [{ s: séquence, a: nouveau numéro }] (écran #numeros, decales.js). L'écran attend
+  // la relecture : numéros, questions et propositions changent ensemble. Rend { fait } ou { err }.
+  W.renumeroter = async L => {
+    try {
+      const rep = await enchainer(() => call('renumeroter', { seqColonne: seqColName(), lignes: L.map(x => ({ de: seqText(x.s), ligne: x.s.row, a: x.a })) }));
+      PROP.liste = PROP.journal = null; viserApres('nuT');
+      await relire().catch(() => {});   // écrit, mais pas relu : le message en bas de l'écran propose de réessayer
+      toast(`✓ <b>${pl(rep.n, 'séquence renumérotée', 'séquences renumérotées')}</b> · annulable dans l’Historique`);
+      return { fait: true };
+    } catch (e) {
+      if (refusal(e)) return {};
+      if (e.code === 'CONFLIT') refresh(true);
+      return { err: e.message };
+    }
+  };
   const court = t => t.length > 160 ? t.slice(0, 160) + '…' : t;
   // tous les imports (liste envoyée par le script) ; script plus ancien : ceux des écritures affichées
   function importsJournal() {
@@ -1229,11 +1253,12 @@
   }
   function importLigne(g) {
     const pl = (n, t) => n + ' ' + t + (n > 1 ? 's' : ''), deja = g.n - g.actifs;
-    const etat = g.etat === 'incomplet' ? '<span class="chip warn">incomplet</span>' : g.etat === 'en cours' ? '<span class="chip">en cours</span>' : !g.actifs && g.n ? '<span class="chip">annulé</span>' : '';
-    const quoi = [esc(g.email), pl(g.n, 'écriture'), (g.colonnes || []).length ? pl(g.colonnes.length, 'colonne') + ' créée' + (g.colonnes.length > 1 ? 's' : '') : '', deja && g.actifs ? deja + ' déjà annulée' + (deja > 1 ? 's' : '') : ''].filter(Boolean).join(' · ');
+    const etat = g.etat === 'incomplet' ? '<span class="chip warn">incomplet</span>' : g.etat === 'en cours' ? '<span class="chip">en cours</span>' : !g.actifs && g.n ? '<span class="chip">annulé</span>'
+      : g.etat === 'remplacé' ? '<span class="chip" title="Un autre tableau a pris la place de tout le dépouillement depuis">remplacé depuis</span>' : '';
+    const quoi = [esc(g.email), g.remplace ? `tout le dépouillement remplacé : ${pl(g.remplace.lignes, 'séquence')} (${g.remplace.avant} avant)` : pl(g.n, 'écriture'), (g.colonnes || []).length ? pl(g.colonnes.length, 'colonne') + ' créée' + (g.colonnes.length > 1 ? 's' : '') : '', deja && g.actifs ? deja + ' déjà annulée' + (deja > 1 ? 's' : '') : ''].filter(Boolean).join(' · ');
     return `<div class="li jrow" data-imp="${esc(g.id)}"><span class="label">${esc(quand(g.date))}</span><span><b>${esc(g.fichier || 'Import ' + g.id)}</b> ${etat}<br><span class="hint">${quoi}${g.membre && g.membre !== g.email ? ' · tableau de ' + esc(g.membre) : ''}</span>
-        ${g.etat === 'incomplet' && g.actifs ? '<br><span class="hint">L’import s’est arrêté en route. Relance-le pour écrire le reste, ou annule ce qui a été écrit.</span>' : ''}
-        ${g.actifs && g.etat !== 'en cours' ? `<span class="row"><button class="btn small" type="button" data-act="webJImport" data-imp="${esc(g.id)}"${PROP.impBusy ? ' disabled' : ''}>${PROP.impArmed === g.id ? 'Confirmer : annuler tout l’import' : 'Annuler l’import'}</button></span>` : ''}</span></div>`;
+        ${g.etat === 'incomplet' && g.actifs ? `<br><span class="hint">${g.remplace ? 'Le remplacement s’est arrêté en route. Annule-le : le dépouillement revient comme avant.' : 'L’import s’est arrêté en route. Relance-le pour écrire le reste, ou annule ce qui a été écrit.'}</span>` : ''}
+        ${confImport(g.id, 'webJImpForcer') || (g.actifs && g.etat !== 'en cours' && g.etat !== 'remplacé' ? `<span class="row"><button class="btn small" type="button" data-act="webJImport" data-imp="${esc(g.id)}"${PROP.impBusy ? ' disabled' : ''}>${PROP.impArmed === g.id ? (g.remplace ? 'Confirmer : remettre l’état d’avant' : 'Confirmer : annuler tout l’import') : g.remplace ? 'Annuler le remplacement' : 'Annuler l’import'}</button></span>` : '')}</span></div>`;
   }
   W.journalHTML = function () {
     const head = `<div class="view-title"><h1>Historique</h1><span class="vtbtns">${W.peut('journal') ? rafraichir('webJList', PROP.jbusy) : ''}<a class="btn small" href="#projet">‹ Projet</a></span></div>`;
@@ -1241,7 +1266,7 @@
     if (!PROP.journal) { if (!PROP.jerr) setTimeout(() => chargerJournal(false), 0); return head + `<div class="empty"><h2>${PROP.jerr ? 'Historique indisponible' : 'Lecture de l’historique…'}</h2><p>${esc(PROP.jerr || 'Onglet JOURNAL du dépouillement.')}</p>${PROP.jerr ? '<div class="tips"><button class="btn" type="button" data-act="webJList">Réessayer</button></div>' : ''}</div>`; }
     const rows = PROP.journal.map(e => {
       const k = cleJ(e), conf = PROP.jconf[k], dis = PROP.jEnCours[k] ? ' disabled' : '';
-      return `<div class="li jrow" data-j="${esc(k)}"><span class="label">${esc(quand(e.date))}</span><span><b>${esc(e.action)}</b>${e.seq ? ' · séq. ' + seqLink(e.seq) : ''}${e.colonne && e.colonne[0] !== '(' ? ' · ' + esc(e.colonne) : ''} · <span class="hint">${esc(e.email)}</span>
+      return `<div class="li jrow" data-j="${esc(k)}"><span class="label">${esc(quand(e.date))}</span><span><b>${esc(e.action)}</b>${e.seq ? ' · séq. ' + seqLink(e.seq) + (e.seqAlors && !/retirée\)$/.test(e.seq) ? ' (alors ' + esc(e.seqAlors) + ')' : '') : ''}${e.colonne && e.colonne[0] !== '(' ? ' · ' + esc(e.colonne) : ''} · <span class="hint">${esc(e.email)}</span>
         ${e.avant || e.apres ? `<br><span class="jdiff">${e.avant ? `<del>${esc(court(e.avant))}</del> ` : ''}${e.apres ? `<ins>${esc(court(e.apres))}</ins>` : ''}</span>` : ''}
         ${e.propose ? `<br><span class="hint">Texte proposé : ${esc(court(e.propose))}</span>` : ''}${e.annulePar ? `<br><span class="chip">annulé par ${esc(e.annulePar)}</span>` : ''}
         ${conf != null ? `<br><span class="chip warn">Conflit</span> <span class="hint">${e.onglet && e.onglet !== 'DEPOUILLEMENT' ? 'Contient' : 'La cellule contient'} maintenant : ${esc(court(conf || '(vide)'))}</span>` : ''}
@@ -1253,7 +1278,7 @@
       ${PROP.jmsg ? `<p class="log${/^⚠/.test(PROP.jmsg) ? ' err' : ''}" id="jMsg" style="margin:0 0 10px">${esc(PROP.jmsg)}</p>${listeDite(PROP.laisses)}` : ''}
       ${rows ? `<div class="list" id="jList">${rows}</div>` : '<p class="hint">Aucune écriture pour l’instant.</p>'}
       ${PROP.jpanne ? `<p class="log err" id="jPanne" style="margin:10px 0 0">${esc(PROP.jpanne)}</p>` : ''}${suite}
-      <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du dépouillement. ${estAdmin() ? 'Annuler remet le texte d’avant (cellule du dépouillement, champ d’une fiche décor, réponse à une question, informations du projet, plan de travail) si personne ne l’a modifié depuis ; une question sans réponse est retirée ; une séquence ajoutée est retirée, une séquence supprimée revient à sa place avec ses couleurs. L’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture : cellule, séquence ajoutée ou supprimée, fiche décor, question, réponse ou informations du projet.'}</p></section>`;
+      <p class="hint" style="margin:10px 0 0">Onglet JOURNAL du dépouillement. ${estAdmin() ? 'Annuler remet le texte d’avant (cellule du dépouillement, champ d’une fiche décor, réponse à une question, informations du projet, plan de travail) si personne ne l’a modifié depuis ; une question sans réponse est retirée ; une séquence ajoutée est retirée, une séquence supprimée revient à sa place avec ses couleurs, une séquence renumérotée reprend son ancien numéro. L’annulation est elle-même notée.' : 'Un administrateur peut annuler une écriture : cellule, séquence ajoutée ou supprimée, fiche décor, question, réponse ou informations du projet.'}</p></section>`;
   };
 
   document.addEventListener('input', e => {
@@ -1275,17 +1300,19 @@
     else if (a === 'webPropClose') { PROP.open = null; PROP.err = ''; rerenderSeq(); }
     else if (a === 'webPropSend') envoyer();
     else if (a === 'webPList') { PROP.msg = {}; PROP.lotMsg = ''; chargerPropositions(true); }
-    else if (a === 'webPValider' && p) agir('decider', { id, decision: 'valider', texte: PROP.edits[id] != null ? PROP.edits[id] : undefined }, id);
+    else if (a === 'webPValider' && p) agir('decider', { id, decision: 'valider', texte: PROP.edits[id] }, id);
+    else if (a === 'webPCorriger' && p) propOuvrir('edits', id, p.texte);
+    else if (a === 'webPCorrFermer') propOuvrir('edits', id, null);
+    else if (a === 'webPCommOuvrir') propOuvrir('comments', id, '');
     else if (a === 'webPForcer' && p) {
       if (!PROP.armed[id]) { PROP.armed[id] = 1; rerenderSeq(); return; }
-      agir('decider', { id, decision: 'valider', force: true, texte: PROP.edits[id] != null ? PROP.edits[id] : undefined }, id);
+      agir('decider', { id, decision: 'valider', force: true, texte: PROP.edits[id] }, id);
     }
     else if (a === 'webPRefuser' && p) agir('decider', { id, decision: 'refuser' }, id);
     else if (a === 'webPLot') {
       if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = b.dataset.decision === 'valider' ? 'Confirmer : tout valider' : 'Confirmer : tout refuser'; b.classList.add('primary'); return; }
       deciderLot(b.dataset.imp, b.dataset.decision);
     }
-    else if (a === 'webPRetirer' && p) agir('retirerProposition', { id }, id);
     else if (a === 'webPCommenter' && p) { if ((PROP.comments[id] || '').trim()) agir('commenterProposition', { id, texte: PROP.comments[id] }, id); }
     else if (a === 'webJList') { PROP.jmsg = ''; PROP.jerr = ''; chargerJournal(true); rerenderSeq(); }
     else if (a === 'webJSuite') journalAncien();
@@ -1616,16 +1643,16 @@
     direMessages();
   }
   // ailleurs : on part vers un autre endroit de l'app, le focus n'est pas rendu au bouton d'origine
-  function fermerModal(ailleurs) { if (ailleurs) FEN.origine = null; QM.mode = ''; CM.open = false; CM.s = null; MOD = null; modal(''); }
-  const aSaisie = () => MOD ? modChanges().length > 0 : QM.mode ? nettoyer(QM.texte) !== nettoyer(QM.avant)
+  function fermerModal(ailleurs) { if (ailleurs) FEN.origine = null; QM.mode = ''; CM.open = false; CM.s = null; MOD = null; VT.docs = null; modal(''); }
+  const aSaisie = () => MOD ? modChanges().length > 0 : VT.docs ? versionsTapees().length > 0 : QM.mode ? nettoyer(QM.texte) !== nettoyer(QM.avant)
     : !!(CM.open && CM.s && CM.col) && nettoyer(CM.texte) !== nettoyer(CM.actuel != null ? CM.actuel : CM.s.cells[CM.col]);
-  const occupee = () => QM.busy || CM.busy;
+  const occupee = () => QM.busy || CM.busy || VT.busy;
   // suite : ce qui était demandé en plus de fermer (page d'avant, ajout d'une séquence…), fait seulement si la saisie est abandonnée
   function quitterFenetre(suite) {
     if (!fenOuverte() || occupee()) return;
     if (!aSaisie()) { fermerModal(!!suite); if (suite) suite(); return; }
     FEN.suite = suite || null; if (FEN.confirme) return;
-    FEN.tenu = tenir(fen); FEN.confirme = true; fen.firstElementChild.inert = true;
+    FEN.tenu = tenir(fen) || FEN.tenu; FEN.confirme = true; fen.firstElementChild.inert = true;
     fen.insertAdjacentHTML('beforeend', `<div class="wmconf"><div class="wmconfb" role="alertdialog" aria-modal="true" aria-labelledby="wmConfT" aria-describedby="wmConfP"><b id="wmConfT">Abandonner la saisie ?</b><p id="wmConfP">Ton texte n’est pas enregistré.</p>
       <div class="row"><button class="btn" type="button" data-act="webFenAbandon">Abandonner</button><button class="btn primary" type="button" data-act="webFenGarder" id="wmGarder">Continuer la saisie</button></div></div></div>`);
     document.getElementById('wmGarder').focus();
@@ -1635,9 +1662,10 @@
     FEN.confirme = false; FEN.suite = null; fen.firstElementChild.inert = false;
     if (!FEN.tenu || !FEN.tenu()) fen.firstElementChild.focus({ preventScroll: true });
   }
-  // un texte sélectionné jusqu'au bord ne ferme pas la fenêtre : le clic doit commencer et finir à côté
+  // un texte sélectionné jusqu'au bord ne ferme pas la fenêtre : le clic doit commencer et finir à côté. Le champ en cours est noté
+  // avant que ce clic ne le quitte : « Continuer la saisie » y revient.
   let clicDehors = false;
-  fen.addEventListener('pointerdown', e => { clicDehors = e.target === fen || e.target.classList.contains('wmconf'); });
+  fen.addEventListener('pointerdown', e => { clicDehors = e.target === fen || e.target.classList.contains('wmconf'); if (e.target === fen) FEN.tenu = tenir(fen) || FEN.tenu; });
   fen.addEventListener('click', e => {
     const b = e.target.closest('[data-act^="webFen"]'), dehors = clicDehors; clicDehors = false;
     if (b ? b.dataset.act === 'webFenGarder' : dehors && e.target.classList.contains('wmconf')) garderSaisie();
@@ -1707,7 +1735,9 @@
   // render() refait toute la page : après un filtre, un envoi, une relecture du dépouillement. Ce que la personne avait sous la main est
   // noté avant et remis après : élément actif et curseur, texte tapé dans une fiche décor, parties ouvertes ou fermées à la main,
   // défilement des tableaux, comparaison affichée. Page changée : rien n'est repris, le focus va au titre, que le lecteur d'écran annonce.
-  const DESSIN = { page: null, tenu: null, attente: null, vues: false, plis: {}, defauts: {}, saisie: null, defile: [], filtre: '', cmp: '', resume: '' };
+  // Version 19 : une page quittée pour une séquence, un décor ou un jour de FDS est retrouvée au retour comme elle était (retour), sauf si un
+  // filtre a changé entre-temps ; passer par un autre onglet l'oublie.
+  const DESSIN = { page: null, tenu: null, attente: null, vues: false, plis: {}, defauts: {}, saisie: null, defile: [], filtre: '', cmp: '', resume: '', quittees: {}, retour: null };
   const DEFILENT = '.tablewrap, .xllist, .emdeclist';
   // parties repliables, par identifiant, sinon par classe, titre (sans ses nombres) et rang
   function plisDe(main) {
@@ -1718,7 +1748,9 @@
     });
     return out;
   }
-  const filtreDe = main => { const f = main.querySelector('.activef'); return (f ? f.textContent.replace(/\d+/g, '') : '') + '|' + document.getElementById('epSel').value; };
+  const filtreDe = main => { const f = main.querySelector('.activef'); return [f ? f.textContent.replace(/\d+/g, '') : '', document.getElementById('epSel').value, document.getElementById('q').value].join('|'); };
+  const detail = page => (/^#(seq|decor|fds)-/.exec(page) || [''])[0];
+  if ('scrollRestoration' in history) history.scrollRestoration = 'manual';   // retour du navigateur : la place est reprise ici, pas par lui
   function viserTitre(h) { if (!h) return; h.tabIndex = -1; h.focus({ preventScroll: true }); }
   // la ligne activée va disparaître (fiche rattachée…) : le focus ira à cet élément au prochain dessin, sinon au titre de la page
   function viserApres(id) {
@@ -1740,46 +1772,72 @@
     D.saisie = f ? { cle: f.dataset.key, champs: [...f.querySelectorAll('input[id], textarea[id]')].filter(x => x.value !== x.defaultValue).map(x => [x.id, x.value]) } : null;
     D.defile = [...main.querySelectorAll(DEFILENT)].map(x => [x.scrollLeft, x.scrollTop]);
     D.filtre = filtreDe(main); D.cmp = c ? c.innerHTML : '';
+    const page = pageOuverte(), de = D.page; D.retour = null; if (de === null || page === de) return;
+    D.quittees[de] = { de, y: window.scrollY, plis: D.plis, defauts: D.defauts, defile: D.defile, filtre: D.filtre };
+    if (detail(de) && detail(de) !== detail(page) && D.quittees[page]) D.retour = Object.assign({}, D.quittees[page], { de });
+    else if (page === '#numeros' && detail(de)) D.retour = { de, y: 0, plis: {}, defauts: {}, defile: [], filtre: null };   // la ligne de la séquence d'où l'on vient
+    if (!detail(page)) D.quittees = {};
   };
   W.apresRendu = function () {
     const main = document.getElementById('main'), D = DESSIN, page = pageOuverte(), meme = page === D.page, ouverture = D.page === null, L = !meme && LISTES[page];
     D.page = page; majBarre(); renderMsg(); if (L && L[0][L[1]]) setTimeout(() => L[3](false), 0);
     const cmp = document.getElementById('cmp'); if (meme && cmp && D.cmp) cmp.innerHTML = D.cmp;
-    const plis = plisDe(main), defauts = {};
-    Object.keys(plis).forEach(k => { const d = plis[k]; defauts[k] = d.open; if (meme && k in D.plis && D.defauts[k] === d.open) d.open = D.plis[k]; });
+    if (D.retour && D.retour.filtre !== null && D.retour.filtre !== filtreDe(main)) D.retour = null;
+    const plis = plisDe(main), defauts = {}, R = meme ? D : D.retour;
+    Object.keys(plis).forEach(k => { const d = plis[k]; defauts[k] = d.open; if (R && k in R.plis && R.defauts[k] === d.open) d.open = R.plis[k]; });
     D.defauts = defauts;
     const f = document.getElementById('decorForm');
     if (meme && f && D.saisie && D.saisie.cle === f.dataset.key) D.saisie.champs.forEach(([id, v]) => { const x = document.getElementById(id); if (x) x.value = v; });
-    if (meme && D.filtre === filtreDe(main)) { const L = main.querySelectorAll(DEFILENT); D.defile.forEach(([x, y], i) => { if (L[i] && (x || y)) { L[i].scrollLeft = x; L[i].scrollTop = y; } }); }
+    if (R && R.filtre === filtreDe(main)) { const L = main.querySelectorAll(DEFILENT); R.defile.forEach(([x, y], i) => { if (L[i] && (x || y)) { L[i].scrollLeft = x; L[i].scrollTop = y; } }); }
     const h = main.querySelector('h1'), s = W.app && W.app.seq(), titre = params().title || 'Dépouillement déco';
     const nom = s ? ['Séq. ' + s.label, s.decor].filter(Boolean).join(' · ') : h ? h.textContent.replace(/\s+/g, ' ').trim() : '';
     document.title = nom ? nom + ' · ' + titre : titre;
     const a = document.activeElement, perdu = !a || a === document.body;
     if (!ouverture && !fenOuverte() && (meme || D.vues) && D.tenu) { const repris = D.tenu(); if (repris === null) D.attente = D.tenu; else if (!repris) viserTitre(h); }
-    else if (!ouverture && !fenOuverte() && !meme) { if (perdu) viserTitre(h); else if (a.id !== 'q') annoncer(nom); }
+    else if (!ouverture && !fenOuverte() && !meme) { if (!perdu && a.id !== 'q') annoncer(nom); else if (perdu && !D.retour) viserTitre(h); }
     const r = main.querySelector('.summary'), t = r ? r.textContent.replace(/\s+/g, ' ').trim() : '';
     if (t && t !== D.resume && document.activeElement && document.activeElement.id === 'q') annoncer(t);
     D.resume = t; direMessages();
   };
+  // appelé par route() une fois la page dessinée ; vrai si elle est reprise où elle en était. La dernière séquence vue (ou le décor, ou le jour)
+  // est à l'écran, sa ligne s'allume un instant et son lien a le focus
+  W.reprendre = function () {
+    const R = DESSIN.retour, main = document.getElementById('main'); DESSIN.retour = null; if (!R) return false;
+    window.scrollTo(0, R.y);
+    const haut = barreHaut.getBoundingClientRect().bottom, L = [...main.querySelectorAll('a[href]')].filter(x => x.getAttribute('href') === R.de && x.getClientRects().length && !x.closest('details:not([open]) > :not(summary)'));
+    const lien = L.find(x => { const r = x.getBoundingClientRect(); return r.top >= haut && r.bottom <= innerHeight; }) || L[0], a = document.activeElement;
+    if (!fenOuverte() && (!a || a === document.body)) { if (lien) lien.focus({ preventScroll: true }); else viserTitre(main.querySelector('h1')); }
+    const tr = lien && lien.closest('tr[id]'); if (lien) (tr || lien).scrollIntoView({ block: 'nearest' });
+    if (tr) { tr.classList.add('flash'); setTimeout(() => tr.classList.remove('flash'), 1600); }
+    return true;
+  };
 
   // ---------- en-tête (ordinateur) : titre du projet, puis un encadré par document avec sa version (version 18) ----------
-  // Scénario et PDT : version lue dans le nom du fichier, ou tapée au dépôt. Dépouillement : PARAMETRES › VERSION DEPOUILLEMENT, notée à
-  // l'import d'un tableau. Rien n'est deviné : « V? » quand elle n'est écrite nulle part. Encadré blanc : il s'ouvre ; gris : il informe.
+  // Scénario et PDT : version lue dans le nom du fichier, ou tapée. Dépouillement : PARAMETRES › VERSION DEPOUILLEMENT, notée à l'import
+  // d'un tableau, ou tapée. Rien n'est deviné : « V? » quand elle n'est écrite nulle part. Encadré blanc : il s'ouvre ; gris : il informe.
   const jourHeure = iso => { const d = new Date(iso); return isNaN(d) ? '?' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' }) + ' à ' + d.getHours() + ':' + String(d.getMinutes()).padStart(2, '0'); };
-  const V = v => (v ? 'V' + esc(v) : 'V?');
+  const V = v => !v ? 'V?' : /^\d/.test(v) ? 'V' + esc(v) : esc(v);   // « V3.1 », mais « bleue » tel quel
+  W.nomV = V;
   const ordreV = (a, b) => a.localeCompare(b, 'fr', { numeric: true });
   function versionsScen() {
-    const sc = lastSnap && lastSnap.scen, F = sc ? sc.parts : ((W.payload.scenarios && W.payload.scenarios.fichiers) || []).map(x => ({ ep: epDuNom(x.nom), name: x.nom }));
-    return F.map(x => ({ ep: x.ep, v: versionDuNom(x.name) })).sort((a, b) => a.ep - b.ep);
+    const sc = lastSnap && lastSnap.scen, tapees = W.payload.versions || {};
+    const F = sc ? sc.parts : ((W.payload.scenarios && W.payload.scenarios.fichiers) || []).map(x => ({ ep: epDuNom(x.nom), name: x.nom, cle: x.id + '-' + x.maj }));
+    return F.map(x => { const lue = versionDuNom(x.name); return { ep: x.ep, nom: x.name, cle: x.cle, lue, v: tapees[x.cle] || lue }; }).sort((a, b) => a.ep - b.ep);
   }
+  const nomEp = x => x.ep ? 'Épisode ' + x.ep : 'Sans épisode';
+  // version 19 : un administrateur ouvre la fenêtre des numéros depuis n'importe quel encadré (il faut le script de la version 19)
+  const peutTaper = () => W.peut('infosProjet') && !!W.payload.versions;
   function versionsHTML() {
     const p = W.payload; if (!p) return '';
-    const boite = (nom, val, aide) => `<span class="hv"${aide ? ` title="${esc(aide)}"` : ''}><span>${nom}</span> <b>${val}</b></span>`;
+    const taper = peutTaper();
+    const boite = (nom, val, aide, k) => taper && k ? `<button class="hv" type="button" data-act="webVersions" data-k="${k}" aria-haspopup="dialog" title="${esc(aide || 'Changer le numéro de version')}"><span>${nom}</span> <b>${val}</b>${crayon}</button>`
+      : `<span class="hv"${aide ? ` title="${esc(aide)}"` : ''}><span>${nom}</span> <b>${val}</b></span>`;
     const L = versionsScen(), vs = [...new Set(L.map(x => x.v))], connues = vs.filter(Boolean).sort(ordreV), der = connues[connues.length - 1];
-    const scen = !L.length ? boite('Scénario', 'aucun') : vs.length === 1 ? boite('Scénario', V(vs[0]), vs[0] ? '' : 'La version n’est pas dans le nom du PDF')
-      : `<details class="hvd"><summary class="hv"><span>Scénario</span> <b>${V(connues[0])}${connues.length > 1 ? ' à ' + V(der) : ''}</b></summary><ul>${L.map(x => `<li><span>${x.ep ? 'Épisode ' + x.ep : 'Sans épisode'}</span><b>${V(x.v)}</b></li>`).join('')}</ul></details>`;
+    const absent = 'Le numéro n’est pas dans le nom du PDF' + (taper ? ' : clique pour le taper' : ''), de = V(connues[0]) + (connues.length > 1 ? ' à ' + V(der) : '') + (connues.length && L.some(x => !x.v) ? ', V?' : '');
+    const scen = !L.length ? boite('Scénario', 'aucun') : vs.length === 1 || taper ? boite('Scénario', de, L.some(x => !x.v) ? absent : '', 'scenario')
+      : `<details class="hvd"><summary class="hv"><span>Scénario</span> <b>${de}</b></summary><ul>${L.map(x => `<li><span>${nomEp(x)}</span><b>${V(x.v)}</b></li>`).join('')}</ul></details>`;
     const vd = versionTapee(params().versionDep), pdt = p.pdt;
-    return scen + boite('PDT', pdt ? V(pdt.version) : 'aucun', pdt ? pdt.fichier : '') + boite('Dépouillement', V(vd), vd ? '' : 'La version sera notée au prochain import d’un tableau, ou dans PARAMETRES, ligne VERSION DEPOUILLEMENT')
+    return scen + (pdt ? boite('PDT', V(pdt.version), pdt.fichier, 'pdt') : boite('PDT', 'aucun')) + boite('Dépouillement', V(vd), vd ? '' : taper ? 'Clique pour taper le numéro' : 'Numéro de version pas encore noté', 'dep')
       + `<span class="hvmaj">${p.maj ? boite('Dernière MAJ', jourHeure(p.maj), 'Dernière modification du dépouillement') : boite('Lu le', jourHeure(p.lu))}</span>`;
   }
   let entete0 = null;
@@ -1792,6 +1850,54 @@
     const d = el.querySelector('details'); if (d) d.open = ouvert;
     if (tenu) tenu();
   };
+  // ---------- version 19 : numéros de version tapés par un administrateur ----------
+  // Une seule fenêtre pour tous les documents, au numéro de l'encadré cliqué. Un numéro tapé ne vaut que pour le fichier en place : le
+  // fichier suivant prend celui de son nom. Un champ de scénario vidé, ou qui redit le nom du fichier, retire le numéro tapé.
+  const VT = { docs: null, val: {}, busy: false, err: '' };
+  function versionsDocs() {
+    const L = versionsScen(), pdt = W.payload.pdt;
+    return L.map((x, i) => ({ id: 'vtS' + i, quoi: 'scenario', cle: x.cle, nom: x.nom, titre: L.length > 1 ? nomEp(x) : 'Scénario', v: x.v, lue: x.lue }))
+      .concat(pdt ? { id: 'vtP', quoi: 'pdt', cle: pdt.cle, nom: pdt.fichier, titre: 'PDT', v: pdt.version } : [], { id: 'vtD', quoi: 'dep', titre: 'Dépouillement', v: versionTapee(params().versionDep) });
+  }
+  const versionsTapees = () => VT.docs.map(d => Object.assign({}, d, { tape: versionTapee(VT.val[d.id]) })).filter(d => d.tape !== d.v);
+  function versionsFenetre(premier) {
+    const dis = VT.busy ? ' disabled' : '', S = VT.docs.filter(d => d.quoi === 'scenario');
+    const champ = d => `<label class="vtl" for="${d.id}"><span class="label">${esc(d.titre)}</span><input id="${d.id}" data-vt="${d.id}" value="${esc(VT.val[d.id])}" placeholder="?" autocomplete="off" maxlength="20"${dis}><span class="hint">${esc(d.nom || '')}</span></label>`;
+    modal(`${fenTete('Numéros de version', 'Lus dans le nom des fichiers. Tape un numéro s’il manque ou s’il est faux.', 'webVersionsFermer')}
+      <form id="vtForm" class="vtform">${S.length > 1 ? `<fieldset><legend class="label">Scénario</legend>${S.map(champ).join('')}</fieldset>` : ''}${VT.docs.filter(d => S.length < 2 || d.quoi !== 'scenario').map(champ).join('')}
+        <p class="hint">Au prochain fichier importé, le numéro écrit dans son nom remplace celui-ci.</p>${VT.err ? `<p class="log err" id="vtErr">${esc(VT.err)}</p>` : ''}
+        <div class="row wmfoot"><button class="btn" type="button" data-act="webVersionsFermer"${dis}>Annuler</button><button class="btn primary" type="submit" id="vtOk"${dis}>${VT.busy ? 'Enregistrement…' : 'Enregistrer'}</button></div></form>`, premier);
+  }
+  function versionsOuvrir(quoi) {
+    const docs = versionsDocs(), D = docs.filter(d => d.quoi === quoi), d = D.find(x => !x.v) || D[0]; if (!d) return;
+    Object.assign(VT, { docs, val: Object.fromEntries(docs.map(x => [x.id, x.v])), busy: false, err: '' });
+    versionsFenetre('#' + d.id);
+  }
+  function versionsRecues(rep) {
+    if (!W.payload) return;
+    ['versions', 'pdt', 'parametres'].forEach(k => { if (rep[k] !== undefined) W.payload[k] = rep[k]; });
+    majLocale();
+  }
+  async function versionsEcrire() {
+    if (VT.busy) return;
+    const L = versionsTapees(), sans = L.find(d => d.quoi === 'pdt' && !d.tape); if (!L.length) return fermerModal();
+    if (sans) { VT.err = 'Indique la version de ce PDT (exemple : 3.1).'; return versionsFenetre(); }
+    VT.busy = true; VT.err = ''; versionsFenetre();
+    try {
+      const rep = await enchainer(() => call('noterVersions', { versions: L.map(d => ({ quoi: d.quoi, cle: d.cle, nom: d.nom, version: d.quoi === 'scenario' && d.tape === d.lue ? '' : d.tape })) }));
+      VT.busy = false; fermerModal(); versionsRecues(rep); renderMsg();
+      toast('✓ <b>' + (L.length > 1 ? L.length + ' numéros de version enregistrés' : esc(L[0].titre) + ' ' + V(L[0].tape || L[0].lue)) + '</b> · noté dans l’historique');
+    } catch (e) {
+      VT.busy = false; if (refusal(e) && !W.payload) return;
+      VT.err = e.message; versionsFenetre();
+    }
+  }
+  document.addEventListener('input', e => { const k = e.target.dataset && e.target.dataset.vt; if (k && VT.docs) VT.val[k] = e.target.value; });
+  document.addEventListener('submit', e => { if (e.target.id === 'vtForm') { e.preventDefault(); versionsEcrire(); } });
+  document.addEventListener('click', e => {
+    const b = e.target.closest('[data-act^="webVersions"]'); if (!b) return;
+    if (b.dataset.act === 'webVersions') versionsOuvrir(b.dataset.k); else quitterFenetre();
+  });
   // hauteur de l'en-tête, pour tout ce qui se cale dessous (--hdrh au téléphone, --headh sur ordinateur)
   const barreHaut = document.querySelector('header.top'), petitEcran = matchMedia('(max-width: 760px)');
   const direHauteur = () => {
@@ -2033,10 +2139,7 @@
   // retours du 07/12/2026 : questions ouvertes = onglet QUESTIONS sans réponse + colonnes QUESTIONS remplies (même niveau)
   const qOuvertesDe = L => { const set = new Set((L || []).map(s => normSeq(seqText(s) || s.label))); return questions().filter(q => !q.reponse && set.has(normSeq(q.seq))).concat(colQs(L || [])); };
   W.qOuvertes = L => qOuvertesDe(L).length;
-  W.needQ = function (seqs) {
-    const qs = qOuvertesDe(seqs);
-    return qs.length ? `<div class="needq"><h3>Questions ouvertes · ${qs.length}</h3><ul>${qs.map(q => `<li><span class="nt">${q.pour ? pourTags(q) : ''} ${esc(q.question)}</span><span class="ns">${seqLink(q.seq)}</span></li>`).join('')}</ul></div>` : '';
-  };
+  Object.assign(W, { questionsDe: qOuvertesDe, pourTags, lienSeq: seqLink });   // page décor (fiche.js)
 
   // ---------- retours du 07/12/2026 : plan de tournage (Chiffres) replié ----------
   // Le jour même (ou, à défaut, le prochain jour de tournage) est ouvert ; les jours passés et à venir sont repliés.
@@ -2060,11 +2163,6 @@
     const cle = ficheCle((d.ville ? d.ville + ' - ' : '') + (d.name || d.decor || ''));
     return { dossier: F.dossier, liste: (F.fichiers || []).filter(f => ficheCle(f.nom) === cle) };
   };
-  W.interventionHTML = function (d) {
-    const r = W.fichesDe(d); if (!r) return '';
-    return `<div class="dfiche dinter"><span class="lt">Fiche d’intervention</span>${r.liste.length ? r.liste.map(f => `<button class="btn small" type="button" data-act="webFicheInt" data-id="${esc(f.id)}">${esc(f.nom)}</button>`).join('')
-      : `<span class="hint">Aucune fiche d’intervention${r.dossier ? '' : ' (pas de dossier FICHES INTERVENTION à côté du dépouillement)'}</span>`}</div>`;
-  };
   async function ouvrirFiche(id) {
     const w = window.open('', '_blank');
     try { if (w) w.document.write('<p style="font-family:sans-serif">Chargement de la fiche d’intervention…</p>'); } catch (e) {}
@@ -2078,21 +2176,25 @@
 
   // ---------- crayon du tableau (retours du 07/12/2026 : un seul, à côté du bouton Excel) ----------
   // « Modifier une cellule » (admin, écrit tout de suite) / « Demander une modification » (contributeur, validée par un admin) :
-  // on choisit la séquence, puis la colonne.
-  const CM = { open: false, s: null, seqTxt: '', col: '', texte: '', actuel: null, busy: false, err: '' };
+  // on choisit la séquence, puis la colonne. Version 19 : un clic sur une case du tableau ouvre la même fenêtre, séquence et colonne déjà choisies (deCase).
+  const CM = { open: false, deCase: false, s: null, seqTxt: '', col: '', texte: '', actuel: null, busy: false, err: '' };
   W.cm = CM;
-  // version 14 : le crayon et Excel sont dans la barre fixe en haut (ordinateur) ; sur téléphone, sur la ligne du titre (sans id)
-  W.crayonTab = function (sansId) {
+  // version 19 : à côté du titre « Dépouillement », Écrans et animations, Excel et le crayon (ordinateur), Filtres et le crayon (téléphone, où
+  // Écrans et animations est dans la feuille des filtres) ; la barre du haut est la même dans tous les onglets
+  W.crayonTab = function () {
     if (!dep() || !modCols().length) return '';
     const lab = estAdmin() ? 'Modifier une cellule' : 'Demander une modification';
-    return `<button class="btn modbtn tabpen" type="button" data-act="webCrayon"${sansId ? '' : ' id="crOpen"'} aria-label="${esc(lab)}" title="${esc(lab)}">${crayon}</button>`;
+    return `<button class="btn modbtn tabpen" type="button" data-act="webCrayon" id="crOpen" aria-label="${esc(lab)}" title="${esc(lab)}">${crayon}</button>`;
   };
+  W.ecransBtn = (actif, tel) => `<button class="btn ecrbtn ${tel ? 'smonly' : 'nosm'}" type="button" data-act="ecrF" id="${tel ? 'fEcrTel' : 'fEcr'}" aria-pressed="${actif}"><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/></svg>Écrans et animations</button>`;
   const seqsAvecLigne = () => ((W.app && W.app.seqs()) || []).filter(x => x.cells);
-  function crayonOuvrir(hash) {
-    const s = hash ? seqsAvecLigne().find(x => x.hash === hash) || null : null;
-    Object.assign(CM, { open: true, s, seqTxt: s ? seqText(s) || s.label : '', col: '', texte: '', actuel: null, busy: false, err: '' });
+  function crayonOuvrir(hash, col) {
+    const s = hash ? seqsAvecLigne().find(x => x.hash === hash) || null : null, deCase = !!(s && col);
+    Object.assign(CM, { open: true, deCase, s, seqTxt: s ? seqText(s) || s.label : '', col: deCase ? col : '', texte: deCase ? String(s.cells[col] || '') : '', actuel: null, busy: false, err: '' });
     dessinerCrayon();
+    if (deCase) setTimeout(() => { const t = document.getElementById('crTexte'); if (t && document.activeElement === t) t.setSelectionRange(t.value.length, t.value.length); }, 40);   // curseur à la fin du texte
   }
+  W.modifierCase = crayonOuvrir;
   function choisirSeq(t) {
     const v = normSeq(t), s = v ? seqsAvecLigne().find(x => normSeq(seqText(x) || x.label) === v) || null : null;
     if (s === CM.s) return;
@@ -2106,17 +2208,19 @@
     const s = CM.s, cols = modCols(), c = cols.find(x => x.key === CM.col);
     const actuel = !s || !c ? '' : CM.actuel != null ? CM.actuel : String(s.cells[c.key] || '');
     const dis = CM.busy ? ' disabled' : '', admin = estAdmin();
-    const saisie = c && estSugg(c) ? `<input id="crTexte" list="sg-${esc(c.key)}" value="${esc(CM.texte)}" autocomplete="off"${dis}>${datalist(c)}` : `<textarea id="crTexte" rows="4"${dis}>${esc(CM.texte)}</textarea>`;
+    const saisie = c && estSugg(c) ? `<input id="crTexte" list="sg-${esc(c.key)}" value="${esc(CM.texte)}" autocomplete="off"${dis}>${datalist(c)}` : `<textarea id="crTexte" rows="${Math.min(12, Math.max(4, Math.ceil(CM.texte.length / 60), CM.texte.split('\n').length))}"${dis}>${esc(CM.texte)}</textarea>`;
     const lie = (vide, plus) => CM.err ? ` aria-describedby="crErr"${vide ? ' aria-invalid="true"' : ''}` : plus ? ` aria-describedby="${plus}"` : '';
-    modal(`${fenTete(admin ? 'Modifier une cellule' : 'Demander une modification', s ? `Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}` : 'Choisis la séquence et la colonne', 'webCrClose')}
-      <label class="pl"><span class="label">Séquence</span><input id="crSeq"${lie(!s, CM.seqTxt && !s ? 'crSeqKo' : '')} list="crSeqs" value="${esc(CM.seqTxt)}" placeholder="N° de séquence" autocomplete="off" inputmode="text"${dis}><datalist id="crSeqs">${seqsAvecLigne().map(x => `<option value="${esc(seqText(x) || x.label)}">${esc(x.decor || '')}</option>`).join('')}</datalist></label>
+    const choix = CM.deCase ? '' : `<label class="pl"><span class="label">Séquence</span><input id="crSeq"${lie(!s, CM.seqTxt && !s ? 'crSeqKo' : '')} list="crSeqs" value="${esc(CM.seqTxt)}" placeholder="N° de séquence" autocomplete="off" inputmode="text"${dis}><datalist id="crSeqs">${seqsAvecLigne().map(x => `<option value="${esc(seqText(x) || x.label)}">${esc(x.decor || '')}</option>`).join('')}</datalist></label>
       ${CM.seqTxt && !s ? `<p class="hint" id="crSeqKo" style="margin:0">Aucune séquence « ${esc(CM.seqTxt)} » dans le dépouillement.</p>` : ''}
-      <label class="pl"><span class="label">Colonne</span><select id="crCol"${lie(!!s && !c)}${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
-      ${c && s ? `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>
+      <label class="pl"><span class="label">Colonne</span><select id="crCol"${lie(!!s && !c)}${dis}><option value=""${c ? '' : ' selected'} disabled>Choisir une colonne…</option>${cols.map(x => `<option value="${esc(x.key)}"${x.key === CM.col ? ' selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>`;
+    const quoi = s ? `Séq. ${esc(seqText(s) || s.label)}${s.decor ? ' · ' + esc(s.decor) + (s.sous ? ' · ' + esc(s.sous) : '') : ''}` : 'Choisis la séquence et la colonne';
+    modal(`${fenTete(CM.deCase ? `${admin ? 'Modifier' : 'Demander une modification'} · ${esc(c.name)}` : admin ? 'Modifier une cellule' : 'Demander une modification', quoi, 'webCrClose')}
+      ${choix}
+      ${c && s ? `${CM.deCase && CM.actuel == null ? '' : `<div class="pl"><span class="label">Aujourd’hui :</span>${bloc(actuel)}</div>`}
       <label class="pl"><span class="label">Nouveau texte</span>${saisie}</label>${alerteHTML(c, CM.texte, 'id="crWarn"')}` : ''}
       <p class="hint">${admin ? 'Tu es administrateur : le changement est effectif immédiatement.' : 'Ta demande part aux administrateurs : elle est écrite dans le dépouillement une fois validée. La date de tournage vient des FDS et du PDT : elle ne se modifie pas.'}</p>
       ${CM.err ? `<p class="log err" id="crErr">${esc(CM.err)}</p>` : ''}
-      <div class="row wmfoot"><button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`, s ? '#crCol' : '#crSeq');
+      <div class="row wmfoot">${CM.deCase ? `<button class="btn wmgauche" type="button" data-act="webCrSeq"${dis}>Ouvrir la séquence</button>` : ''}<button class="btn" type="button" data-act="webCrClose"${dis}>Annuler</button><button class="btn primary" type="button" data-act="webCrEnvoyer" id="crSend"${dis}>${CM.busy ? 'Envoi…' : admin ? 'Écrire dans le dépouillement' : 'Envoyer la demande'}</button></div>`, CM.deCase ? '#crTexte' : s ? '#crCol' : '#crSeq');
   }
   async function crayonEnvoyer() {
     const s = CM.s, c = modCols().find(x => x.key === CM.col);
@@ -2162,11 +2266,35 @@
     setTimeout(() => { const t = document.getElementById('crTexte'); if (t) t.focus(); }, 30);
   });
 
+  // nouveau texte d'une case, sans fenêtre : écrit et affiché tout de suite (administrateur), ou demandé (contributeur). dit : message une fois
+  // écrit. Une seule écriture à la fois ; renvoie vrai si elle est faite ou demandée
+  let ecritCase = false;
+  async function ecrireCase(s, c, texte, dit) {
+    if (ecritCase) return false;
+    ecritCase = true;
+    const seq = seqText(s), actuel = String(s.cells[c.key] || ''), ess = estAdmin() ? essayer(s.row, colIdx(c.key), texte) : null;
+    try {
+      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte }));
+      if (setWho(rep)) publish();
+      if (W.payload && rep.attente) W.payload.attente = rep.attente;
+      renderMsg();
+      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(dit); }
+      else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
+      return true;
+    } catch (e) {
+      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
+      if (!refusal(e)) toast('⚠ ' + esc(e.message) + (e.code === 'CONFLIT' ? ' Rafraîchis puis recommence.' : ''), 'ko');
+      return false;
+    } finally { ecritCase = false; }
+  }
+  // pour les écrans placés dans l'app (ecrans.js, tournage.js)
+  Object.assign(W, { ecrireCase, peutCol, caseEnAttente: (s, c) => (caseEnAttente(s, c) ? EN_ATTENTE : ''), fenetre: { ouvrir: modal, tete: fenTete, fermer: fermerModal } });
+
   // ---------- version 16 : passage du scénario → case du tableau (page séquence) ----------
   // On sélectionne un passage du scénario ; clic droit (ordinateur) ou bouton « Ajouter au tableau » (téléphone) ; on choisit la
   // colonne. Le texte sélectionné, tel quel (espaces du début et de la fin retirés), s'ajoute à la suite de la case, sur une
   // nouvelle ligne. Administrateur : écrit tout de suite ; contributeur : proposition à valider. L'app ne découpe ni n'interprète rien.
-  const SEL = { texte: '', s: null, menu: false, sheet: false, busy: false, avantClic: false, pointeur: 'mouse' };
+  const SEL = { texte: '', s: null, menu: false, sheet: false, avantClic: false, pointeur: 'mouse' };
   W.sel = SEL;
   const tactile = () => SEL.pointeur === 'touch' || SEL.pointeur === 'pen';
   const seqAffichee = () => { const s = W.app && W.app.seq ? W.app.seq() : null; return s && s.cells && s.scene ? s : null; };
@@ -2222,23 +2350,9 @@
   async function selAjouter(key) {
     const s = SEL.s, c = modCols().find(x => x.key === key), ajout = SEL.texte;
     selFermer(); selBouton(false);
-    if (!s || !c || !ajout || SEL.busy) return;
-    const actuel = String(s.cells[c.key] || ''), texte = nettoyer(actuel) ? nettoyer(actuel) + '\n' + ajout : ajout;
-    const admin = estAdmin(), seq = seqText(s);
-    SEL.busy = true;
-    const ess = admin ? essayer(s.row, colIdx(c.key), texte) : null;
-    try {
-      const rep = await enchainer(() => call('proposer', { type: 'cellule', seqColonne: seqColName(), seq, ligne: s.row, colonne: c.name, champ: champ(c), avant: actuel, texte }));
-      if (setWho(rep)) publish();
-      if (W.payload && rep.attente) W.payload.attente = rep.attente;
-      renderMsg();
-      try { window.getSelection().removeAllRanges(); } catch (e) {}
-      if (rep.fait === 'ecrit') { if (!appliquer(rep) && !ess) refresh(true); toast(`✓ <b>Ajouté à ${esc(c.name)}</b> · Séq. ${esc(seq)} · noté dans l’historique`); }
-      else { PROP.liste = null; toast(`✓ <b>Demande envoyée</b> · Séq. ${esc(seq)} · ${esc(c.name)} · un administrateur va la valider`); }
-    } catch (e) {
-      revenir(ess, e.code === 'CONFLIT' && e.rep && e.rep.actuel != null ? e.rep.actuel : null);
-      if (!refusal(e)) toast('⚠ ' + esc(e.message) + (e.code === 'CONFLIT' ? ' Rafraîchis puis recommence.' : ''), 'ko');
-    } finally { SEL.busy = false; }
+    if (!s || !c || !ajout) return;
+    const actuel = nettoyer(String(s.cells[c.key] || ''));
+    if (await ecrireCase(s, c, actuel ? actuel + '\n' + ajout : ajout, `✓ <b>Ajouté à ${esc(c.name)}</b> · Séq. ${esc(seqText(s))} · noté dans l’historique`)) try { window.getSelection().removeAllRanges(); } catch (e) {}
   }
   W.selAjouter = selAjouter;
   addEventListener('pointerdown', e => {
@@ -2511,6 +2625,7 @@
       }
       const a = comparer(origine, F);
       if (a.err) throw new Error(a.err);
+      const L = estAdmin() ? impLiens() : { err: true }, T = L.err ? null : impLignes(L); a.decalees = T ? impDecalees(T.A, T.B) : [];
       XL.analyse = a; a.changements.forEach((c, i) => { XL.coches[i] = true; });
     } catch (e) { XL.err = 'Fichier illisible : ' + e.message; }
     finally { XL.busy = false; rerenderXl(); }
@@ -2532,13 +2647,14 @@
     } catch (e) { if (!refusal(e)) XL.err = e.message + (e.rep && e.rep.ignores && e.rep.ignores.length ? ' · ' + e.rep.ignores.join(' · ') : ''); }
     finally { XL.busy = false; rerenderXl(); }
   }
-  const rerenderXl = () => { const A = W.app; if (A && A.view() === 'excel') quandLibre(() => A.render()); };
-  W.excelLien = () => W.payload ? '<a class="btn small xlbtn" href="#excel" id="xlLien">Excel</a>' : '';
+  const dessinerXl = () => { const A = W.app; if (A && A.view() === 'excel') A.render(); }, rerenderXl = () => quandLibre(dessinerXl);
+  W.excelLien = () => W.payload ? '<a class="btn xlbtn nosm" href="#excel" id="xlLien">Excel</a>' : '';
   // réimport d'un fichier téléchargé depuis l'app (feuille cachée APP_ORIGINE) : changements cochés, envoyés en propositions
   function reimportHTML(dis) {
     const a = XL.analyse; let h = '';
     {
       const n = a.changements.filter((c, i) => XL.coches[i]).length;
+      const dec = a.decalees.length > 0, tout = estAdmin() ? `<button class="btn${dec ? ' primary' : ''}" type="button" data-act="webImpTelecharge" id="xlTout"${dis}>Remplacer tout le dépouillement</button>` : '';
       const lig = (c, i) => {
         const cb = `<input type="checkbox" data-xlc="${i}"${XL.coches[i] ? ' checked' : ''}${dis} aria-label="Garder ce changement">`;
         if (c.type === 'cellule') return `<label class="xlch">${cb}<span><b>Séq. ${esc(c.seq)} · ${esc(c.colonne)}</b><span class="pcols"><span><span class="label">Téléchargée</span>${bloc(c.avant)}</span><span><span class="label">Importée</span>${bloc(c.texte, 'new')}</span></span></span></label>`;
@@ -2547,10 +2663,11 @@
       };
       h += `<div class="xlres"><h3>${esc(XL.fichier)} · ${a.changements.length} changement${a.changements.length > 1 ? 's' : ''}</h3>
         ${a.sansOrigine ? '<p class="log err" style="margin:0 0 8px">Ce fichier ne vient pas de l’app (ou sa feuille cachée APP_ORIGINE a été supprimée) : il est comparé au dépouillement tel qu’il est maintenant. Vérifie chaque ligne.</p>' : `<p class="hint" style="margin:0 0 8px">Comparé à la version téléchargée le ${esc(quand(a.telecharge))}.</p>`}
+        ${impDecaleesHTML(a.decalees)}
         ${a.ignores.length ? `<details class="xlign"${a.ignores.length < 5 ? ' open' : ''}><summary class="hint">${a.ignores.length} élément${a.ignores.length > 1 ? 's' : ''} ignoré${a.ignores.length > 1 ? 's' : ''}</summary><ul>${a.ignores.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>` : ''}
         ${a.changements.length ? `<div class="xllist" id="xlList">${a.changements.slice(0, 400).map(lig).join('')}</div>${a.changements.length > 400 ? `<p class="hint">… et ${a.changements.length - 400} autres (tous envoyés s’ils restent cochés).</p>` : ''}
-          <div class="row"><button class="btn primary" type="button" data-act="webXlSend" id="xlSend"${dis || (!n ? ' disabled' : '')}>${XL.busy ? 'Envoi…' : 'Envoyer ' + n + ' changement' + (n > 1 ? 's' : '') + ' en propositions'}</button><button class="btn" type="button" data-act="webXlCancel"${dis}>Annuler</button></div>`
-          : '<p class="hint">Rien n’a changé par rapport à la version téléchargée.</p>'}</div>`;
+          <div class="row"><button class="btn${dec ? '' : ' primary'}" type="button" data-act="webXlSend" id="xlSend"${dis || (!n ? ' disabled' : '')}>${XL.busy ? 'Envoi…' : 'Envoyer ' + n + ' changement' + (n > 1 ? 's' : '') + ' en propositions'}</button>${tout}<button class="btn" type="button" data-act="webXlCancel"${dis}>Annuler</button></div>`
+          : `<p class="hint">Rien n’a changé par rapport à la version téléchargée.</p>${tout ? `<div class="row">${tout}</div>` : ''}`}</div>`;
     }
     return h;
   }
@@ -2564,14 +2681,17 @@
   // en un clic ; un contributeur envoie son tableau tel quel (proposition « tableau à importer »).
   // =====================================================================================
   const IMP = { etape: '', busy: false, err: '', ok: '', nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0, ep: 0,
-    membre: '', soumission: '', corr: {}, creer: {}, origine: {}, memo: null, choix: {}, version: null, apercu: null, resultat: null, coupe: false, armed: false };
+    membre: '', soumission: '', corr: {}, creer: {}, origine: {}, memo: null, choix: {}, version: null, apercu: null, resultat: null, coupe: false, armed: false,
+    mode: '', tout: null, choixTout: null, interrompu: '',     // version 19 : mode 'tout' = remplacer tout le dépouillement
+    telecharge: false };                                       // fichier téléchargé depuis l'app : ses titres sont ceux du dépouillement
   W.imp = IMP;
   const TYPE_TABLEAU = 'tableau à importer';
   const NON_REPRISE = '(non reprise)';
   const IMPORT_MAX = 5000, TEXTE_MAX = 5000;   // limites du script : changements par import, caractères par case
   const pl = (n, un, des) => n.toLocaleString('fr-FR') + ' ' + (n > 1 ? des || un + 's' : un);
   const impReset = () => Object.assign(IMP, { etape: '', busy: false, err: '', ok: '', laisses: null, nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0, ep: 0,
-    membre: '', soumission: '', corr: {}, creer: {}, origine: {}, choix: {}, version: null, apercu: null, resultat: null, coupe: false, armed: false });
+    membre: '', soumission: '', corr: {}, creer: {}, origine: {}, choix: {}, version: null, apercu: null, resultat: null, coupe: false, armed: false,
+    mode: '', tout: null, choixTout: null, interrompu: '', telecharge: false });
   // grille d'une feuille SheetJS : texte affiché, lignes et colonnes vides de la fin retirées
   function grilleFeuille(ws) {
     const g = window.XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '', blankrows: true }).map(r => r.map(x => String(x == null ? '' : x).replace(/\r/g, '')));
@@ -2590,16 +2710,22 @@
     IMP.onglet = o; IMP.grille = grilleFeuille(IMP.wb.Sheets[o]); IMP.titres = premiereLigne(IMP.grille); IMP.apercu = null;
     IMP.etape = 'colonnes'; impPreremplir();
   }
-  // fichier choisi sur l'ordinateur : un fichier téléchargé depuis l'app (feuille APP_ORIGINE) suit le réimport habituel
+  // le tableau est de la personne qui l'importe, sauf si elle en choisit une autre : ses colonnes sont pré-remplies comme la dernière fois
+  const impMoi = () => { if (estAdmin() && !IMP.membre) IMP.membre = W.email; };
+  // fichier choisi sur l'ordinateur ; téléchargé depuis l'app (feuille APP_ORIGINE), il est comparé à la version téléchargée (lireExcel), et
+  // un administrateur peut lui faire prendre la place de tout le dépouillement : il est déjà ouvert pour ça (webImpTelecharge)
   async function impFichier(file) {
     impReset(); XL.analyse = null; XL.err = ''; XL.ok = '';
     IMP.busy = true; IMP.nom = file.name; rerenderXl();
     try {
       await chargerSheetJs();
       const wb = window.XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
-      if (wb.Sheets.APP_ORIGINE) { IMP.busy = false; IMP.nom = ''; return lireExcel(file, wb); }
-      impOuvrirClasseur(wb, file.name, 'fichier');
-      if (estAdmin() && !IMP.membre) IMP.membre = W.email;
+      IMP.telecharge = !!wb.Sheets.APP_ORIGINE; impMoi();
+      if (!IMP.telecharge || estAdmin()) impOuvrirClasseur(wb, file.name, 'fichier');
+      if (IMP.telecharge) {
+        const h = ligneTete(IMP.grille || [], seqColName()); if (h > 0) { IMP.titres = h; impPreremplir(); }
+        IMP.busy = false; IMP.etape = ''; return lireExcel(file, wb);
+      }
     } catch (e) { IMP.err = 'Fichier illisible : ' + e.message; IMP.etape = ''; }
     finally { IMP.busy = false; rerenderXl(); }
   }
@@ -2611,7 +2737,7 @@
     if (!onglet) { impReset(); Object.assign(IMP, garde); }
     IMP.busy = true; IMP.err = ''; rerenderXl();
     try {
-      const rep = await call('lireDrive', { lien, onglet: onglet || '' });
+      const rep = await call('lireDrive', { lien, onglet: onglet || '' }); impMoi();
       if (rep.type === 'sheet') {
         Object.assign(IMP, { wb: null, nom: rep.nom, type: 'sheet', onglets: rep.onglets || [], onglet: rep.onglet, grille: rep.grille || [], apercu: null, corr: {}, etape: 'colonnes' });
         IMP.titres = premiereLigne(IMP.grille); impPreremplir();
@@ -2620,7 +2746,6 @@
         const bin = atob(rep.base64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         impOuvrirClasseur(window.XLSX.read(u, { type: 'array' }), rep.nom, 'fichier');
       }
-      if (estAdmin() && !IMP.membre) IMP.membre = W.email;
     } catch (e) { if (!refusal(e)) IMP.err = e.code === 'ACTION_INCONNUE' ? 'Le script Google n’est pas encore à jour (version 14).' : e.message; }
     finally { IMP.busy = false; rerenderXl(); }
   }
@@ -2642,7 +2767,7 @@
   // correspondance pré-remplie : celle mémorisée pour ce membre, sinon le même titre exactement ; tout reste modifiable
   function impPreremplir() {
     if (!estAdmin()) return;
-    const memo = ((IMP.memo || {})[String(IMP.membre || '').trim().toLowerCase()]) || {};
+    const memo = !IMP.telecharge && (IMP.memo || {})[String(IMP.membre || '').trim().toLowerCase()] || {};
     const dc = colonnesDep().cols;
     IMP.corr = {}; IMP.creer = {}; IMP.origine = {};
     titresFichier().forEach(t => {
@@ -2661,11 +2786,10 @@
     try { const rep = await call('correspondances'); IMP.memo = rep.correspondances || {}; } catch (e) { IMP.memo = {}; if (refusal(e)) return; }
     if (IMP.grille) { impPreremplir(); rerenderXl(); }
   }
-  // aperçu : chaque ligne du tableau (clé : numéro de séquence) comparée au dépouillement tel qu'il est maintenant. Version 18 : les
-  // numéros sont comparés sans les espaces (« 4B » = « 4 B ») ; tout ce qui n'est pas lu est dit (doublons, textes trop longs, colonnes
-  // sans titre) ; une séquence ajoutée va à sa place d'après son numéro.
-  function impCalculer() {
-    const g = grille(), D = colonnesDep(), F = IMP.grille || [], T = titresFichier();
+  // les colonnes du tableau qui vont dans le dépouillement (liens : f = celle du tableau, d = celle du dépouillement) et celles qui restent
+  // de côté, ou {err}
+  function impLiens() {
+    const D = colonnesDep(), F = IMP.grille || [], T = titresFichier();
     if (D.h < 0) return { err: 'Colonne « ' + seqColName() + ' » introuvable dans le dépouillement.' };
     const seqDep = D.cols.find(c => c.seq);
     const fSeq = T.find(t => cleCol(IMP.corr[t.i] || '') === seqDep.cle);
@@ -2676,8 +2800,19 @@
     const vers = {}; liens.forEach(l => { (vers[cleCol(l.d.nom)] = vers[cleCol(l.d.nom)] || []).push(l); });
     const doubles = Object.values(vers).filter(L => L.length > 1);
     if (doubles.length) return { err: 'Une colonne du dépouillement ne peut recevoir qu’une colonne du tableau : ' + doubles.map(L => '« ' + L[0].d.nom + ' » ← ' + L.map(l => '« ' + l.f.nom + ' »').join(' et ')).join(' ; ') + '.' };
-    const cleNum = t => P.normId(t) || normSeq(t), lignesDep = new Map();
-    for (let r = D.h + 1; r < g.length; r++) {
+    const largeur = Math.max(0, ...F.slice(IMP.titres).map(r => (r || []).length));
+    let sansTitre = 0;
+    for (let i = 0; i < largeur; i++) if (!nomCol((F[IMP.titres] || [])[i])) sansTitre += F.slice(IMP.titres + 1).filter(r => ntx((r || [])[i])).length;
+    return { h: D.h, seqDep, fSeq, liens, neuves: liens.filter(l => l.d.neuve).map(l => l.d), notes: sansTitre ? [pl(sansTitre, 'texte') + ' dans des colonnes sans titre du tableau : pas lu' + (sansTitre > 1 ? 's' : '') + '. Donne-leur un titre dans le fichier pour les importer.'] : [],
+      absentes: D.cols.filter(c => !c.seq && !c.tournage && !liens.some(l => l.d === c)).map(c => c.nom), nonReprises: T.filter(t => t !== fSeq && !IMP.corr[t.i] && !IMP.creer[t.i]).map(t => t.nom) };
+  }
+  // aperçu : chaque ligne du tableau (clé : numéro de séquence) comparée au dépouillement tel qu'il est maintenant. Version 18 : les
+  // numéros sont comparés sans les espaces (« 4B » = « 4 B ») ; tout ce qui n'est pas lu est dit (doublons, textes trop longs, colonnes
+  // sans titre) ; une séquence ajoutée va à sa place d'après son numéro.
+  function impCalculer() {
+    const g = grille(), F = IMP.grille || [], L0 = impLiens(); if (L0.err) return L0;
+    const { h, seqDep, fSeq, liens } = L0, cleNum = t => P.normId(t) || normSeq(t), lignesDep = new Map();
+    for (let r = h + 1; r < g.length; r++) {
       const s = ntx((g[r] || [])[seqDep.i]), k = cleNum(s); if (!s) continue;
       if (lignesDep.has(k)) lignesDep.get(k).push({ s, r }); else lignesDep.set(k, [{ s, r }]);
     }
@@ -2715,25 +2850,28 @@
         changements.push({ type: 'ajout', seq: s, valeurs, place: placeDe(k) });
       }
     }
-    const largeur = Math.max(0, ...F.slice(IMP.titres).map(r => (r || []).length));
-    let sansTitre = 0;
-    for (let i = 0; i < largeur; i++) if (!nomCol((F[IMP.titres] || [])[i])) sansTitre += F.slice(IMP.titres + 1).filter(r => ntx((r || [])[i])).length;
     if (longs.length) notes.unshift((longs.length > 1 ? 'Textes trop longs, pas importés' : 'Texte trop long, pas importé') + ' (' + pl(TEXTE_MAX, 'caractère') + ' au plus par case) : ' + longs.join(' ; ') + '.');
-    if (sansTitre) notes.push(pl(sansTitre, 'texte') + ' dans des colonnes sans titre du tableau : pas lu' + (sansTitre > 1 ? 's' : '') + '. Donne-leur un titre dans le fichier pour les importer.');
+    notes.push(...L0.notes);
     if (sansNum) notes.push(pl(sansNum, 'ligne') + ' sans numéro de séquence : ignorée' + (sansNum > 1 ? 's' : '') + '.');
     if (autrement.length) notes.push((autrement.length > 1 ? 'Numéros écrits' : 'Numéro écrit') + ' autrement dans le tableau, reconnu' + (autrement.length > 1 ? 's' : '') + ' : ' + autrement.join(', ') + '.');
-    const absentes = D.cols.filter(c => !c.seq && !c.tournage && !liens.some(l => l.d === c)).map(c => c.nom);
-    const nonReprises = T.filter(t => t !== fSeq && !IMP.corr[t.i] && !IMP.creer[t.i]).map(t => t.nom);
-    return { changements, notes, identiques, vides, absentes, nonReprises, neuves: liens.filter(l => l.d.neuve).map(l => l.d), seqFichier: fSeq.nom, liens: liens.length };
+    return { changements, notes, identiques, vides, absentes: L0.absentes, nonReprises: L0.nonReprises, neuves: L0.neuves, seqFichier: fSeq.nom, liens: liens.length };
   }
+  // version 19 : séquences que le tableau écrit sous un autre numéro ; comparées case par case, leurs textes iraient à d'autres
+  const impDecalees = (A, B) => window.REMPLACER.preparer(A, B).renumerotees.map(([i, j]) => A[i].seq + ' → ' + B[j].seq);
   function impApercu(choixAvant) {
     const a = impCalculer();
     if (a.err) { IMP.err = a.err; return rerenderXl(); }
-    IMP.err = ''; IMP.apercu = a; IMP.choix = {}; IMP.coupe = false;
+    IMP.err = ''; IMP.apercu = a; IMP.choix = {}; IMP.coupe = false; IMP.mode = '';
+    const { A, B } = impLignes(impLiens()); a.decalees = impDecalees(A, B); a.numeros = W.decalesDe(B);
     if (IMP.version == null) IMP.version = versionDuNom(IMP.nom);   // écrite dans le nom du fichier, sinon laissée à remplir
     // jamais d'écrasement sans choix ; une colonne à créer est vide, ses textes n'écrasent rien
     a.changements.forEach((c, i) => { IMP.choix[i] = choixAvant && choixAvant[cleChange(c)] || (c.type === 'ajout' ? 'ajouter' : c.neuve ? 'remplacer' : 'garder'); });
     IMP.etape = 'apercu'; rerenderXl();
+  }
+  // une étape commence, ou s'arrête sur une erreur : l'écran se place à son début, pas là où était le bouton
+  function impMontrer() {
+    const el = ['impErr', 'impApercuBox', 'impRes'].map(id => document.getElementById(id)).find(Boolean); if (!el) return;
+    viserTitre(el.querySelector('h3') || el); el.scrollIntoView({ block: 'start' });
   }
   const cleChange = c => c.type + '|' + normSeq(c.seq) + '|' + cleCol(c.colonne || '');
   const impChoisi = (c, i) => c.type === 'ajout' ? IMP.choix[i] === 'ajouter' : IMP.choix[i] === 'remplacer';
@@ -2741,23 +2879,30 @@
     const a = IMP.apercu, C = a.changements.filter(impChoisi), r = C.filter(c => c.type === 'cellule' && !c.neuve).length, n = C.filter(c => c.type === 'ajout').length;
     return { vide: !C.length && !a.neuves.length, texte: `Importer : ${pl(r, 'remplacement')}, ${pl(n, 'ajout')}${a.neuves.length ? ', ' + pl(a.neuves.length, 'colonne créée', 'colonnes créées') : ''}` };
   }
+  // les choix de colonnes gardés pour ce membre ; laisser de côté une colonne que le dépouillement n'a pas n'en est pas un
+  const impGardes = () => {
+    const D = colonnesDep().cols;
+    return titresFichier().filter(t => IMP.creer[t.i] || IMP.corr[t.i] || D.some(c => c.cle === t.cle)).map(t => ({ fichier: t.nom, colonne: IMP.creer[t.i] ? t.nom : IMP.corr[t.i] || '' }));
+  };
+  // d'où vient le tableau et où vont ses colonnes : ce que le script reçoit pour tout import
+  const impDemande = a => ({ fichier: IMP.nom + (IMP.onglet && IMP.onglets.length > 1 ? ' › ' + IMP.onglet : ''), membre: IMP.membre, soumission: IMP.soumission, seqColonne: seqColName(),
+    correspondance: IMP.telecharge ? null : impGardes(), colonnesCreees: a.neuves.map(c => c.brut) });
   async function impImporter() {
     const a = IMP.apercu; if (!a || IMP.busy) return;
     const changements = a.changements.filter(impChoisi).map(c => c.type === 'ajout' ? { type: 'ajout', seq: c.seq, valeurs: c.valeurs } : { type: 'cellule', seq: c.seq, colonne: c.colonne, avant: c.avant, texte: c.texte });
     if (!changements.length && !a.neuves.length) { IMP.err = 'Rien à écrire : choisis « Remplacer » ou « Ajouter » sur au moins une ligne.'; return rerenderXl(); }
     if (changements.length > IMPORT_MAX) { IMP.err = pl(changements.length, 'changement') + ' choisis : ' + IMPORT_MAX.toLocaleString('fr-FR') + ' au plus par import. Reviens aux colonnes, relie-en moins, puis importe les autres dans un second import.'; return rerenderXl(); }
-    const correspondance = titresFichier().map(t => ({ fichier: t.nom, colonne: IMP.creer[t.i] ? t.nom : IMP.corr[t.i] || '' })), version = versionTapee(IMP.version);
+    const version = versionTapee(IMP.version);
     IMP.busy = true; IMP.err = ''; IMP.coupe = false; rerenderXl();
     try {
-      const rep = await enchainer(() => call('importerTableau', Object.assign({ fichier: IMP.nom + (IMP.onglet && IMP.onglets.length > 1 ? ' › ' + IMP.onglet : ''), membre: IMP.membre, soumission: IMP.soumission,
-        seqColonne: seqColName(), correspondance, colonnesCreees: a.neuves.map(c => c.brut), changements }, version ? { version } : {})));
+      const rep = await enchainer(() => call('importerTableau', Object.assign(impDemande(a), { changements }, version ? { version } : {})));
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
       IMP.memo = null; PROP.liste = null; PROP.journal = null;
-      IMP.resultat = rep; IMP.etape = 'fait'; IMP.armed = false;
+      IMP.resultat = Object.assign(rep, { le: Date.now() }); IMP.etape = 'fait'; IMP.armed = false;
       renderMsg(); refresh(true);
       toast(rep.restees ? '<b>Import à finir</b> · reste ' + pl(rep.restees, 'écriture') : '✓ <b>Import écrit</b> · ' + pl(rep.ecrits, 'écriture'));
     } catch (e) { if (!refusal(e)) { IMP.err = e.message; IMP.coupe = e.code === 'IMPORT_COUPE'; if (IMP.coupe) { PROP.journal = null; refresh(true); } } }
-    finally { IMP.busy = false; rerenderXl(); }
+    finally { IMP.busy = false; rerenderXl(); impMontrer(); }
   }
   // import coupé en route, ou trop long pour Google : le dépouillement est relu, puis l'aperçu ne montre plus que ce qui reste, avec les
   // mêmes choix. Rien n'est écrit deux fois.
@@ -2765,10 +2910,9 @@
     if (IMP.busy || !IMP.apercu) return;
     const choix = {}; IMP.apercu.changements.forEach((c, i) => { choix[cleChange(c)] = IMP.choix[i]; });
     IMP.busy = true; IMP.err = ''; rerenderXl();
-    while (W.fetching) await pause(200);
-    await refresh(true);
+    try { await relire(); } catch (e) { IMP.err = e.message; }
     IMP.busy = false; IMP.resultat = null;
-    if (W.panne) { IMP.err = W.panne; IMP.etape = 'apercu'; return rerenderXl(); }
+    if (IMP.err) { IMP.etape = 'apercu'; return rerenderXl(); }
     impApercu(choix);
   }
   async function impEnvoyer() {
@@ -2784,15 +2928,16 @@
     finally { IMP.busy = false; rerenderXl(); }
   }
   // annuler tout un import (depuis le résultat ou l'Historique). Un gros import se défait en plusieurs demandes : l'app les enchaîne.
-  async function annulerImport(id, ou) {
+  // Un remplacement se défait d'un bloc ; si le dépouillement a changé depuis, la liste de ce qui serait perdu est montrée d'abord (force).
+  async function annulerImport(id, ou, force) {
     const st = ou === 'journal' ? PROP : IMP, dire = t => { if (ou === 'journal') PROP.jmsg = t; else IMP.ok = t; rerenderXl(); rerenderSeq(); };
     if (PROP.impBusy) return;
-    PROP.impBusy = true; IMP.err = ''; st.laisses = null; dire('Annulation de l’import ' + id + '…');
+    PROP.impBusy = true; IMP.err = ''; st.laisses = null; PROP.impConf = null; dire('Annulation de l’import ' + id + '…');
     let defaits = 0, dejaFaits = 0;
     try {
       let rep;
       for (;;) {
-        rep = await enchainer(() => call('annulerImport', { import: id, seqColonne: seqColName() }));
+        rep = await enchainer(() => call('annulerImport', { import: id, seqColonne: seqColName(), force: !!force }));
         defaits += rep.defaits || 0; dejaFaits += rep.dejaFaits || 0;
         if (!rep.restees || !rep.defaits) break;
         dire('Annulation de l’import ' + id + ' : ' + pl(defaits, 'écriture défaite', 'écritures défaites') + ', reste ' + rep.restees.toLocaleString('fr-FR') + '…');
@@ -2802,13 +2947,20 @@
       if (rep.attente && W.payload) W.payload.attente = rep.attente;
       PROP.liste = null; st.laisses = rep.laisses || [];
       const n = st.laisses.length, sansEffet = dejaFaits ? ' · ' + pl(dejaFaits, 'écriture n’avait rien changé', 'écritures n’avaient rien changé') : '';
-      if (ou !== 'journal') { IMP.resultat = null; IMP.etape = ''; }
-      dire('Import ' + id + (rep.restees ? ' annulé en partie : ' : ' annulé : ') + pl(defaits, 'écriture défaite', 'écritures défaites') + sansEffet + (n ? ' · ' + pl(n, 'laissée') + ' en place :' : '.'));
+      if (ou !== 'journal') { IMP.resultat = null; if (IMP.interrompu) IMP.tout = null; else IMP.etape = ''; IMP.interrompu = ''; }
+      if (rep.remplace) dire('Remplacement annulé : le dépouillement est revenu comme avant.');
+      else dire('Import ' + id + (rep.restees ? ' annulé en partie : ' : ' annulé : ') + pl(defaits, 'écriture défaite', 'écritures défaites') + sansEffet + (n ? ' · ' + pl(n, 'laissée') + ' en place :' : '.'));
       refresh(true);
-    } catch (e) { if (!refusal(e)) { if (ou === 'journal') PROP.jmsg = '⚠ ' + e.message; else { IMP.ok = ''; IMP.err = e.message; } } }
-    finally { PROP.impBusy = false; delete PROP.impArmed; IMP.armed = false; rerenderXl(); rerenderSeq(); }
+    } catch (e) {
+      if (!refusal(e)) {
+        if (ou === 'journal') PROP.jmsg = '⚠ ' + e.message; else { IMP.ok = ''; IMP.err = e.message; }
+        if (e.code === 'CONFLIT' && e.rep && e.rep.actuel) PROP.impConf = { id, perdu: e.rep.actuel };
+      }
+    } finally { PROP.impBusy = false; delete PROP.impArmed; IMP.armed = false; rerenderXl(); rerenderSeq(); }
   }
   // ce que l'annulation n'a pas pu remettre (cases modifiées depuis…) : la liste, courte d'emblée, repliée sinon
+  const confImport = (id, act) => (!PROP.impConf || PROP.impConf.id !== id ? '' : `<div class="ecartbox" data-impconf="${esc(id)}" role="note"><b>Serait perdu</b><ul>${PROP.impConf.perdu.split('\n').map(t => `<li>${esc(t)}</li>`).join('')}</ul>
+    <button class="btn small" type="button" data-act="${act}" data-imp="${esc(id)}"${PROP.impBusy ? ' disabled' : ''}>Annuler quand même</button></div>`);
   const listeDite = L => !L || !L.length ? '' : L.length < 9 ? `<ul class="xlign">${L.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : `<details class="xlign"><summary>Voir les ${L.length}</summary><ul>${L.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>`;
   W.annulerImport = annulerImport;
   // carte Propositions « tableau à importer » : l'administrateur prépare l'import (colonnes, aperçu) dans l'écran Excel
@@ -2825,6 +2977,92 @@
   }
   W.preparerTableau = preparerTableau;
 
+  // ---------- version 19 : remplacer tout le dépouillement ----------
+  // Le tableau prend la place du dépouillement (calcul : src/remplacer.js ; écriture et retour en arrière : le script). L'aperçu montre
+  // d'abord ce qui se perdrait : séquences disparues, textes écrits dans l'app ou dans le Sheet que le tableau n'a pas, cases qu'il vide.
+  const choixVides = () => ({ garder: {}, tableau: {}, absents: true, vides: false });   // rangés par séquence : ils restent si l'aperçu est relancé
+  // les lignes du dépouillement et celles du tableau, sur les mêmes colonnes : celles que le tableau remplit
+  function impLignes(L) {
+    const g = grille(), F = IMP.grille || [], d = dep(), mode = modeEp(params(), d), iDe = r => (d.roles[r] ? colIdx(d.roles[r]) : -1);
+    const rang = r => { const i = iDe(r); return i < 0 ? -1 : L.liens.findIndex(l => l.d.i === i); };
+    const LIEU = ['ville', 'decor', 'sousDecor'].map(rang), ACTION = rang('action'), EP = rang('episode');
+    const ligne = (n, seq, textes, lire) => ({ ligne: n, seq, textes, nom: ['decor', 'sousDecor', 'effet'].map(r => nomCol(lire(r))).filter(Boolean).join(' · '),
+      lieu: LIEU.map(k => textes[k] || '').join(' '), texte: textes[ACTION] || '', ep: mode === 'FILM' ? 1 : mode === 'COLONNE' ? +(/\d+/.exec(textes[EP] || '') || [1])[0] : P.epOf(P.normId(seq)) });
+    const A = [], B = [];
+    for (let r = L.h + 1; r < g.length; r++) {
+      const row = g[r] || []; if (row.some(x => ntx(x))) A.push(ligne(r + 1, ntx(row[L.seqDep.i]), L.liens.map(l => (l.d.neuve ? '' : ntx(row[l.d.i]))), x => row[iDe(x)]));
+    }
+    for (let r = IMP.titres + 1; r < F.length; r++) {
+      const row = F[r] || [], seq = decaler(ntx(row[L.fSeq.i]), IMP.ep), textes = L.liens.map(l => ntx(row[l.f.i]));
+      if (seq || textes.some(Boolean)) B.push(ligne(0, seq, textes, x => textes[rang(x)]));
+    }
+    return { A, B };
+  }
+  // ecrits : ce que le script a retrouvé de la main de quelqu'un (ecritDansApp)
+  function impPlan(ecrits) {
+    const L = impLiens(); if (L.err) return L;
+    const { A, B } = impLignes(L), cases = new Map(), dits = new Map(), vus = {};
+    ecrits.cases.forEach(x => {
+      const c = L.liens.findIndex(l => cleCol(l.d.nom) === cleCol(x.colonne));
+      if (c >= 0) cases.set(x.ligne + ':' + c, x);
+      if (x.texte) dits.set(x.ligne, (dits.get(x.ligne) || []).concat(x));
+    });
+    const plan = window.REMPLACER.preparer(A, B, new Set(cases.keys()));
+    if (!plan.B.some(l => l.num)) return { err: 'Aucun numéro de séquence dans la colonne « ' + L.fSeq.nom + ' » du tableau.' };
+    plan.A.forEach(l => { const k = l.num || P.fold(l.seq + ' ' + l.textes.join(' ')); vus[k] = (vus[k] || 0) + 1; l.cle = k + (vus[k] > 1 ? '~' + vus[k] : ''); });
+    return Object.assign(L, { plan, cases, dits, ajoutees: new Set(ecrits.ajoutees), empreinte: ecrits.empreinte, numeros: W.decalesDe(B) });
+  }
+  // une séquence ajoutée à la main dans l'app est gardée d'office : le tableau ne pouvait pas la connaître
+  const toutGarde = x => { const l = IMP.tout.plan.A[x.i], v = IMP.choixTout.garder[l.cle]; return x.libre && (v == null ? IMP.tout.ajoutees.has(l.ligne) : v); };
+  const cleCase = x => IMP.tout.plan.A[x.i].cle + '|' + cleCol(IMP.tout.liens[x.c].d.nom), toutPris = x => !!IMP.choixTout.tableau[cleCase(x)];
+  function toutChoix() {
+    const p = IMP.tout.plan, c = IMP.choixTout;
+    return { absents: c.absents, vides: c.vides, garder: new Set(p.retirees.filter(toutGarde).map(x => x.i)),
+      tableau: new Set(p.cases.filter(x => x.genre === 'main' && toutPris(x)).map(x => p.A[x.i].ligne + ':' + x.c)) };
+  }
+  // séquences aujourd'hui, et après
+  function toutCompte() {
+    const p = IMP.tout.plan, n = L => L.filter(l => l.seq).length, gardees = p.retirees.filter(toutGarde).map(x => x.i).concat(IMP.choixTout.absents ? p.absents.flatMap(x => x.L) : []);
+    return { avant: n(p.A), apres: n(p.B) + n(gardees.map(i => p.A[i])) };
+  }
+  // l'aperçu part d'un dépouillement tout juste relu, et de ce qui y a été écrit à la main depuis le tableau d'avant
+  async function impTout() {
+    if (IMP.busy || !IMP.grille) return;
+    const L = impLiens(); if (L.err) { IMP.mode = ''; IMP.err = L.err; return rerenderXl(); }
+    Object.assign(IMP, { mode: 'tout', etape: 'apercu', tout: null, choixTout: IMP.choixTout || choixVides(), busy: true, err: '', armed: false, interrompu: '' });
+    if (IMP.version == null) IMP.version = versionDuNom(IMP.nom);
+    rerenderXl();
+    try {
+      for (let essai = 1; !IMP.tout; essai++) {
+        await relire();
+        const ecrits = await call('ecritDansApp', { seqColonne: seqColName() });
+        if (ecrits.empreinte === W.payload.dep.empreinte) IMP.tout = impPlan(ecrits);
+        else if (essai > 2) throw panne('CONFLIT', 'Le dépouillement change en ce moment même. Relance l’aperçu dans un instant.');
+      }
+      if (IMP.tout.err) throw panne('INVALIDE', IMP.tout.err);
+    } catch (e) { IMP.tout = null; if (!refusal(e)) IMP.err = e.message; }
+    finally { IMP.busy = false; rerenderXl(); }
+  }
+  async function impRemplacer() {
+    const T = IMP.tout; if (!T || IMP.busy) return;
+    if (!IMP.armed) { IMP.armed = true; return rerenderXl(); }
+    Object.assign(IMP, { busy: true, err: '', armed: false }); rerenderXl();
+    try {
+      const rep = await enchainer(() => call('remplacerDepouillement', Object.assign(impDemande(T), { empreinte: T.empreinte, version: versionTapee(IMP.version),
+        colonnes: T.liens.map(l => l.d.nom), lignes: window.REMPLACER.composer(T.plan, toutChoix()) })));
+      if (W.payload && rep.attente) W.payload.attente = rep.attente;
+      Object.assign(IMP, { memo: null, resultat: Object.assign(rep, { le: Date.now() }), etape: 'fait' }); PROP.liste = null; PROP.journal = null;
+      renderMsg(); refresh(true);
+      toast('✓ <b>Dépouillement remplacé</b> · ' + pl(rep.lignes, 'séquence'));
+    } catch (e) {
+      if (!refusal(e)) {
+        IMP.err = e.message;
+        if (e.code === 'CONFLIT') IMP.tout = null;                                       // le dépouillement a changé : l'aperçu est à relancer
+        if (e.code === 'IMPORT_COUPE') { IMP.interrompu = e.rep.import; PROP.journal = null; refresh(true); }
+      }
+    } finally { IMP.busy = false; rerenderXl(); impMontrer(); }
+  }
+
   // ---------- écran Excel (sous l'onglet Dépouillement) ----------
   const cellCourte = t => { t = ntx(t).replace(/\s+/g, ' '); return t.length > 40 ? t.slice(0, 40) + '…' : t; };
   function impSourceHTML(dis) {
@@ -2838,7 +3076,7 @@
     let h = `<div class="impstep"><h3>${esc(IMP.nom)}${IMP.soumission ? ' <span class="chip warn">envoyé par ' + esc(IMP.membre) + '</span>' : ''}</h3>
       <div class="impgrid">${IMP.onglets.length > 1 ? `<label class="pl"><span class="label">Onglet</span><select id="impOnglet"${dis}>${IMP.onglets.map(o => `<option${o === IMP.onglet ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>` : ''}
         <label class="pl"><span class="label">Ligne des titres</span><select id="impTitres"${dis || (IMP.soumission ? ' disabled' : '')}>${F.slice(0, 15).map((r, i) => `<option value="${i}"${i === IMP.titres ? ' selected' : ''}>Ligne ${i + 1} : ${esc((r || []).filter(x => ntx(x)).slice(0, 4).map(cellCourte).join(' · ') || '(vide)')}</option>`).join('')}</select></label>
-        ${admin && !IMP.soumission ? `<label class="pl"><span class="label">Tableau de (correspondance mémorisée pour ce membre)</span><input id="impMembre" list="impMembres" value="${esc(IMP.membre)}" autocomplete="off"${dis}><datalist id="impMembres">${(PERS.liste || []).map(p => `<option value="${esc(p.email)}">${esc(p.nom || '')}</option>`).join('')}</datalist></label>` : ''}</div>
+        ${admin && !IMP.soumission ? `<label class="pl"><span class="label">Tableau de${IMP.telecharge ? '' : ' (correspondance mémorisée pour ce membre)'}</span><input id="impMembre" list="impMembres" value="${esc(IMP.membre)}" autocomplete="off"${dis}><datalist id="impMembres">${(PERS.liste || []).map(p => `<option value="${esc(p.email)}">${esc(p.nom || '')}</option>`).join('')}</datalist></label>` : ''}</div>
       <p class="hint" style="margin:6px 0 0">${n} ligne${n > 1 ? 's' : ''} sous les titres · ${T.length} colonne${T.length > 1 ? 's' : ''} avec un titre.</p>`;
     if (!admin) {
       h += `<div class="impraw">${tableBrute(F, IMP.titres)}</div>
@@ -2851,14 +3089,13 @@
     const prE = params(), centaines = modeEp(prE, dep()) === 'CENTAINES', nbE = Math.max(parseInt(prE.nbEpisodes, 10) || 0, IMP.ep || 0, 2);
     const epHTML = centaines ? `<label class="pl"><span class="label">Numéros du tableau</span><select id="impEp"${dis}><option value="0"${IMP.ep ? '' : ' selected'}>Tels quels (201 = ép. 2…)</option>${Array.from({ length: nbE - 1 }, (_, k) => k + 2).map(e => `<option value="${e}"${IMP.ep === e ? ' selected' : ''}>Ép. ${e} : 1, 2… = ${e}01, ${e}02…</option>`).join('')}</select></label>` : '';
     const rows = T.map(t => {
-      const v = IMP.corr[t.i] || '', absente = !D.some(c => c.cle === t.cle);
+      const v = IMP.corr[t.i] || '', absente = !estTournage(t.cle) && !D.some(c => c.cle === t.cle);
       const ex = F.slice(IMP.titres + 1).map(r => ntx((r || [])[t.i])).find(x => x) || '';
-      const creer = absente && !estTournage(t.cle);
       return `<tr data-icol="${t.i}"><td><b>${esc(t.nom)}</b>${absente ? ' <span class="chip warn" title="Aucune colonne du dépouillement ne porte ce titre">absente du dépouillement</span>' : ''}${ex ? `<br><span class="hint">ex. : ${esc(cellCourte(ex))}</span>` : ''}</td>
-        <td><select data-impcol="${t.i}" aria-label="Colonne du dépouillement pour ${esc(t.nom)}"${dis}><option value=""${v || IMP.creer[t.i] ? '' : ' selected'}>${NON_REPRISE}</option>${creer ? `<option value="" data-creer${IMP.creer[t.i] ? ' selected' : ''}>Créer cette colonne</option>` : ''}${D.map(c => `<option value="${esc(c.nom)}"${c.nom === v ? ' selected' : ''}>${esc(c.nom)}${c.seq ? ' (numéro de séquence)' : ''}</option>`).join('')}</select><span class="hint impori">${esc(impOrigine(t))}</span></td></tr>`;
+        <td><select data-impcol="${t.i}" aria-label="Colonne du dépouillement pour ${esc(t.nom)}"${dis}><option value=""${v || IMP.creer[t.i] ? '' : ' selected'}>${NON_REPRISE}</option>${absente ? `<option value="" data-creer${IMP.creer[t.i] ? ' selected' : ''}>Créer cette colonne</option>` : ''}${D.map(c => `<option value="${esc(c.nom)}"${c.nom === v ? ' selected' : ''}>${esc(c.nom)}${c.seq ? ' (numéro de séquence)' : ''}</option>`).join('')}</select><span class="hint impori">${esc(impOrigine(t))}</span></td></tr>`;
     }).join('');
     h += `<h3 style="margin-top:14px">Colonnes : tableau → dépouillement</h3>
-      <p class="hint" style="margin:0 0 6px">Relie chaque colonne du tableau à une colonne du dépouillement, crée-la, ou laisse « ${NON_REPRISE} ». La colonne des numéros va sur « ${esc(seqNom || seqColName())} ». ${IMP.membre ? 'Ces choix sont gardés pour les prochains tableaux de ' + esc(IMP.membre) + '.' : ''}</p>
+      <p class="hint" style="margin:0 0 6px">Relie chaque colonne du tableau à une colonne du dépouillement, crée-la, ou laisse « ${NON_REPRISE} ». La colonne des numéros va sur « ${esc(seqNom || seqColName())} ». ${IMP.membre && !IMP.telecharge ? 'Ces choix sont gardés pour les prochains tableaux de ' + esc(IMP.membre) + '.' : ''}</p>
       ${epHTML ? `<div class="impgrid">${epHTML}</div><p class="hint" style="margin:4px 0 8px">Si le tableau d’un épisode repart à 1, choisis son épisode : ses numéros 1 à 99 sont reliés aux séquences de cet épisode (règle des centaines). Les numéros déjà en centaines ne changent pas.</p>` : ''}
       <div class="tablewrap"><table class="impmap" id="impMap"><thead><tr><th>Colonne du tableau</th><th>Colonne du dépouillement</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="row"><button class="btn primary" type="button" data-act="webImpApercu" id="impApercu"${dis}>Voir l’aperçu</button><button class="btn" type="button" data-act="webImpReset"${dis}>Annuler</button></div></div>`;
@@ -2869,7 +3106,71 @@
     const ligne = (r, th) => `<tr>${Array.from({ length: larg }, (_, i) => `<${th ? 'th' : 'td'}>${esc(cellCourte((r || [])[i]))}</${th ? 'th' : 'td'}>`).join('')}</tr>`;
     return `<table class="impraw"><thead>${ligne(F[h], true)}</thead><tbody>${F.slice(h + 1, h + 6).map(r => ligne(r)).join('')}</tbody></table>${F.length - h - 1 > 5 ? `<p class="hint">… ${F.length - h - 6} autres lignes.</p>` : ''}`;
   }
+  function impModesHTML(dis) {
+    const un = (v, titre, dit) => `<label class="impmode${IMP.mode === v ? ' on' : ''}"><input type="radio" name="impmode" value="${v}"${IMP.mode === v ? ' checked' : ''}${dis}><span><b>${titre}</b><span class="hint">${dit}</span></span></label>`;
+    return `<fieldset class="impmodes" id="impModes"><legend class="label">Que faire de ce tableau ?</legend>${un('', 'Comparer case par case', 'Tu choisis, case par case, ce qui est écrit.')}${un('tout', 'Remplacer tout le dépouillement', 'Le tableau prend sa place. L’état d’avant est gardé et revient en un clic.')}</fieldset>`;
+  }
+  const MAX_LISTE = 400;
+  const repli = (id, titre, L, dire) => (!L.length ? '' : `<details id="${id}"><summary>${titre}</summary><ul class="xlign">${L.slice(0, MAX_LISTE).map(dire).join('')}${L.length > MAX_LISTE ? `<li>… et ${(L.length - MAX_LISTE).toLocaleString('fr-FR')} autres</li>` : ''}</ul></details>`);
+  const ouEcrit = x => (x.ou === 'app' ? 'écrit dans l’app par ' + esc(x.qui) + (x.date ? ', le ' + esc(quand(x.date)) : '') : 'changé directement dans le Sheet');
+  const toutBouton = () => { const n = toutCompte(); return IMP.armed ? `Confirmer : ${pl(n.apres, 'séquence')} à la place de ${n.avant.toLocaleString('fr-FR')}` : 'Remplacer tout le dépouillement'; };
+  const toutResume = () => { const n = toutCompte(); return `<b>${pl(n.apres, 'séquence')}</b> après le remplacement, <b>${n.avant.toLocaleString('fr-FR')}</b> aujourd’hui`; };
+  // numéros sous lesquels le scénario (ou le PDT) n'a pas la même séquence (decales.js) : ceux du tableau dans l'aperçu ; ceux du dépouillement relu, après
+  const impNumeros = L => (!L.length ? '' : `<div class="ecartbox" id="impNumeros" role="note"><b>${pl(L.length, 'numéro')} de ce tableau à vérifier.</b> <span>Sous ${L.length > 1 ? 'ces numéros' : 'ce numéro'}, ${W.nomRefs(L)} n’a pas la même séquence. Après l’import, l’app te proposera ${L.length > 1 ? 'les nouveaux' : 'le nouveau'}.</span>${listeDite(L.map(x => x.dit))}</div>`);
+  function impNumerosApres(r) {
+    const n = W.lastFetch > r.le ? W.decales().length : 0;
+    return n ? `<div class="ecartbox" id="impNumeros" role="note"><b>${pl(n, 'numéro')} à vérifier.</b> <span>Sous ${n > 1 ? 'ces numéros' : 'ce numéro'}, ${W.nomRefs(W.decales())} n’a pas la même séquence que le dépouillement.</span><a class="btn small" href="#numeros">Voir les numéros</a></div>` : '';
+  }
+  function impToutHTML(dis) {
+    const T = IMP.tout, tete = `<div class="impstep" id="impApercuBox"><h3>Aperçu · ${esc(IMP.nom)}</h3>${impModesHTML(dis)}`;
+    const bas = go => `<div class="row">${go}<button class="btn" type="button" data-act="webImpRetour"${dis}>‹ Colonnes</button><button class="btn" type="button" data-act="webImpReset"${dis}>Annuler</button></div></div>`;
+    if (IMP.interrompu) return tete + `<div class="row"><button class="btn primary" type="button" data-act="webImpUndo" data-imp="${esc(IMP.interrompu)}" id="impUndo"${dis}>Remettre le dépouillement comme avant</button></div></div>`;
+    if (!T) return tete + (IMP.busy ? '<p class="hint" role="status">Lecture du dépouillement, et de ce qui y a été écrit à la main…</p>' : '') + bas(IMP.busy ? '' : '<button class="btn primary" type="button" data-act="webImpRelance" id="impRelance">Relancer l’aperçu</button>');
+    const p = T.plan, c = IMP.choixTout, genre = g => p.cases.filter(x => x.genre === g), main = genre('main'), vides = genre('vide'), change = genre('change'), libres = p.retirees.filter(x => x.libre);
+    const nomDe = l => (l.seq ? 'Séq. ' + esc(l.seq) : 'Ligne sans numéro') + (l.nom ? ' · ' + esc(l.nom) : ''), colDe = x => esc(T.liens[x.c].d.nom);
+    const tous = (quoi, oui, non) => `<div class="row"><button class="btn small" type="button" data-act="webImpTous" data-quoi="${quoi}" data-v="1"${dis}>${oui}</button><button class="btn small" type="button" data-act="webImpTous" data-quoi="${quoi}" data-v=""${dis}>${non}</button></div>`;
+    const retiree = x => {
+      const l = p.A[x.i], Q = l.num ? questions().filter(q => P.normId(q.seq) === l.num).length : 0, E = T.ajoutees.has(l.ligne) ? [] : T.dits.get(l.ligne) || [];
+      return `<div class="impli" data-impr="${esc(l.cle)}"><b>${nomDe(l)}</b>${l.texte || !l.seq ? `<span>${esc(court(l.texte || l.textes.filter(Boolean).join(' · ')))}</span>` : ''}
+        ${Q ? `<span class="hint">${pl(Q, 'question')} : ${Q > 1 ? 'elles resteront' : 'elle restera'} dans l’onglet Questions, sans séquence</span>` : ''}
+        ${E.length ? `<ul class="xlign">${E.map(y => `<li>${esc(y.colonne)} : ${esc(court(y.texte))} (${ouEcrit(y)})</li>`).join('')}</ul>` : ''}
+        ${x.libre ? `<label class="impch"><input type="checkbox" data-impgarde="${esc(l.cle)}"${toutGarde(x) ? ' checked' : ''}${dis}><span>Garder${T.ajoutees.has(l.ligne) ? ' (ajoutée dans l’app)' : ''}</span></label>` : '<span class="hint">Son numéro est pris par une autre séquence du tableau : elle ne peut pas être gardée.</span>'}</div>`;
+    };
+    const caseMain = x => {
+      const l = p.A[x.i], b = p.B[x.j], k = esc(cleCase(x)), choix = (v, dit) => `<label class="impch"><input type="radio" name="impm-${x.j}-${x.c}" data-impmain="${k}" value="${v}"${!!v === toutPris(x) ? ' checked' : ''}${dis}><span>${dit}</span></label>`;
+      return `<div class="impli" data-impm="${k}"><b>${b.seq ? 'Séq. ' + esc(b.seq) : 'Ligne sans numéro'} · ${colDe(x)}</b><span class="hint">${l.num !== b.num ? 'aujourd’hui ' + esc(l.seq) + ', ' : ''}${ouEcrit(T.cases.get(l.ligne + ':' + x.c))}</span>
+        <span class="pcols"><span><span class="label">Dans le dépouillement</span>${bloc(x.avant)}</span><span><span class="label">Dans le tableau</span>${bloc(x.apres, 'new')}</span></span><span class="impchs">${choix('', 'Garder ce texte')}${choix('1', 'Prendre celui du tableau')}</span></div>`;
+    };
+    const doubles = [...new Set(p.B.filter((l, j) => l.num && p.B.findIndex(x => x.num === l.num) !== j).map(l => l.seq))], sansNum = p.B.filter(l => !l.seq).length;
+    const notes = T.notes.concat(doubles.length ? 'En double dans le tableau, toutes les lignes sont gardées : ' + doubles.join(', ') + '.' : [], sansNum ? pl(sansNum, 'ligne') + ' sans numéro de séquence, ' + (sansNum > 1 ? 'gardées à leur place.' : 'gardée à sa place.') : []);
+    const bilan = [[p.nouvelles, 'nouvelle', 'nouvelles'], [p.retirees, 'disparue', 'disparues'], [p.renumerotees, 'change de numéro', 'changent de numéro'], [p.cases, 'case différente', 'cases différentes']]
+      .filter(([L]) => L.length).map(([L, un, des]) => pl(L.length, un, des)).join(', ');
+    const nAbsents = p.absents.reduce((t, x) => t + x.L.length, 0), eps = p.absents.map(x => x.ep);
+    return tete + `<ul class="impsum"><li id="impCompte">${toutResume()}</li>
+        ${bilan ? `<li>${bilan}</li>` : ''}</ul>
+      ${p.retirees.length * 2 > p.A.length ? '<p class="ecartbox" role="note"><b>Plus de la moitié des séquences d’aujourd’hui ne sont pas dans ce tableau.</b> Vérifie que c’est le bon fichier et le bon onglet.</p>' : ''}
+      ${impNumeros(T.numeros)}
+      ${eps.length ? `<div class="ecartbox" id="impEps" role="note"><b>${eps.length > 1 ? 'Épisodes absents' : 'Épisode absent'} du tableau : ${eps.join(', ')}</b><label class="impch"><input type="checkbox" id="impAbsents"${c.absents ? ' checked' : ''}${dis}><span>Garder ${nAbsents > 1 ? 'leurs ' + nAbsents.toLocaleString('fr-FR') + ' lignes telles quelles' : 'leur ligne telle quelle'}</span></label></div>` : ''}
+      ${p.retirees.length ? `<section class="impgrp" id="impRetirees"><h4>Séquences disparues · ${p.retirees.length}</h4><p class="hint">Elles sont dans le dépouillement, pas dans le tableau. Sans rien cocher, elles sont retirées.</p>
+        ${libres.length > 1 ? tous('garder', 'Tout garder', 'Ne rien garder') : ''}<div class="xllist">${p.retirees.map(retiree).join('')}</div></section>` : ''}
+      ${main.length ? `<section class="impgrp" id="impMain"><h4>Écrit dans l’app ou dans le Sheet, différent dans le tableau · ${main.length}</h4><p class="hint">Sans rien changer ici, ${main.length > 1 ? 'ces textes sont gardés' : 'ce texte est gardé'}.</p>
+        ${main.length > 1 ? tous('tableau', 'Tout prendre dans le tableau', 'Tout garder') : ''}<div class="xllist">${main.map(caseMain).join('')}</div></section>` : ''}
+      ${vides.length ? `<section class="impgrp" id="impVidees"><h4>Cases vides dans le tableau · ${vides.length}</h4><p class="hint">Elles ont un texte aujourd’hui. Le tableau les vide.</p>
+        <label class="impch"><input type="checkbox" id="impVides"${c.vides ? ' checked' : ''}${dis}><span>Garder ${vides.length > 1 ? 'ces textes' : 'ce texte'}</span></label>${repli('impVidesL', 'Voir ' + (vides.length > 1 ? 'les ' + vides.length + ' textes' : 'le texte'), vides, x => `<li>Séq. ${esc(p.B[x.j].seq)} · ${colDe(x)} : ${esc(court(x.avant))}</li>`)}</section>` : ''}
+      ${p.nouvelles.length || p.renumerotees.length || change.length ? `<section class="impgrp" id="impReste">
+        ${repli('impNouv', pl(p.nouvelles.length, 'nouvelle séquence', 'nouvelles séquences'), p.nouvelles, j => `<li>${nomDe(p.B[j])}</li>`)}
+        ${repli('impRenum', pl(p.renumerotees.length, 'séquence change', 'séquences changent') + ' de numéro (questions, propositions et couleurs suivent)', p.renumerotees, ([i, j]) => `<li>${esc(p.A[i].seq || 'sans numéro')} → ${esc(p.B[j].seq || 'sans numéro')}${p.B[j].nom ? ' · ' + esc(p.B[j].nom) : ''}</li>`)}
+        ${repli('impChange', pl(change.length, 'case change', 'cases changent') + ' de texte', change, x => `<li>Séq. ${esc(p.B[x.j].seq)} · ${colDe(x)} : <span class="jdiff">${x.avant ? `<del>${esc(court(x.avant))}</del> ` : ''}<ins>${esc(court(x.apres))}</ins></span></li>`)}</section>` : ''}
+      ${T.neuves.length ? `<p class="ecartbox" role="note"><b>${T.neuves.length > 1 ? 'Colonnes créées' : 'Colonne créée'} à la fin du dépouillement :</b> ${T.neuves.map(d => esc(d.nom)).join(', ')}</p>` : ''}
+      ${T.absentes.length ? `<p class="ecartbox" id="impAbsentes" role="note"><b>Colonnes du dépouillement absentes du tableau :</b> ${T.absentes.map(esc).join(', ')}. Leurs textes restent, chacun avec sa séquence.</p>` : ''}
+      ${T.nonReprises.length ? `<p class="ecartbox" id="impNonRep" role="note"><b>Colonnes du tableau non reprises :</b> ${T.nonReprises.map(esc).join(', ')}</p>` : ''}
+      ${notes.length ? `<ul class="xlign">${notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+      <div class="impgrid"><label class="pl"><span class="label">Version du dépouillement</span><input id="impVersion" value="${esc(IMP.version || '')}" placeholder="3.1" autocomplete="off" maxlength="20" aria-describedby="impVersionAide"${dis}><span class="hint" id="impVersionAide">Affichée en haut de l’app. Vide, elle sera à préciser (« V? »).</span></label></div>`
+      + bas(`<button class="btn primary" type="button" data-act="webImpRemplacer" id="impRemplacer"${dis}>${IMP.busy ? 'Remplacement… (une minute environ)' : toutBouton()}</button>`);
+  }
+  const impDecaleesHTML = L => (!L.length ? '' : `<div class="ecartbox" id="impDecalees" role="note"><b>${L.length > 1 ? L.length + ' séquences ont changé' : 'Une séquence a changé'} de numéro dans ce tableau</b> (${esc(L.slice(0, 6).join(', '))}${L.length > 6 ? '…' : ''}). Comparer case par case mettrait leurs textes sur d’autres séquences : choisis plutôt « Remplacer tout le dépouillement ».</div>`);
   function impApercuHTML(dis) {
+    if (IMP.mode === 'tout') return impToutHTML(dis);
     const a = IMP.apercu, C = a.changements;
     const nCel = C.filter(c => c.type === 'cellule' && !c.neuve).length, nAj = C.filter(c => c.type === 'ajout').length, go = impBouton();
     const L = C.map((c, i) => [c, i]).filter(([c]) => !c.neuve);   // les textes d'une colonne à créer sont regroupés sous son titre
@@ -2877,13 +3178,15 @@
     const lig = (c, i) => c.type === 'cellule'
       ? `<div class="impli" data-impi="${i}"><b>Séq. ${esc(c.seq)} · ${esc(c.colonne)}</b><span class="pcols"><span><span class="label">Dans le dépouillement</span>${bloc(c.avant)}</span><span><span class="label">Dans le tableau</span>${bloc(c.texte, 'new')}</span></span><span class="impchs">${radio(i, 'garder', 'Garder l’actuel')}${radio(i, 'remplacer', 'Remplacer')}</span></div>`
       : `<div class="impli" data-impi="${i}"><b>Séq. ${esc(c.seq)} · nouvelle séquence</b> <span class="hint">${esc(c.place)}</span>${bloc(Object.keys(c.valeurs).map(k => k + ' : ' + c.valeurs[k]).join('\n'), 'new')}<span class="impchs">${radio(i, 'ajouter', 'Ajouter')}${radio(i, 'ignorer', 'Ignorer')}</span></div>`;
-    return `<div class="impstep" id="impApercuBox"><h3>Aperçu · ${esc(IMP.nom)}</h3>
+    return `<div class="impstep" id="impApercuBox"><h3>Aperçu · ${esc(IMP.nom)}</h3>${impModesHTML(dis)}
+      ${impDecaleesHTML(a.decalees)}
+      ${impNumeros(a.numeros)}
       <p class="hint" style="margin:0">Comparé au dépouillement tel qu’il est maintenant (clé : ${esc(a.seqFichier)} → numéro de séquence${IMP.ep ? ', ép. ' + IMP.ep + ' : 1 = ' + IMP.ep + '01' : ''}) · ${pl(a.liens, 'colonne reprise', 'colonnes reprises')}${IMP.membre ? ' · tableau de ' + esc(IMP.membre) : ''}.</p>
       <ul class="impsum"><li><b>${nCel}</b> case${nCel > 1 ? 's' : ''} différente${nCel > 1 ? 's' : ''} (séquences déjà présentes)</li><li><b>${nAj}</b> séquence${nAj > 1 ? 's' : ''} absente${nAj > 1 ? 's' : ''} du dépouillement</li>
         <li>${a.identiques} case${a.identiques > 1 ? 's' : ''} identique${a.identiques > 1 ? 's' : ''} · ${a.vides} case${a.vides > 1 ? 's' : ''} vide${a.vides > 1 ? 's' : ''} dans le tableau (une case vide n’efface jamais rien)</li></ul>
       ${a.neuves.length ? `<div class="ecartbox" id="impNeuves" role="note"><b>${a.neuves.length > 1 ? 'Colonnes créées' : 'Colonne créée'} à la fin du dépouillement</b>${a.neuves.map(d => { const X = C.filter(c => c.neuve && c.colonne === d.nom); return X.length ? `<details><summary>${esc(d.nom)} : ${pl(d.n, 'texte')}</summary><ul class="xlign">${X.slice(0, 400).map(c => `<li>Séq. ${esc(c.seq)} : ${esc(c.texte)}</li>`).join('')}${X.length > 400 ? `<li>… et ${X.length - 400} autres</li>` : ''}</ul></details>` : `<p>${esc(d.nom)} : ${pl(d.n, 'texte')}</p>`; }).join('')}</div>` : ''}
       ${a.absentes.length ? `<p class="ecartbox" id="impAbsentes" role="note"><b>Colonnes du dépouillement absentes du tableau</b> (rien n’y change) : ${a.absentes.map(esc).join(', ')}</p>` : ''}
-      ${a.nonReprises.length ? `<p class="ecartbox" id="impNonRep" role="note"><b>Colonnes du tableau non reprises</b> : ${a.nonReprises.map(esc).join(', ')}</p>` : ''}
+      ${a.nonReprises.length ? `<p class="ecartbox" id="impNonRep" role="note"><b>Colonnes du tableau non reprises :</b> ${a.nonReprises.map(esc).join(', ')}</p>` : ''}
       ${a.notes.length ? `<ul class="xlign">${a.notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
       ${L.length ? `<div class="row">${nCel ? `<button class="btn small" type="button" data-act="webImpTout" data-v="remplacer"${dis}>Tout remplacer</button><button class="btn small" type="button" data-act="webImpTout" data-v="garder"${dis}>Tout garder</button>` : ''}${nAj ? `<button class="btn small" type="button" data-act="webImpTout" data-v="ajouter"${dis}>Tout ajouter</button><button class="btn small" type="button" data-act="webImpTout" data-v="ignorer"${dis}>Tout ignorer</button>` : ''}</div>
         <div class="xllist" id="impList">${L.slice(0, 400).map(([c, i]) => lig(c, i)).join('')}</div>${L.length > 400 ? `<p class="hint">… et ${L.length - 400} autres (les boutons « Tout… » s’y appliquent aussi).</p>` : ''}`
@@ -2893,8 +3196,14 @@
   }
   function impResultatHTML() {
     const r = IMP.resultat, dis = PROP.impBusy || IMP.busy ? ' disabled' : '', cols = r.colonnes || [];
+    if (r.fait === 'remplace') {
+      const compte = [r.nouvelles ? pl(r.nouvelles, 'nouvelle') : '', r.retirees ? pl(r.retirees, 'retirée') : '', r.renumerotees ? pl(r.renumerotees, 'a changé', 'ont changé') + ' de numéro' : ''].filter(Boolean).join(', ');
+      return `<div class="impstep" id="impRes"><p class="log">Dépouillement remplacé : ${pl(r.lignes, 'séquence')} (${r.avant.toLocaleString('fr-FR')} avant)${compte ? '. ' + compte : ''}. L’état d’avant est gardé dans l’Historique.</p>${impNumerosApres(r)}
+        ${r.conflits && r.conflits.length ? `<div class="ecartbox" role="note">${listeDite(r.conflits)}</div>` : ''}${confImport(r.import, 'webImpForcer')}
+        <div class="row"><a class="btn primary" href="#sequences">Voir le dépouillement</a>${PROP.impConf ? '' : `<button class="btn" type="button" data-act="webImpUndo" data-imp="${esc(r.import)}" id="impUndo"${dis}>${IMP.armed ? 'Confirmer : remettre l’état d’avant' : 'Annuler le remplacement'}</button>`}<button class="btn" type="button" data-act="webImpReset"${dis}>Importer un autre tableau</button></div></div>`;
+    }
     const dont = [r.ajoutees ? pl(r.ajoutees, 'séquence ajoutée', 'séquences ajoutées') : '', cols.length ? pl(cols.length, 'colonne créée', 'colonnes créées') + ' (' + cols.map(c => '« ' + c + ' »').join(', ') + ')' : ''].filter(Boolean).join(' et ');
-    return `<div class="impstep" id="impRes"><p class="log">Import ${esc(r.import || '')} : ${pl(r.ecrits, 'écriture')} dans le dépouillement${dont ? ', dont ' + esc(dont) : ''}. Chaque écriture est notée dans l’Historique.</p>
+    return `<div class="impstep" id="impRes"><p class="log">Import ${esc(r.import || '')} : ${pl(r.ecrits, 'écriture')} dans le dépouillement${dont ? ', dont ' + esc(dont) : ''}. Chaque écriture est notée dans l’Historique.</p>${impNumerosApres(r)}
       ${r.conflits && r.conflits.length ? `<div class="ecartbox" role="note"><b>${r.restees ? 'Pas encore écrit' : 'Non écrit'}</b>${listeDite(r.conflits)}</div>` : ''}
       <div class="row">${r.restees ? `<button class="btn primary" type="button" data-act="webImpReste"${dis}>Importer le reste</button>` : ''}${r.ecrits ? `<button class="btn" type="button" data-act="webImpUndo" data-imp="${esc(r.import)}" id="impUndo"${dis}>${IMP.armed ? 'Confirmer : annuler tout l’import' : 'Annuler cet import'}</button>` : ''}<button class="btn" type="button" data-act="webImpReset"${dis}>Importer un autre tableau</button></div></div>`;
   }
@@ -2909,7 +3218,7 @@
       <div class="row"><button class="btn primary" type="button" data-act="webXlDown" id="xlDown">Télécharger (.xlsx)</button></div></section>`;
     if (!peutImp) return h + '</div>';
     h += `<section class="panel webpanel" id="xlImp"><h2>Importer un tableau</h2>
-      <p class="hint" style="margin:0">Un tableau Excel ou Google Sheets, depuis l’ordinateur ou Drive. ${estAdmin() ? 'Tu relies ses colonnes à celles du dépouillement, tu vois l’aperçu, puis tu choisis ce qui est écrit : rien n’est écrasé sans ton choix, et l’import s’annule en un clic.' : 'Il part tel quel à un administrateur, qui relie les colonnes et choisit ce qui est écrit.'} Un fichier téléchargé ici puis modifié est comparé à la version téléchargée (réimport habituel).</p>
+      <p class="hint" style="margin:0">Un tableau Excel ou Google Sheets, depuis l’ordinateur ou Drive. ${estAdmin() ? 'Tu relies ses colonnes à celles du dépouillement, tu vois l’aperçu, puis tu choisis ce qui est écrit : rien n’est écrasé sans ton choix, et l’import s’annule en un clic.' : 'Il part tel quel à un administrateur, qui relie les colonnes et choisit ce qui est écrit.'} Un fichier téléchargé ici puis modifié est comparé à la version téléchargée${estAdmin() ? ', ou remplace tout le dépouillement si tu le choisis' : ''}.</p>
       ${IMP.etape === 'colonnes' || IMP.etape === 'apercu' ? '' : impSourceHTML(dis)}
       ${IMP.busy && !IMP.grille ? '<p class="hint">Lecture du tableau…</p>' : ''}
       ${IMP.err ? `<p class="log err" id="impErr" style="margin:10px 0 0">${esc(IMP.err)}</p>` : ''}
@@ -2924,9 +3233,10 @@
   document.addEventListener('change', e => {
     const t = e.target;
     if (t.id === 'xlFile' && t.files && t.files[0]) impFichier(t.files[0]);
-    else if (t.id === 'impOnglet') { if (IMP.wb) { impChoisirOnglet(t.value); rerenderXl(); } else impDrive(t.value); }
-    else if (t.id === 'impTitres') { IMP.titres = +t.value; impPreremplir(); rerenderXl(); }
-    else if (t.id === 'impEp') { IMP.ep = +t.value || 0; IMP.apercu = null; rerenderXl(); }
+    // un menu qui vient de changer garde le curseur, mais il est refermé : l'écran suit tout de suite
+    else if (t.id === 'impOnglet') { if (IMP.wb) { impChoisirOnglet(t.value); dessinerXl(); } else { t.blur(); impDrive(t.value); } }
+    else if (t.id === 'impTitres') { IMP.titres = +t.value; impPreremplir(); dessinerXl(); }
+    else if (t.id === 'impEp') { IMP.ep = +t.value || 0; IMP.apercu = null; dessinerXl(); }
     else if (t.id === 'impMembre') { IMP.membre = t.value.trim(); impPreremplir(); rerenderXl(); }
     else if (t.dataset && t.dataset.impcol != null) {
       const i = +t.dataset.impcol, o = t.selectedOptions[0], col = titresFichier().find(x => x.i === i);
@@ -2934,25 +3244,45 @@
       const dit = t.parentElement.querySelector('.impori'); if (dit && col) dit.textContent = impOrigine(col);
     }
     else if (t.dataset && t.dataset.impch != null) { IMP.choix[+t.dataset.impch] = t.value; majImpGo(); }
+    else if (t.name === 'impmode') { if (t.value) impTout(); else impApercu(); }
+    else if (IMP.tout && t.dataset && t.dataset.impgarde != null) { IMP.choixTout.garder[t.dataset.impgarde] = t.checked; majTout(); }
+    else if (IMP.tout && t.dataset && t.dataset.impmain != null) { IMP.choixTout.tableau[t.dataset.impmain] = !!t.value; majTout(); }
+    else if (t.id === 'impAbsents' || t.id === 'impVides') { IMP.choixTout[t.id === 'impVides' ? 'vides' : 'absents'] = t.checked; majTout(); }
   });
+  // un choix a changé : la confirmation demandée avant ne vaut plus
+  function majTout() {
+    IMP.armed = false;
+    const n = document.getElementById('impCompte'), b = document.getElementById('impRemplacer'); if (n) n.innerHTML = toutResume(); if (b) b.textContent = toutBouton();
+  }
   document.addEventListener('input', e => { if (e.target.id === 'impLien') IMP.lien = e.target.value; else if (e.target.id === 'impVersion') IMP.version = e.target.value; });
   function majImpGo() {
     const b = document.getElementById('impGo'); if (!b || !IMP.apercu) return;
     const go = impBouton(); b.textContent = go.texte; b.disabled = go.vide;
   }
   document.addEventListener('click', e => {
-    const b = e.target.closest('[data-act^="webImp"],[data-act="webPTableau"],[data-act="webJImport"]'); if (!b) return;
+    const b = e.target.closest('[data-act^="webImp"],[data-act="webPTableau"],[data-act^="webJImp"]'); if (!b) return;
     const a = b.dataset.act;
     if (a === 'webImpDrive') impDrive();
     else if (a === 'webImpReset') { impReset(); rerenderXl(); }
-    else if (a === 'webImpApercu') impApercu();
-    else if (a === 'webImpRetour') { IMP.etape = 'colonnes'; IMP.apercu = null; rerenderXl(); }
+    else if (a === 'webImpApercu') { if (IMP.mode === 'tout') impTout(); else impApercu(); impMontrer(); }
+    else if (a === 'webImpRetour') { Object.assign(IMP, { etape: 'colonnes', apercu: null, tout: null, armed: false, err: '' }); rerenderXl(); }
+    else if (a === 'webImpRelance') impTout();
+    else if (a === 'webImpTelecharge') { XL.analyse = null; IMP.etape = 'colonnes'; impTout(); impMontrer(); }
+    else if (a === 'webImpRemplacer') impRemplacer();
+    else if (a === 'webImpTous' && IMP.tout) {
+      const p = IMP.tout.plan, oui = !!b.dataset.v; IMP.armed = false;
+      if (b.dataset.quoi === 'garder') p.retirees.forEach(x => { IMP.choixTout.garder[p.A[x.i].cle] = oui; });
+      else p.cases.filter(x => x.genre === 'main').forEach(x => { IMP.choixTout.tableau[cleCase(x)] = oui; });
+      rerenderXl();
+    }
     else if (a === 'webImpGo') impImporter();
     else if (a === 'webImpReste') impReste();
     else if (a === 'webImpEnvoyer') impEnvoyer();
     else if (a === 'webImpTout' && IMP.apercu) { IMP.apercu.changements.forEach((c, i) => { if (!c.neuve && (c.type === 'cellule') === (b.dataset.v === 'remplacer' || b.dataset.v === 'garder')) IMP.choix[i] = b.dataset.v; }); rerenderXl(); }
-    else if (a === 'webImpUndo') { if (!IMP.armed) { IMP.armed = true; rerenderXl(); return; } annulerImport(b.dataset.imp, 'imp'); }
+    else if (a === 'webImpForcer') annulerImport(b.dataset.imp, 'imp', true);
+    else if (a === 'webImpUndo') { if (!IMP.armed && !IMP.interrompu) { IMP.armed = true; rerenderXl(); return; } annulerImport(b.dataset.imp, 'imp'); }
     else if (a === 'webPTableau') preparerTableau(b.dataset.id);
+    else if (a === 'webJImpForcer') annulerImport(b.dataset.imp, 'journal', true);
     else if (a === 'webJImport') { const id = b.dataset.imp; if (PROP.impArmed !== id) { PROP.impArmed = id; rerenderSeq(); return; } annulerImport(id, 'journal'); }
   });
 
@@ -2969,10 +3299,8 @@
     let el = document.getElementById('webHBtns');
     const sb = document.querySelector('header.top .searchbar'); if (!sb) return;
     if (!el) { el = document.createElement('span'); el.id = 'webHBtns'; el.className = 'hbtns'; sb.appendChild(el); }
-    const A = W.app, v = A ? A.view() : '', dv = W.payload && W.payload.drive && W.payload.drive.dossier;
-    const drive = dv ? `<span class="hdrive"><button class="btn drivebtn" type="button" data-act="webDrive" id="driveBtn" aria-expanded="${driveOuvert}" aria-controls="driveMenu" aria-label="Dossiers Drive du projet" title="Dossiers Drive du projet">${DOSSIER}<span class="nosm">Drive ▾</span></button>${driveOuvert ? driveMenuHTML() : ''}</span>` : '';
-    const outils = v === 'sequences' && W.payload ? `<span class="nosm hseq">${W.crayonTab()}${W.excelLien()}</span>` : '';
-    const html = outils + drive;
+    const dv = W.payload && W.payload.drive && W.payload.drive.dossier;
+    const html = dv ? `<span class="hdrive"><button class="btn drivebtn" type="button" data-act="webDrive" id="driveBtn" aria-expanded="${driveOuvert}" aria-controls="driveMenu" aria-label="Dossiers Drive du projet" title="Dossiers Drive du projet">${DOSSIER}<span class="nosm">Drive ▾</span></button>${driveOuvert ? driveMenuHTML() : ''}</span>` : '';
     if (majBarre.html !== html) { const tenu = tenir(el); el.innerHTML = majBarre.html = html; if (tenu) tenu(); }
     document.body.classList.toggle('drive-open', driveOuvert);
     // version 17 : texte d'aide court sur téléphone (il était coupé)
@@ -2998,12 +3326,13 @@
     const a = b.dataset.act;
     if (a === 'webCrayon') { e.preventDefault(); e.stopPropagation(); crayonOuvrir(b.dataset.h); }
     else if (a === 'webCrClose') quitterFenetre();
+    else if (a === 'webCrSeq') { const h = CM.s.hash; quitterFenetre(() => { location.hash = h; }); }
     else if (a === 'webCrEnvoyer') crayonEnvoyer();
     else if (a === 'webEmSave') emailsEnregistrer();
     else if (a === 'webEmCancel') { EM.form = null; rerender(); }
     else if (a === 'webXlDown') telechargerExcel();
     else if (a === 'webXlSend') envoyerExcel();
-    else if (a === 'webXlCancel') { XL.analyse = null; XL.err = ''; rerenderXl(); }
+    else if (a === 'webXlCancel') { XL.analyse = null; XL.err = ''; impReset(); rerenderXl(); }
     else if (a === 'webFicheInt') ouvrirFiche(b.dataset.id);
   }, true);
 
