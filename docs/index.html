@@ -6206,11 +6206,10 @@ a.tdec:hover { color: var(--ink); text-decoration: underline; }
     const prE = params(), centaines = modeEp(prE, dep()) === 'CENTAINES', nbE = Math.max(parseInt(prE.nbEpisodes, 10) || 0, IMP.ep || 0, 2);
     const epHTML = centaines ? `<label class="pl"><span class="label">Numéros du tableau</span><select id="impEp"${dis}><option value="0"${IMP.ep ? '' : ' selected'}>Tels quels (201 = ép. 2…)</option>${Array.from({ length: nbE - 1 }, (_, k) => k + 2).map(e => `<option value="${e}"${IMP.ep === e ? ' selected' : ''}>Ép. ${e} : 1, 2… = ${e}01, ${e}02…</option>`).join('')}</select></label>` : '';
     const rows = T.map(t => {
-      const v = IMP.corr[t.i] || '', absente = !D.some(c => c.cle === t.cle);
+      const v = IMP.corr[t.i] || '', absente = !estTournage(t.cle) && !D.some(c => c.cle === t.cle);
       const ex = F.slice(IMP.titres + 1).map(r => ntx((r || [])[t.i])).find(x => x) || '';
-      const creer = absente && !estTournage(t.cle);
       return `<tr data-icol="${t.i}"><td><b>${esc(t.nom)}</b>${absente ? ' <span class="chip warn" title="Aucune colonne du dépouillement ne porte ce titre">absente du dépouillement</span>' : ''}${ex ? `<br><span class="hint">ex. : ${esc(cellCourte(ex))}</span>` : ''}</td>
-        <td><select data-impcol="${t.i}" aria-label="Colonne du dépouillement pour ${esc(t.nom)}"${dis}><option value=""${v || IMP.creer[t.i] ? '' : ' selected'}>${NON_REPRISE}</option>${creer ? `<option value="" data-creer${IMP.creer[t.i] ? ' selected' : ''}>Créer cette colonne</option>` : ''}${D.map(c => `<option value="${esc(c.nom)}"${c.nom === v ? ' selected' : ''}>${esc(c.nom)}${c.seq ? ' (numéro de séquence)' : ''}</option>`).join('')}</select><span class="hint impori">${esc(impOrigine(t))}</span></td></tr>`;
+        <td><select data-impcol="${t.i}" aria-label="Colonne du dépouillement pour ${esc(t.nom)}"${dis}><option value=""${v || IMP.creer[t.i] ? '' : ' selected'}>${NON_REPRISE}</option>${absente ? `<option value="" data-creer${IMP.creer[t.i] ? ' selected' : ''}>Créer cette colonne</option>` : ''}${D.map(c => `<option value="${esc(c.nom)}"${c.nom === v ? ' selected' : ''}>${esc(c.nom)}${c.seq ? ' (numéro de séquence)' : ''}</option>`).join('')}</select><span class="hint impori">${esc(impOrigine(t))}</span></td></tr>`;
     }).join('');
     h += `<h3 style="margin-top:14px">Colonnes : tableau → dépouillement</h3>
       <p class="hint" style="margin:0 0 6px">Relie chaque colonne du tableau à une colonne du dépouillement, crée-la, ou laisse « ${NON_REPRISE} ». La colonne des numéros va sur « ${esc(seqNom || seqColName())} ». ${IMP.membre && !IMP.telecharge ? 'Ces choix sont gardés pour les prochains tableaux de ' + esc(IMP.membre) + '.' : ''}</p>
