@@ -4,6 +4,18 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Version 22 (24 décembre 2026, script inchangé) : ranger et filtrer par ville de tournage
+
+Demandé par Corentin le 24/12/2026 : ranger les décors par lieu de l'histoire ou par lieu réel. La ville est celle que le PDT écrit pour la séquence (`villesTournage` dans tournage.js), telle quelle : « LYON » et « LYON ? » font deux villes, seules les majuscules ne comptent pas. Sans PDT, ou s'il n'écrit aucune ville, rien ne change à l'écran. Ni `script/Code.gs` ni `src/app/` (v4) ne changent.
+
+- **Décors, trois vues** : « Par lieu scénario » (la colonne LIEU ; c'est l'ancienne « Par lieu »), « Par lieu tournage » et « Par épisode ». La vue choisie est gardée sur l'appareil ; « précédent » et « suivant » d'une fiche décor suivent son ordre.
+- **« Par lieu tournage »** : un décor tourné dans deux villes est dans les deux, avec les séquences de chacune ; celles dont le PDT n'écrit pas la ville sont à la fin, sous « Ville non renseignée ». Chaque ligne rappelle le lieu du scénario. Un numéro à vérifier (version 19) garde son « ? » : sa ville est peut-être celle d'une autre séquence.
+- **Dépouillement** : menu « Ville de tournage » entre le lieu et le décor. Il ne propose que les villes de la région et du lieu choisis, et limite à son tour le menu des décors. La ville choisie reste écrite dans un épisode qui n'y tourne pas.
+- **Corrigé en chemin** : au téléphone, la feuille « Filtres » du tableau continuait dans une deuxième colonne hors de l'écran, avec son bouton « Voir les séquences » ; elle défile maintenant sur une seule. Un nombre de « Par épisode » menait à une liste vide si le tableau était filtré sur un autre lieu.
+- Code : `src/web/decors.js` (nouveau) remplace `viewDecors` et `decorOrder` de la v4, plus simple à relire que les remplacements qui s'y étaient accumulés dans `build_web.py`. Test ajouté : scénario `villes_tournage` de `tests/test_banc.py`.
+
+Geste : fusionner la PR. Pas de script à republier.
+
 ## Version 21 (24 décembre 2026, script inchangé) : connexion et demande d'accès en trois écrans
 
 Demandé par Corentin le 24/12/2026 : la page où une personne sans accès le demande prêtait à confusion. Le bouton de connexion, un message rouge et la demande s'y affichaient ensemble, même une fois la demande partie. Maquette validée par lui le même jour. Ni `script/Code.gs` ni `src/app/` (v4) ne changent.
@@ -228,6 +240,7 @@ docs/index.html  ──jeton──▶    script/Code.gs (Apps Script attaché au
 | `src/web/tournage.js`, `tournage.css`, `ecrans.js` | Onglet Tournage (dates, FDS, PDT) et écrans de la v4 refaits pour l'app web (version 18). Placés par `build_web.py` dans le même script que `src/app/js`. |
 | `src/web/fiche.js`, `fiche.css` | Fiche décor en cartes repliables (version 19). Placée comme `tournage.js`. |
 | `src/web/decales.js`, `decales.css` | Numéros décalés : comparaison avec le scénario ou le PDT, « numéro à vérifier », écran des nouveaux numéros (version 19). Placé comme `tournage.js`. |
+| `src/web/decors.js` | Onglet Décors : par lieu scénario, par lieu tournage, par épisode (version 22). Placé comme `tournage.js`. |
 | `script/Code.gs` | Script Apps Script du Sheet (jalon 3 ; actions du jalon 3 : voir plus haut). Actions : `moi`, `projet`, `scenarioPdf`, `scenarioLu`, `enregistrerLecture` (administrateur), `lignes` (jalon 0), `personnes`, `ajouterPersonne`, `modifierPersonne`, `retirerPersonne` (administrateur, jalon 2). Jalon 3 : écrit dans DEPOUILLEMENT seulement ce qu'un administrateur valide (et les réponses aux QUESTIONS), plus SOUMISSIONS, JOURNAL, UTILISATEURS, CACHE et VERSIONS. |
 
 **Le Sheet (modèle).** Onglets : `DEPOUILLEMENT` (ligne d'en-tête parmi les 10 premières, colonnes libres comme dans Numbers), `PARAMETRES` (A = nom, B = valeur : `TITRE`, `EPISODES` = CENTAINES / FILM / COLONNE, `NOMBRE D'EPISODES`, `FILIGRANE`, `DOSSIER SCENARIOS`, `DOSSIER FDS`, `DOSSIER PDT`, `VERSION DEPOUILLEMENT` ; toute autre ligne = information du projet affichée dans Projet), `UTILISATEURS` (A e-mail, B rôle, C nom, D note ; modifiable depuis l'écran Personnes), `DECORS` (LIEU, DECOR, ADRESSE, CONTACT, ACCES, PARKING, HORAIRES, NOTES, MODIFIE LE, PAR ; lu par la fiche décor, modifiable depuis l'app au jalon 4), `REMARQUES`, `SOUMISSIONS`, `JOURNAL` (en-têtes seulement, jalons 3 et 4), `PDT` (plan de travail appliqué, écrit par l'app, version 18), `LISEZ-MOI`. Dossiers Drive : `SCENARIOS` à côté du Sheet (un PDF par épisode), `CACHE` créé par le script à côté de `SCENARIOS`.
@@ -409,6 +422,8 @@ Onglet Décors, trois présentations (mémorisées dans localStorage `decMode`) 
 **Version 20** : `run_tests.py` lance aussi `node tests/test_couleurs.js` : lecture des couleurs dans des classeurs fabriqués (façon Numbers, Excel et autres logiciels), reprise des couleurs seules ou avec un remplacement, refus, annulation, Google coupé à chaque moment. Les mêmes gestes à l'écran dans `test_banc.py` (`couleurs`, `couleurs_import`, `couleurs_ailleurs`).
 
 **Version 21** : le scénario `demande_acces` de `test_banc.py` suit une personne sans accès jusqu'à son entrée dans l'app, avec le vrai script : les trois écrans, chaque cas particulier, le téléphone.
+
+**Version 22** : le scénario `villes_tournage` de `test_banc.py`, avec un PDT inventé (ville en majuscules ou non, incertaine, absente ; décor et séquence tournés dans deux villes) : les trois vues de Décors, le filtre du tableau, les téléphones de 390 et 320 px.
 
 **Anciens scripts.** Les scripts de `tests/` sont ceux utilisés pendant le développement (Node + Playwright avec Chromium, plus `npm i xlsx@0.18.5 pdfjs-dist@3.11.174`). `t9-fds.js` simule le script Google (google.script.run) et teste FDS, fiches décors et conflits avec la FDS J18 (non incluse). Ils attendent un dépouillement réel en `../work/orig.numbers` (non inclus, données de production) et le faux scénario `tests/faux-scenario.pdf` (contenu inventé, généré par `tests/fakepdf.py`). Les chemins sont à adapter. Safari et Google Apps Script n'ont pas été testés automatiquement : ils ont été validés à la main le 3 novembre 2026.
 

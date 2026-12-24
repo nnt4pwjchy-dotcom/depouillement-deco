@@ -588,3 +588,17 @@ table.dep td.first { min-width: 92px; }
 .pdiff b { padding: 2px 8px; border-radius: var(--r); background: #E8F3EA; color: #133A1B; font-weight: 600; }
 .pcard .linkbtn { min-height: 44px; padding: 0 10px; }
 @media (max-width: 760px) { .pcard .row { gap: 6px; } .pcard .row .btn { padding-inline: 10px; } .pcard .linkbtn { padding: 0 2px; } }
+
+/* ---------- version 22 : villes de tournage ---------- */
+@media (max-width: 760px) {
+  /* Décors : trois vues se partagent la largeur, un nom trop long passe sur deux lignes */
+  .dvues { display: flex; }
+  .dvues button { flex: 1 1 auto; padding-inline: 8px; line-height: 1.15; white-space: normal; }
+  /* une feuille « Filtres » plus haute que l'écran défile, au lieu de continuer dans une deuxième colonne hors de l'écran */
+  .fsheet.open { flex-wrap: nowrap; }
+}
+/* tableau (ordinateur) : les filtres se serrent pour tenir sur une ligne dès 1 000 px, sinon la page défile derrière le tableau */
+@media (min-width: 1000px) {
+  .vtfixe ~ .filters { flex-wrap: nowrap; }
+  .vtfixe ~ .filters .sel { min-width: 0; }
+}

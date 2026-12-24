@@ -678,6 +678,8 @@ async def main():
             t = re.sub(r'(?m)^\s*Affichage : \w+\s*$', '', re.sub(r'Filtres(Affichage : \w+)?', '', t)).replace('Écrans et animations', '')
             # version 19 (écarts voulus) : plus de vue « Décors et sous-décors » ni de « Tout déplier »
             t = re.sub(r'Décors et sous-décors(?=Par épisode)|Tout déplier', '', t)
+            # version 22 (écart voulu) : « Par lieu » s'appelle « Par lieu scénario »
+            t = t.replace('Par lieu scénario', 'Par lieu')
             return '\n'.join(l.strip() for l in t.split('\n') if l.strip() and 'Tous les lieux' not in l)
         for k in list(web):
             if k != 'sub': web[k] = ret4(web[k])
@@ -1698,7 +1700,7 @@ async def main():
         same = await pg.evaluate("(() => { const a = document.getElementById('decRegSel'), b = document.getElementById('decLieuSel'); if (!a || !b) return null; const t = e => Math.round(e.getBoundingClientRect().top); return Math.abs(t(a) - t(b)) < 12; })()")
         check('retours 4 · Décors : régions et lieux en listes déroulantes, sur la même ligne', same is True, same)
         vues = await pg.locator('[data-act=decMode]').all_inner_texts(); await pg.locator('.drow2 summary').first.click()
-        check('v19 · Décors : « Par lieu » et « Par épisode » seulement, chaque décor se déplie un par un', [v.lower() for v in vues] == ['par lieu', 'par épisode'] and await pg.locator('.drow2[open]').count() == 1 and 'tout déplier' not in (await pg.inner_text('#main')).lower(), vues)
+        check('Décors sans PDT : « Par lieu scénario » et « Par épisode », chaque décor se déplie un par un', [v.lower() for v in vues] == ['par lieu scénario', 'par épisode'] and await pg.locator('.drow2[open]').count() == 1 and 'tout déplier' not in (await pg.inner_text('#main')).lower(), vues)
         check('retours 4 · Décors : légende en bas de la page', await pg.evaluate("(() => { const m = document.getElementById('main'); const l = m.querySelector('.dlegend'); return !!l && !l.nextElementSibling; })()"))
         # une colonne RÉGION vide compte comme absente
         dep = S.tabs['DEPOUILLEMENT']; ir = dep[0].index('REGION'); sauve = [r[ir] for r in dep]

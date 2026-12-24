@@ -210,6 +210,44 @@ function tourGroups() {
   return Object.values(map).sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0));
 }
 
+// ---------- villes de tournage (version 22) : vue « Par lieu tournage » de Décors, filtre du tableau ----------
+// Celles que le PDT écrit pour une séquence, et rien d'autre. « Grenoble » et « GRENOBLE » n'en font qu'une, au nom écrit le premier.
+const clesVille = s => sansDoublon(infoTour(s).villes.map(normKey).filter(Boolean));
+const villesConnues = () => S.all.some(s => clesVille(s).length);
+/**
+ * @returns {Array<{key, name, seqs, n}>} une entrée par ville, celle qui a le plus de séquences d'abord. Une séquence tournée dans deux villes est
+ *   dans les deux ; à la fin, celles dont le PDT n'écrit pas la ville (key '').
+ */
+function villesTournage(list) {
+  const map = {}, ranger = (key, name, s) => (map[key] || (map[key] = { key, name, seqs: [] })).seqs.push(s);
+  for (const s of list) {
+    const K = clesVille(s); if (!K.length) ranger('', 'Ville non renseignée', s);
+    K.forEach(k => ranger(k, infoTour(s).villes.find(v => normKey(v) === k).trim(), s));
+  }
+  return Object.values(map).map(v => Object.assign(v, { n: v.seqs.length })).sort((a, b) => (a.key ? 0 : 1) - (b.key ? 0 : 1) || b.n - a.n || a.name.localeCompare(b.name, 'fr'));
+}
+
+// Filtre « Ville de tournage » du tableau. S.villeTour : une clé, « _none » pour les séquences sans ville ; il tombe si le nouveau PDT n'a plus
+// cette ville. Comme les autres menus, il ne propose que ce qui reste après la région et le lieu, et le menu des décors se limite à la ville choisie.
+const dansVille = (s, choix) => { const K = clesVille(s); return choix === '_none' ? !K.length : K.includes(choix); };
+const decorsDeVille = L => L.filter(d => d.name !== '(sans décor)' && (!S.villeTour || d.seqs.some(s => dansVille(s, S.villeTour))));
+/** La ville choisie ({key, name}), ou null. */
+function villeTourChoisie() {
+  const v = (S.villeTour && villesConnues() && villesTournage(S.all).find(x => lieuVal(x) === S.villeTour)) || null;
+  if (!v) S.villeTour = '';
+  return v;
+}
+function menuVilleTour(rows, choisie) {
+  if (!choisie && villesTournage(S.seqs).length < 2) return '';   // pas de PDT, ou une seule ville : rien à trier
+  const V = villesTournage(rows); if (choisie && !V.some(v => v.key === choisie.key)) V.push({ key: choisie.key, name: choisie.name, n: 0 });
+  return `<label class="fl"><span class="smonly">Ville de tournage</span><select class="sel" id="fVilleTour" aria-label="Filtrer par ville de tournage">${optionsLieu('Toutes les villes de tournage', V, lieuVal, S.villeTour)}</select></label>`;
+}
+function choisirVilleTour(v) {
+  S.villeTour = v;
+  if (v && S.decorFilter && !S.all.some(s => s.dk === S.decorFilter && dansVille(s, v))) { S.decorFilter = ''; S.subFilter = null; }   // ce décor n'y est pas tourné
+  render();
+}
+
 // ---------- page séquence et page décor ----------
 // « lun. 18 janv. » finit déjà par un point : la phrase n'en a pas deux
 const finPhrase = t => t.replace(/\.?$/, '.');

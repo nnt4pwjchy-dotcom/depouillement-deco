@@ -78,32 +78,15 @@ rep("<p>Tape un numéro de séquence (Entrée pour l’ouvrir directement), un d
 # une colonne RÉGION ou LIEU entièrement vide compte comme absente (filtres et regroupements disparaissent)
 rep("const hasRegion = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.region);", "const hasRegion = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.region) && (S.all || []).some(s => s.region);")
 rep("const hasVille = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.ville);", "const hasVille = () => !!(S.snap && S.snap.dep && S.snap.dep.roles && S.snap.dep.roles.ville) && (S.all || []).some(s => s.ville);")
-# Décors : région en menu déroulant à côté de « Tous les lieux », légende en bas de page
-rep("      ${lieuMenu ? `<select class=\"sel nosm\" id=\"decLieuSel\" aria-label=\"Filtrer par lieu\"><option value=\"\">Tous les lieux</option>${vs.map(v => `<option value=\"${esc(lieuVal(v))}\" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}</div>",
-    "      ${rs.length > 1 ? `<select class=\"sel nosm\" id=\"decRegSel\" aria-label=\"Filtrer par région\"><option value=\"\">Toutes les régions</option>${rs.map(g => `<option value=\"${esc(regionVal(g))}\" ${S.decRegion === regionVal(g) ? 'selected' : ''}>${esc(g.name)} · ${g.n} séq.</option>`).join('')}</select>` : ''}${hasVille() && vs.length > 1 ? `<select class=\"sel nosm\" id=\"decLieuSel\" aria-label=\"Filtrer par lieu\"><option value=\"\">Tous les lieux</option>${vs.map(v => `<option value=\"${esc(lieuVal(v))}\" ${S.decLieu === lieuVal(v) ? 'selected' : ''}>${esc(v.name)} · ${v.n} séq.</option>`).join('')}</select>` : ''}</div>")
-rep("    ${rs.length > 1 ? `<div class=\"vjump rjump\" role=\"group\"", "    ${rs.length > 1 ? `<div class=\"vjump rjump smonly\" role=\"group\"")
-rep("    ${hasVille() && vs.length > 1 && !lieuMenu ? `<div class=\"vjump\" role=\"group\"", "    ${hasVille() && vs.length > 1 && !lieuMenu ? `<div class=\"vjump smonly\" role=\"group\"")
-rep("    ${mode !== 'ep' ? decLegend(mode) : ''}`;", "`;\n  S.decLeg = mode !== 'ep' ? decLegend(mode) : '';")
-rep("function viewDecors() {", "function viewDecors() { S.decLeg = ''; const h = viewDecors0(); return h + (S.decLeg || ''); }\nfunction viewDecors0() {")
 rep("    if (e.target.id === 'decLieuSel' || e.target.id === 'decLieuSel2') { S.decLieu = e.target.value; render(); }", "    if (e.target.id === 'decRegSel') { S.decRegion = e.target.value; S.decLieu = ''; render(); }\n    if (e.target.id === 'decLieuSel' || e.target.id === 'decLieuSel2') { S.decLieu = e.target.value; render(); }")
 # Chiffres : plan de tournage replié (jour même ou prochain jour ouvert ; jours passés et à venir repliés)
 rep("      <div class=\"plan\">${tgs.map(g => `<div class=\"pday\">", "      ${window.__web.planJours(tgs, g => `<div class=\"pday\">")
 rep("<span class=\"seqs\">${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`).join('')}</div>", "<span class=\"seqs\">${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`)}")
 
-# version 19 : Décors garde deux vues, « Par lieu » et « Par épisode ». « Décors et sous-décors » disait la même chose que « Par lieu », et
-# « Tout déplier » est retiré : chaque décor se déplie un par un. Une seule vue possible (projet sans épisode) : pas de bouton.
-rep("['liste', 'Décors et sous-décors'], ", "")
-rep("  // téléphone : pas de tableau « Décors et sous-décors » (illisible en 390 px)\n", "")
-rep("  if (mob && mode === 'liste') mode = 'ville';\n", "")
-rep("  if (mode === 'liste') return head + decorTable();\n", "")
+# version 19 : « Décors et sous-décors » disait la même chose que « Par lieu », et « Tout déplier » est retiré : chaque décor se déplie un par un.
 i = src.index("// toutes les villes, décors et sous-décors dans un seul tableau\n"); src = src[:i] + src[src.index("// décors et sous-décors (lignes) x épisodes (colonnes)", i):]
-rep("<div class=\"seg\" role=\"group\" aria-label=\"Présentation\">${modes.map(([v, l]) => `<button data-act=\"decMode\" data-val=\"${v}\" aria-pressed=\"${mode === v}\"${v === 'liste' ? ' class=\"nosm\"' : ''}>${l}</button>`).join('')}</div>",
-    "${modes.length > 1 ? `<div class=\"seg\" role=\"group\" aria-label=\"Présentation\">${modes.map(([v, l]) => `<button data-act=\"decMode\" data-val=\"${v}\" aria-pressed=\"${mode === v}\">${l}</button>`).join('')}</div>` : ''}")
 rep("${mode === 'liste'\n    ? fx.map(([k, l]) => `<span><a class=\"seqlink ${k}\" tabindex=\"-1\">12</a>${l}</span>`).join('') + '<span>numéro de séquence, couleur de l’effet</span>'\n    : fx.map(", "${fx.map(")
 rep("<details class=\"drow2\"${S.openAll ? ' open' : ''}>", "<details class=\"drow2\">")
-rep("  if (mode === 'ville' && hasVille()) S.openAll = !!S.openAll;\n", "")
-i = src.index("  const tools = mode === 'ville' && hasVille() ?"); src = src[:i] + src[src.index("\n", i) + 1:]
-rep("  return head + tools + scope.map(", "  return head + scope.map(")
 rep("    else if (act === 'openAll') { S.openAll = !!b.dataset.val; render(); }\n", "")
 
 # ---------- version 14 ----------
@@ -184,16 +167,16 @@ rep_bloc("// ---------- Plus (téléphone) :", '// ---------- import (propriéta
 rep("  else if (S.view === 'plus') m.innerHTML = viewPlus();\n", "")
 
 # ---------- version 18 : onglet Tournage, versions en haut, lisibilité et accessibilité ----------
-# Les fonctions entières qui changent sont dans src/web/ecrans.js, tournage.js, fiche.js et decales.js, placés dans le script de l'app ;
+# Les fonctions entières qui changent sont dans src/web/ecrans.js, tournage.js, decales.js, decors.js et fiche.js, placés dans le script de l'app ;
 # les originales sont retirées ici. Le reste : remplacements exacts, comme plus haut.
 rep_bloc("function renderHeader() {", "function render() {", "")
-rep_bloc("// besoins déco d'un décor :", "// décors dans l'ordre de la liste", "")
-rep_bloc("function viewDecor() {", "// ---------- feuilles de service ----------", "")
+rep_bloc("function viewDecors() {", "// légende des petits repères de la liste", "")
+rep_bloc("// besoins déco d'un décor :", "// ---------- feuilles de service ----------", "")
 rep_bloc("async function compareVersion(id) {", "// ---------- import (propriétaire) ----------", "")
 rep_bloc("function tourGroups() {", "function depCols()", "")
 rep_bloc("async function loadFDS() {", "function seqChip(it) {", "")
 rep_bloc("function viewFDS() {", "function isDecoDept(name)", "")
-rep("// ---------- import (propriétaire) ----------", ''.join(open(root / 'src' / 'web' / f, encoding='utf-8').read() + '\n' for f in ['ecrans.js', 'tournage.js', 'decales.js', 'fiche.js']) + '// ---------- import (propriétaire) ----------')
+rep("// ---------- import (propriétaire) ----------", ''.join(open(root / 'src' / 'web' / f, encoding='utf-8').read() + '\n' for f in ['ecrans.js', 'tournage.js', 'decales.js', 'decors.js', 'fiche.js']) + '// ---------- import (propriétaire) ----------')
 
 # menu : l'onglet FDS devient Tournage (par jour, par décor, FDS) ; « Tournage » reste l'onglet actif sur ses autres écrans
 rep('<a href="#fds" data-v="fds" id="tabFds" aria-label="Feuilles de service" hidden>', '<a href="#tournage" data-v="tournage" aria-label="Tournage">')
@@ -287,6 +270,25 @@ rep("INT/EXT et JOUR/NUIT du dépouillement concordent avec le scénario.</p>'}<
 # sa vue et ses cartes ouvertes (fiche.js : ficheArrivee)
 rep("  if (slug !== S.decorSlug) { S.needSub = ''; S.ficheTab = 'seq'; }\n  S.decorSlug = slug;\n", "  ficheArrivee(slug);\n")
 rep("  if (S.view !== 'sequences' || !S.flashId) window.scrollTo(0, 0);", "  if (!window.__web.reprendre()) window.scrollTo(0, 0);")
+
+# version 22 : la ville de tournage (celle du PDT, tournage.js) range les décors dans une troisième vue de Décors (decors.js) et filtre le tableau.
+# Dans cette vue, une ligne dit aussi le lieu du scénario, et un numéro dont la ville est peut-être celle d'une autre séquence porte « ? ».
+rep("      <span class=\"dm\">${nsub ?", "      <span class=\"dm\">${d.villeTour !== undefined && d.ville ? `<span>Lieu : ${esc(d.ville)}</span>` : ''}${nsub ?")
+rep("function subBlock(d) {\n", "function subBlock(d) {\n  const lien = s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}${villeDouteuse(s, d.villeTour) ? doute(s) : ''}</a>`;\n")
+rep("  if (!named.length) return `<div class=\"seqs\">${d.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</div>`;", "  if (!named.length) return `<div class=\"seqs\">${d.seqs.map(lien).join('')}</div>`;")
+rep("<b class=\"num\">${x.seqs.length}</b><span class=\"seqs\">${x.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`", "<b class=\"num\">${x.seqs.length}</b><span class=\"seqs\">${x.seqs.map(lien).join('')}</span></div>`")
+rep("  if (S.villeFilter) rows = rows.filter(s => lieuMatch(s.vk, S.villeFilter));\n", "  if (S.villeFilter) rows = rows.filter(s => lieuMatch(s.vk, S.villeFilter));\n  const villeTour = villeTourChoisie(), menuVille = menuVilleTour(rows, villeTour); if (villeTour) rows = rows.filter(s => dansVille(s, S.villeTour));\n")
+rep("  if (S.decorFilter) { const d0 =", "  if (villeTour) af.push('Ville de tournage : ' + (villeTour.key ? villeTour.name : 'non renseignée'));\n  if (S.decorFilter) { const d0 =")
+rep("      <label class=\"fl\"><span class=\"smonly\">Décor</span>", "      ${menuVille}\n      <label class=\"fl\"><span class=\"smonly\">Décor</span>")
+rep("vsAll.filter(v => lieuMatch(v.key, S.villeFilter)).map(v => `<optgroup label=\"${esc(v.name)}\">${v.decors.filter(d => d.name !== '(sans décor)').map(", "vsAll.filter(v => lieuMatch(v.key, S.villeFilter) && decorsDeVille(v.decors).length).map(v => `<optgroup label=\"${esc(v.name)}\">${decorsDeVille(v.decors).map(")
+rep(" : decorStats().filter(d => d.name !== '(sans décor)').sort(", " : decorsDeVille(decorStats()).sort(")
+rep("    if (e.target.id === 'fEff') {", "    if (e.target.id === 'fVilleTour') choisirVilleTour(e.target.value);\n    if (e.target.id === 'decVilleSel' || e.target.id === 'decVilleSel2') { S.decVille = e.target.value; render(); }\n    if (e.target.id === 'fEff') {")
+rep("else if (act === 'goRegion') { e.preventDefault();", "else if (act === 'goRegion') { e.preventDefault(); if (vueDecors() === 'tour') S.decMode = 'ville';")   # une région de Chiffres : celles du scénario
+rep("else if (act === 'clearDec') {", "else if (act === 'clearDec') { S.decVille = '';")
+# un lien vers des séquences précises (tableau « Par épisode », « sans date » de Chiffres, décor) les montre toutes : plus de filtre de lieu ni de ville
+rep("else if (act === 'clearFilters') { S.ecrOn = false;", "else if (act === 'clearFilters') { S.ecrOn = false; S.villeTour = '';")
+for a in ["else if (act === 'mcell') { S.ecrOn = false;", "else if (act === 'tourNone') { e.preventDefault(); S.ecrOn = false;"]: rep(a, a + " S.regionFilter = S.villeFilter = S.villeTour = '';")
+rep("else if (act === 'decor') { S.ecrOn = false;", "else if (act === 'decor') { S.ecrOn = false; S.villeTour = '';")
 
 # tailles de texte : la règle « 12 px » du téléphone laisse la place à celles de web.css (12,5 px au moins, aides à 13,5)
 rep('''  /* texte : 12 px minimum */
