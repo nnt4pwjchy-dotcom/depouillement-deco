@@ -568,7 +568,7 @@ NORM = [(r'Calculés sur (la version (publiée|enregistrée)|le Sheet|le dépoui
 async def view_text(pg, base, h):
     await pg.goto(base + '#' + h); await pg.wait_for_timeout(250)
     t = await pg.evaluate("""() => { const m = document.querySelector('#main').cloneNode(true);
-      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone,.qblock,.tabpen,#xlLien,.xlbtn,.needqcol,.sr,h2.fsep').forEach(x => x.remove()); return m.innerText; }""")
+      m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone,.qblock,.tabpen,#xlLien,.xlbtn,.needqcol,.ecbtn,.sr,h2.fsep').forEach(x => x.remove()); return m.innerText; }""")
     for a, b in NORM: t = re.sub(a, b, t)
     return t.strip()
 
@@ -739,8 +739,8 @@ async def main():
         # fiche décor : onglet DECORS
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250)
         await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
-        t = await pg.inner_text('#main')
-        check('fiche décor GARAGE : adresse lue dans l’onglet DECORS', '1 rue Inventée, 69000 Lyon' in t and 'Porte latérale' in t)
+        t = await pg.inner_text('#fc-lieu'); await pg.click('#fc-lieu > summary')
+        check('fiche décor GARAGE : adresse lue dans l’onglet DECORS, visible carte fermée ; l’accès, carte ouverte', '1 rue Inventée, 69000 Lyon' in t and 'Porte latérale' not in t and 'Porte latérale' in await pg.inner_text('#fc-lieu'), t)
         # Projet
         await pg.goto(base + '#projet'); await pg.wait_for_timeout(300)
         check('v17 · Projet : réglages techniques repliés à l’ouverture', not await pg.evaluate("document.getElementById('techCard').open") and not await pg.locator('#verCard').is_visible())
@@ -1163,16 +1163,16 @@ async def main():
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250)
         await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
         decor_url = pg.url
-        await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
+        await pg.click('#fc-lieu > summary'); await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
         check('fiche décor : plus de prénom à taper (compte Google)', await pg.locator('#df-author').count() == 0)
         await pg.fill('#df-parking', 'Cour intérieure'); await pg.click('[data-act=saveDecor]')
-        ok = await wait_text(pg, '#main', r'onglet DECORS')
+        ok = await wait_text(pg, '#dfMsg', r'onglet DECORS')
         dec = S.tabs['DECORS']
         check('fiche décor écrite dans l’onglet DECORS, signée, notée au journal', ok and dec[1][5] == 'Cour intérieure' and dec[1][9] == 'admin@test.fr' and S.jrnl[-1]['action'] == 'fiche décor', dec[1])
         dec[1][6] = '7 h - 20 h'
         await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
         await pg.fill('#df-horaires', '9 h - 18 h'); await pg.click('[data-act=saveDecor]')
-        ok = await wait_text(pg, '#main', r'onglet DECORS')
+        ok = await wait_text(pg, '#dfMsg', r'onglet DECORS')
         check('jalon 4b · fiche décor : pas de conflit, la dernière écriture l’emporte', ok and dec[1][6] == '9 h - 18 h' and 'entre-temps' not in await pg.inner_text('#main'))
         # remarques : onglet REMARQUES
         # retours du 07/12 : bulle de remarques retirée de l'app (elle reste dans l'outil v4)
@@ -1209,10 +1209,10 @@ async def main():
         await pg.goto(base + '#fds'); ok = await wait_text(pg, '#main', r'14 janvier 2027', 20000)
         check('contributeur : FDS lues depuis CACHE (aucun PDF téléchargé), pas de dépôt', ok and S.calls.count('fdsLues') >= 1 and 'FDS1xxxxxxxxxxxxxxxxxxxx' not in str([c for c in S.calls if c == 'fdsPdf']) and await pg.locator('.fdsdep').count() == 0, S.calls)
         await pg.goto(decor_url); await pg.wait_for_timeout(300)
-        await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
+        await pg.click('#fc-lieu > summary'); await pg.click('[data-act=editDecor]'); await pg.wait_for_timeout(150)
         check('contributeur : notes de la fiche modifiables', await pg.locator('#df-notes').get_attribute('readonly') is None)
         await pg.fill('#df-contact', 'Gérant fictif · 01 02 03 04 05'); await pg.click('[data-act=saveDecor]')
-        ok = await wait_text(pg, '#main', r'onglet DECORS')
+        ok = await wait_text(pg, '#dfMsg', r'onglet DECORS')
         check('contributeur : complète une fiche décor (écrit directement)', ok and S.tabs['DECORS'][1][3] == 'Gérant fictif · 01 02 03 04 05')
         await pg.goto(base + '#projet'); await pg.wait_for_timeout(200)
         check('contributeur : carte Informations sans bouton Modifier', await pg.locator('#infoEdit').count() == 0)
@@ -1318,22 +1318,22 @@ async def main():
         await annuler_saisie(pg)
         # fiche d'intervention
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250); await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
-        check('4b · fiche décor GARAGE : fiche d’intervention « LYON - GARAGE » trouvée (majuscules et accents tolérés)', 'lyon - garage.pdf' in (await pg.inner_text('.dinter')).lower(), (pg.url, await pg.evaluate("document.getElementById('main').innerText.slice(0,900)"), errs[:3]))
+        check('4b · fiche décor GARAGE : fiche d’intervention « LYON - GARAGE » trouvée (majuscules et accents tolérés)', await pg.locator('.dband [data-act=webFicheInt][data-id=FI1xxxxxxxxxxxxxxxxxxxxx]').count() == 1, (pg.url, await pg.evaluate("document.getElementById('main').innerText.slice(0,900)"), errs[:3]))
         async with ctx.expect_page() as pop: await pg.click('[data-act=webFicheInt]')
         await (await pop.value).close()
         check('4b · fiche d’intervention : ouverte depuis le Drive par le script', 'ficheInterventionPdf' in S.calls)
         h = await pg.evaluate("[...document.querySelectorAll('a[href^=\"#decor-\"]')].map(a => a.getAttribute('href')).find(x => /commissariat/.test(x)) || ''")
         h = h or '#decor-paris-commissariat'
-        await pg.goto(base + h); await pg.wait_for_timeout(300)
-        check('4b · autre décor : « Aucune fiche d’intervention »', 'aucune fiche d’intervention' in (await pg.inner_text('.dinter')).lower(), await pg.evaluate("document.getElementById('main').innerText.slice(0,300)"))
+        await pg.goto(base + h); await pg.wait_for_timeout(300); await pg.click('#fc-lieu > summary')
+        check('4b · autre décor : « Aucune fiche d’intervention »', 'aucune fiche d’intervention' in (await pg.inner_text('#fc-lieu')).lower(), await pg.evaluate("document.getElementById('main').innerText.slice(0,300)"))
         # questions comptées dans l'onglet QUESTIONS seulement
         S.handle(json.dumps({'action': 'poserQuestion', 'idToken': jwt('admin@test.fr'), 'seq': '1', 'question': 'Clé anglaise ou à molette ?', 'pour': ['DECO']}))
         await pg.goto(base + '#projet'); await pg.click('[data-act=webReload]'); await pg.wait_for_timeout(800)
         await pg.goto(base + '#chiffres'); await pg.wait_for_timeout(300)
         check('retours 4 · Chiffres : 2 questions ouvertes (onglet QUESTIONS + colonne QUESTIONS MES)', re.search(r'(?i)\b2\s*questions ouvertes', await pg.inner_text('#main')) is not None)
         await pg.goto(base + '#' + hashes['1']); await pg.wait_for_timeout(250); await pg.click('.sband h1.bdec a'); await pg.wait_for_timeout(300)
-        t = await pg.inner_text('#main')
-        check('retours 4 · fiche décor : « Questions ouvertes · 2 », onglet et colonnes au même niveau', 'questions ouvertes · 2' in t.lower() and 'Clé anglaise' in t and 'Quel modèle de téléphone' in t and 'non comptées' not in t, t[:600])
+        t = await pg.inner_text('#fc-questions')
+        check('retours 4 · fiche décor : « Questions ouvertes », 2, onglet et colonnes au même niveau', 'questions ouvertes' in t.lower() and await pg.inner_text('#fc-questions .fcn') == '2' and 'Clé anglaise' in t and 'Quel modèle de téléphone' in t and 'non comptées' not in t, t[:600])
         # Excel : téléchargement (couleurs, feuille cachée), modification, réimport
         await pg.goto(base + '#excel'); await pg.wait_for_timeout(200)
         async with pg.expect_download() as dl: await pg.click('#xlDown')

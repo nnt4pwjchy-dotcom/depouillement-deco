@@ -46,7 +46,7 @@ const ligne = (y, ...c) => ({ page: 1, x: c[0][0], y, h: 10, text: c.map(x => x[
 {
   // une histoire inventée : numéro, décor, action
   const HISTOIRE = [['1', 'GARAGE', 'LEA répare la moto rouge pendant que SAM fait le guet'], ['2', 'BAR DU PORT', 'SAM commande un café et cherche son briquet'],
-    ['3', 'RUE DES LILAS', 'Une camionnette blanche suit LEA jusqu’au carrefour'], ['4', 'APPARTEMENT LEA', 'LEA cache une enveloppe derrière le radiateur'],
+    ['3', 'RUE DES LILAS', 'Une camionnette verte suit LEA jusqu’au carrefour'], ['4', 'APPARTEMENT LEA', 'LEA cache une enveloppe derrière le radiateur'],
     ['5', 'COMMISSARIAT', 'SAM interroge un témoin qui refuse de parler'], ['6', 'PARKING SOUTERRAIN', 'Échange de mallettes, les phares s’éteignent'],
     ['7', 'APPARTEMENT LEA', 'La porte est fracturée, l’enveloppe a disparu'], ['8', 'QUAI DE GARE', 'LEA monte dans le dernier train avec un chien']];
   const suite = L => L.map(x => ({ num: P.normId(x[0]), lieu: x[1], texte: x[2] }));

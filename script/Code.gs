@@ -1,6 +1,8 @@
 /**
- * Dépouillement déco · Version 18 : import noté avant d'être écrit, historique complet, annulations par nom de colonne, textes
- * jamais convertis par Google, plan de travail (PDT), colonnes créées à l'import, copie complète du Sheet chaque semaine.
+ * Dépouillement déco · Version 19 : un tableau peut remplacer tout le dépouillement et revenir en un clic ; des séquences changent de
+ * numéro, avec leurs questions et leurs propositions ; numéros de version tapés par un administrateur.
+ * Version 18 : import noté avant d'être écrit, historique complet, annulations par nom de colonne, textes jamais convertis par Google,
+ * plan de travail (PDT), colonnes créées à l'import, copie complète du Sheet chaque semaine.
  * Depuis la version 14 : deux rôles (administrateur, contributeur), dossiers du projet dans Drive, heure du récap et décors suivis,
  * import du tableau d'un autre membre. Jalon 4b : e-mails, demandes d'accès, réimport Excel, fiches d'intervention, annulations ;
  * jalon 4 : mode Modifier, questions, fiches décors, FDS, informations du projet ; jalon 3 : propositions ; jalon 2 : rôles.
@@ -18,7 +20,8 @@
  *
  * Ce que le script écrit :
  *   - DEPOUILLEMENT : seulement le texte validé par un administrateur (proposition validée,
- *     modification d'un administrateur, ajout / suppression de séquence validé, import, colonne créée à l'import).
+ *     modification d'un administrateur, ajout / suppression de séquence validé, import, colonne créée à l'import, tableau
+ *     qui remplace tout, numéros de séquence corrigés).
  *     La DATE TOURNAGE ne s'écrit jamais depuis l'app (elle vient des FDS et du PDT). Le texte est écrit tel quel
  *     (jamais une formule, jamais converti en date ou en nombre). Si la cellule a changé depuis que la personne
  *     l'a lue : conflit, rien n'est écrit.
@@ -30,8 +33,10 @@
  *   - REMARQUES : remarques de l'équipe ; DEMANDES : demandes d'accès (comptes absents de UTILISATEURS) ;
  *   - PARAMETRES : informations du projet (administrateurs ; jamais les réglages techniques) ;
  *   - PDT : le plan de travail appliqué par un administrateur, une ligne par séquence ;
+ *   - propriété du script VERSIONS_SCENARIOS : numéros de version des scénarios tapés par un administrateur ;
  *   - dossiers FDS et PDT : feuilles de service et plans de travail déposés par un administrateur ;
- *   - dossiers CACHE (lecture des PDF) et VERSIONS (photo quotidienne du dépouillement, copie complète du Sheet chaque semaine).
+ *   - dossiers CACHE (lecture des PDF) et VERSIONS (photo du dépouillement chaque nuit, avant et après un remplacement ; copie
+ *     complète du Sheet chaque semaine).
  *
  * Automatismes (à installer une fois : exécuter installerAutomatismes depuis l'éditeur) :
  *   - recapQuotidien, vers 8 h : récap à chaque personne qui l'a choisi (« Mes e-mails »), seulement s'il y a du nouveau ;
@@ -46,7 +51,7 @@
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'v18-1';
+var VERSION = 'v19-1';
 var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL', soum: 'SOUMISSIONS',
   questions: 'QUESTIONS', remarques: 'REMARQUES', demandes: 'DEMANDES', pdt: 'PDT' };
 // version 14 (décision du 20/12/2026) : plus que deux rôles. Une ligne « lecteur » restée dans UTILISATEURS = rôle illisible, sans accès.

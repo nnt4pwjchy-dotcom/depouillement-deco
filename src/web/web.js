@@ -27,7 +27,7 @@
   'use strict';
   const C = window.DEP_CONFIG || {};
   const APPV = '__APP_VERSION_N__';
-  const SCRIPT_MIN = 18;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
+  const SCRIPT_MIN = 19;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
   // à changer quand la lecture des PDF change (parser.js) : les scénarios sont alors relus
   const LECTURE_V = 'lecture-2';
   const P = window.DepParser;
