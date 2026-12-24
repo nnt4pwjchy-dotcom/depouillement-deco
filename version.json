@@ -1,5 +1,5 @@
 {
- "n": 20,
+ "n": 21,
  "date": "2026-12-24",
- "note": "Les couleurs des cases arrivent avec le tableau importé ; pour un dépouillement déjà en place, elles se reprennent seules, sans toucher aux textes"
+ "note": "La connexion et la demande d’accès sont séparées en trois écrans, une seule action par écran"
 }

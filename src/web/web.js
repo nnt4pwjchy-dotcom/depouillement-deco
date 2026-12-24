@@ -125,52 +125,64 @@
   }
   // retours du 07/12/2026 : la connexion par redirection est la seule (plus de fenêtre Google ni de bibliothèque Google)
 
-  // ---------- écran de connexion ----------
+  // ---------- connexion et demande d'accès ----------
+  // version 21 (maquette validée par Corentin le 24/12/2026) : trois écrans, une seule action principale chacun.
+  // connexion : le bouton Google ; acces : compte absent de la liste, il peut demander l'accès ; envoyee : sa demande attend un administrateur
+  const DEM = { jeton: null, email: '', date: '', message: '', busy: false };   // jeton gardé à part, seulement pour envoyer la demande
+  W.dem = DEM;
+  const dateLongue = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
+  const ECRANS = {
+    connexion: () => `<h2 id="wlTitle">Dépouillement déco</h2>
+      <p class="hint">Connecte-toi avec ton compte Google. L’app ne demande que ton adresse e-mail, et garde la connexion 30 jours sur cet appareil.</p>
+      <button class="btn primary" type="button" id="wlRedir">Se connecter avec Google</button><p class="err" id="wlErr" role="alert"></p>`,
+    acces: () => `<h2 id="wlTitle" tabindex="-1">Tu n’as pas encore accès</h2>
+      <p>L’adresse <b>${esc(DEM.email)}</b> n’est pas dans la liste du projet. Un administrateur peut t’ouvrir l’accès.</p>
+      <label class="pl"><span class="label">Message (facultatif)</span><textarea id="wlDemMsg" rows="2" maxlength="500" placeholder="Ex. : je rejoins l’équipe accessoires">${esc(DEM.message)}</textarea></label>
+      <button class="btn primary" type="button" id="wlDemSend">Demander l’accès</button><p class="err" id="wlErr" role="alert"></p>
+      <button class="wlautre" type="button" id="wlAutre">Utiliser un autre compte Google</button>`,
+    envoyee: () => `<h2 id="wlTitle" tabindex="-1">Demande envoyée</h2>
+      <p>${dateLongue(DEM.date) ? 'Le ' + dateLongue(DEM.date) + ', pour' : 'Pour'} l’adresse <b>${esc(DEM.email)}</b>.</p>
+      <p>Un administrateur du projet doit l’accepter. Tu recevras alors un e-mail avec le lien de l’app. Tu peux fermer cette page.</p>
+      <button class="wlautre" type="button" id="wlAutre">Utiliser un autre compte Google</button>`,
+  };
   function showLogin(msg) {
     let box = document.getElementById('webLogin');
     if (!box) {
       box = document.createElement('div'); box.id = 'webLogin'; box.className = 'lock';
       box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'wlTitle');
-      box.innerHTML = '<form onsubmit="return false"><h2 id="wlTitle">Dépouillement déco</h2><p class="hint" style="margin:0">Connecte-toi avec ton compte Google. L’app ne demande que ton adresse e-mail, et garde la connexion 30 jours sur cet appareil.</p>'
-        + '<button class="btn primary" type="button" id="wlRedir">Se connecter avec Google</button><p class="err" id="wlErr" role="alert"></p><div id="wlDemande"></div></form>';
+      box.innerHTML = '<form onsubmit="return false"></form>';
       document.body.appendChild(box);
-      box.querySelector('#wlRedir').addEventListener('click', redirection);
+      box.addEventListener('click', e => { if (e.target.closest('#wlRedir, #wlAutre')) redirection(); else if (e.target.closest('#wlDemSend')) envoyerDemande(); });
+      box.addEventListener('input', e => { if (e.target.id === 'wlDemMsg') DEM.message = e.target.value; });
     }
-    if (box.hidden || !box.contains(document.activeElement)) setTimeout(() => box.querySelector('#wlRedir').focus(), 0);
+    // la page appelle showLogin à chaque retour sur l'onglet : un écran déjà affiché n'est pas refait (texte tapé, place du curseur)
+    const ecran = DEM.date ? 'envoyee' : DEM.jeton ? 'acces' : 'connexion', change = box.dataset.ecran !== ecran;
+    if (change) { box.dataset.ecran = ecran; box.firstChild.innerHTML = ECRANS[ecran](); }
+    if (change || box.hidden || !box.contains(document.activeElement)) setTimeout(() => { const x = box.querySelector('#wlRedir, #wlTitle[tabindex]'); if (x) x.focus(); }, 0);
     box.hidden = false; fond(true);
-    box.querySelector('#wlErr').textContent = msg || '';
-    dessinerDemande();
+    dire(msg);
   }
-  function hideLogin() { const b = document.getElementById('webLogin'); if (b && !b.hidden) { b.hidden = true; fond(false); } DEM.jeton = null; }
+  function dire(msg) { const el = document.getElementById('wlErr'); if (el) el.textContent = msg || ''; }
+  function oublierDemande() { Object.assign(DEM, { jeton: null, email: '', date: '', message: '' }); }
+  function hideLogin() { const b = document.getElementById('webLogin'); if (b && !b.hidden) { b.hidden = true; b.dataset.ecran = ''; fond(false); } oublierDemande(); }
   // la page derrière la connexion ou une fenêtre n'est atteignable ni au clavier ni au lecteur d'écran
   function fond(inerte) { document.querySelectorAll('header.top, #main, #appVer').forEach(x => { x.inert = inerte; }); }
 
-  // ---------- jalon 4b : demande d'accès (compte Google absent de la liste) ----------
-  const DEM = { jeton: null, email: '', date: '', message: '', busy: false, err: '', ouvert: false };
-  W.dem = DEM;
-  const dateLongue = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
-  function dessinerDemande() {
-    const el = document.getElementById('wlDemande'); if (!el) return;
-    if (!DEM.jeton && !DEM.date) { el.innerHTML = ''; return; }
-    if (DEM.date) { el.innerHTML = `<p class="log" id="wlDemOk" style="margin:0">Demande envoyée le ${esc(dateLongue(DEM.date))}. Tu recevras un e-mail quand l’accès sera ouvert.</p>`; return; }
-    const dis = DEM.busy ? ' disabled' : '';
-    el.innerHTML = `<div class="wldem"><p class="hint" style="margin:0">Tu peux demander l’accès aux administrateurs du projet (compte ${esc(DEM.email)}).</p>
-      <label class="pl"><span class="label">Message (facultatif)</span><textarea id="wlDemMsg" rows="2" maxlength="500" placeholder="Ex. : je suis la nouvelle accessoiriste"${dis}>${esc(DEM.message)}</textarea></label>
-      <button class="btn primary" type="button" id="wlDemSend"${dis}>${DEM.busy ? 'Envoi…' : 'Envoyer une demande d’accès'}</button>${DEM.err ? `<p class="err" id="wlDemErr" role="alert">${esc(DEM.err)}</p>` : ''}</div>`;
-  }
   async function envoyerDemande() {
     if (DEM.busy || !DEM.jeton) return;
-    DEM.busy = true; DEM.err = ''; dessinerDemande();
+    const bouton = document.getElementById('wlDemSend'), zone = document.getElementById('wlDemMsg');
+    const occupe = oui => { DEM.busy = bouton.disabled = zone.disabled = oui; bouton.textContent = oui ? 'Envoi…' : 'Demander l’accès'; };
+    occupe(true); dire('');
     try {
       const rep = await envoyerAuScript(JSON.stringify({ action: 'demanderAcces', idToken: DEM.jeton, message: DEM.message }), 60000);
       log('demanderAcces : ' + (rep.ok ? 'OK' : rep.code));
-      if (rep.ok || rep.demande) DEM.date = rep.demande || new Date().toISOString();
-      else DEM.err = rep.message || rep.code;
-    } catch (e) { DEM.err = e.message + ' Réessaie dans un instant.'; }
-    finally { DEM.busy = false; dessinerDemande(); }
+      occupe(false);
+      if (rep.ok || rep.demande) { DEM.date = rep.demande || new Date().toISOString(); showLogin(''); }
+      else if (rep.code === 'ACTION_INCONNUE') setJeton(DEM.jeton, 'accès ouvert entre-temps');   // cette adresse vient d'être ajoutée à la liste
+      else if (/^JETON_|^NON_CONNECTE$/.test(rep.code)) { oublierDemande(); showLogin('La connexion a expiré. Reconnecte-toi, puis demande l’accès.'); }
+      else { dire(rep.message || rep.code); bouton.focus(); }
+    } catch (e) { occupe(false); dire(e.message + ' Réessaie dans un instant.'); bouton.focus(); }
   }
-  document.addEventListener('input', e => { if (e.target.id === 'wlDemMsg') DEM.message = e.target.value; });
-  document.addEventListener('click', e => { if (e.target.closest('#wlDemSend')) envoyerDemande(); });
 
   // ---------- appels au script ----------
   // Version 18. Une panne est dite en français ; le détail technique reste dans le diagnostic. Une lecture sans réponse est redemandée
@@ -251,11 +263,12 @@
   }
   function refusal(e) {
     if (e.code === 'NON_AUTORISE') {
+      // plusieurs lectures partent à la fois : le premier refus a tout effacé et gardé le jeton, les suivants ne changent plus l'écran
+      if (DEM.jeton && !W.jeton) return true;
       // personne retirée de la liste : la copie de l'appareil est effacée
-      // jalon 4b : le jeton est gardé à part, seulement pour envoyer une demande d'accès
-      W.refused = W.email; DEM.jeton = W.jeton; DEM.email = W.email; DEM.date = (e.rep && e.rep.demande) || ''; DEM.err = ''; DEM.ouvert = false;
+      W.refused = W.email; Object.assign(DEM, { jeton: W.jeton, email: (e.rep && e.rep.email) || W.email, date: (e.rep && e.rep.demande) || '' });
       dropJeton(); oublierTout();
-      showLogin((W.email || 'Cette adresse') + ' n’est pas dans la liste des personnes autorisées.');
+      showLogin('');
       return true;
     }
     if (e.code === 'JETON_EXPIRE' || e.code === 'JETON_INVALIDE' || e.code === 'NON_CONNECTE') {

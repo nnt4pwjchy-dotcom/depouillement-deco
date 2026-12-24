@@ -821,7 +821,7 @@ async def main():
         # retiré de la liste : copie effacée, accès refusé
         del S.users['lect@test.fr']
         await pg.reload(); await pg.wait_for_timeout(1500)
-        check('adresse retirée de UTILISATEURS : refus et message', await pg.locator('#webLogin').is_visible() and 'pas dans la liste' in await pg.inner_text('#wlErr'))
+        check('adresse retirée de UTILISATEURS : refus et message', await pg.locator('#webLogin').is_visible() and 'pas dans la liste' in await pg.inner_text('#webLogin'))
         await pg.reload(); await pg.wait_for_timeout(1200)
         check('adresse retirée : plus rien sur l’appareil après rechargement', 'séquence' not in await sous_titre(pg) and await pg.locator('#webLogin').is_visible())
         S.users['lect@test.fr'] = 'contributeur'
@@ -862,7 +862,7 @@ async def main():
         ctx = await b.new_context(viewport={'width': 1280, 'height': 900}); await serve(ctx, app_dir, S)
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(base); await login(pg, 'ancien@test.fr'); await pg.wait_for_timeout(1200)
-        check('v14 · ancien rôle « lecteur » : pas d’accès (rôle à changer dans Personnes)', await pg.locator('#webLogin').is_visible() and 'pas dans la liste' in await pg.inner_text('#wlErr'))
+        check('v14 · ancien rôle « lecteur » : pas d’accès (rôle à changer dans Personnes)', await pg.locator('#webLogin').is_visible() and 'pas dans la liste' in await pg.inner_text('#webLogin'))
         check('v14 · ancien lecteur : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close(); del S.users['ancien@test.fr']
 
@@ -1255,12 +1255,12 @@ async def main():
         pg = await ctx.new_page(); errs = []; pg.on('pageerror', lambda e: errs.append(str(e)))
         await pg.goto(base); await login(pg, 'nouveau@test.fr')
         await pg.wait_for_selector('#wlDemSend', timeout=8000)
-        check('4b · compte absent : refus et bouton « Envoyer une demande d’accès » (message facultatif)', 'pas dans la liste' in await pg.inner_text('#wlErr') and await pg.locator('#wlDemMsg').count() == 1)
+        check('4b · compte absent : l’écran le dit, bouton « Demander l’accès » (message facultatif)', 'pas dans la liste' in await pg.inner_text('#webLogin') and await pg.locator('#wlDemMsg').count() == 1 and await pg.locator('#wlRedir').count() == 0)
         await pg.fill('#wlDemMsg', 'Je suis la nouvelle accessoiriste.'); await pg.click('#wlDemSend')
-        ok = await wait_text(pg, '#wlDemande', r'Demande envoyée le .*Tu recevras un e-mail quand l’accès sera ouvert')
-        check('4b · demande envoyée : date et « Tu recevras un e-mail… »', ok and S.demandes and S.demandes[0]['message'] == 'Je suis la nouvelle accessoiriste.', await pg.inner_text('#webLogin'))
+        ok = await wait_text(pg, '#webLogin', r'(?is)Demande envoyée.*Le \d.* à \d\d:\d\d, pour l’adresse nouveau@test\.fr.*Tu recevras alors un e-mail')
+        check('4b · demande envoyée : date et « Tu recevras alors un e-mail… »', ok and S.demandes and S.demandes[0]['message'] == 'Je suis la nouvelle accessoiriste.', await pg.inner_text('#webLogin'))
         await pg.reload(); await pg.wait_for_timeout(300); await login(pg, 'nouveau@test.fr')
-        ok = await wait_text(pg, '#wlDemande', r'Demande envoyée le')
+        ok = await wait_text(pg, '#webLogin', r'(?i)Demande envoyée')
         check('4b · demande déjà envoyée : rappelée à la reconnexion, pas de 2e bouton', ok and await pg.locator('#wlDemSend').count() == 0)
         check('4b · demande d’accès : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()

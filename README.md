@@ -4,6 +4,19 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Version 21 (24 décembre 2026, script inchangé) : connexion et demande d'accès en trois écrans
+
+Demandé par Corentin le 24/12/2026 : la page où une personne sans accès le demande prêtait à confusion. Le bouton de connexion, un message rouge et la demande s'y affichaient ensemble, même une fois la demande partie. Maquette validée par lui le même jour. Ni `script/Code.gs` ni `src/app/` (v4) ne changent.
+
+- **Connexion** : le bouton Google, rien d'autre. Un message n'y apparaît que s'il y a quelque chose à dire (connexion annulée ou expirée, déconnexion).
+- **« Tu n'as pas encore accès »** : l'adresse utilisée, un message facultatif et « Demander l'accès ». « Utiliser un autre compte Google » ouvre directement le choix du compte.
+- **« Demande envoyée »** : la date, l'adresse et ce qui va se passer. Le même écran revient si la personne se reconnecte avant la réponse.
+- **Cas particuliers** : envoi raté, le message tapé reste et on recommence ; réponse de Google perdue, la demande n'est pas écrite deux fois ; personne ajoutée par un administrateur pendant qu'elle est sur cet écran, « Demander l'accès » la fait entrer (avant : « Action inconnue ») ; personne retirée de la liste qui rouvre l'app sur la page Projet, le même écran (avant : la demande n'était pas proposée) ; connexion expirée, retour au premier écran ; onglet quitté puis retrouvé, l'écran et le texte tapé ne bougent pas ; petit téléphone couché, la carte défile.
+- **Clavier et lecteur d'écran** : à chaque écran, la place est donnée au titre, qui est donc lu ; sur l'écran de connexion, au bouton.
+- Code : `ECRANS`, `showLogin` et `envoyerDemande` dans `src/web/web.js`, règles `.lock` dans `src/web/web.css`. Test ajouté : scénario `demande_acces` de `tests/test_banc.py`.
+
+Geste : fusionner la PR. Pas de script à republier.
+
 ## Version 20 (24 décembre 2026, script v20-1) : les couleurs d'un tableau importé
 
 Correctif demandé par Corentin le 24/12/2026, le jour où il transmet l'app aux équipes : l'import d'un tableau ne reprenait que les textes, les couleurs de fond des cases étaient perdues. Avec lui, deux défauts trouvés en chemin. `src/app/` (v4) n'est pas touché.
@@ -394,6 +407,8 @@ Onglet Décors, trois présentations (mémorisées dans localStorage `decMode`) 
 **Version 19** : `run_tests.py` lance aussi `node tests/test_numeros.js` : rapprochement de deux tableaux et du scénario par les mots, « Remplacer tout le dépouillement » avec Google coupé à chaque moment de l'écriture, annulation, renumérotation. Mêmes parcours à l'écran dans `test_banc.py`.
 
 **Version 20** : `run_tests.py` lance aussi `node tests/test_couleurs.js` : lecture des couleurs dans des classeurs fabriqués (façon Numbers, Excel et autres logiciels), reprise des couleurs seules ou avec un remplacement, refus, annulation, Google coupé à chaque moment. Les mêmes gestes à l'écran dans `test_banc.py` (`couleurs`, `couleurs_import`, `couleurs_ailleurs`).
+
+**Version 21** : le scénario `demande_acces` de `test_banc.py` suit une personne sans accès jusqu'à son entrée dans l'app, avec le vrai script : les trois écrans, chaque cas particulier, le téléphone.
 
 **Anciens scripts.** Les scripts de `tests/` sont ceux utilisés pendant le développement (Node + Playwright avec Chromium, plus `npm i xlsx@0.18.5 pdfjs-dist@3.11.174`). `t9-fds.js` simule le script Google (google.script.run) et teste FDS, fiches décors et conflits avec la FDS J18 (non incluse). Ils attendent un dépouillement réel en `../work/orig.numbers` (non inclus, données de production) et le faux scénario `tests/faux-scenario.pdf` (contenu inventé, généré par `tests/fakepdf.py`). Les chemins sont à adapter. Safari et Google Apps Script n'ont pas été testés automatiquement : ils ont été validés à la main le 3 novembre 2026.
 

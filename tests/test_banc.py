@@ -45,16 +45,27 @@ class Banc:
             await asyncio.sleep(.1)
         return False
 
-    async def ouvrir(self, email, taille=ORDI):
+    async def accueil(self, taille=ORDI):
+        """première ouverture de l'app : l'écran de connexion"""
         ctx = await self.navigateur.new_context(**taille, locale='fr-FR', timezone_id='Europe/Paris', service_workers='block')
         await ctx.route(lambda u: not u.startswith(self.url), lambda r: r.fulfill(status=200, content_type='text/html', body=''))
         pg = await ctx.new_page(); pg.set_default_timeout(8000)
         pg.on('pageerror', lambda e: self.erreurs.append(str(e)))
         pg.on('console', lambda m: self.erreurs.append(m.text) if m.type == 'error' and 'Failed to load resource' not in m.text else None)
         await pg.goto(self.url); await pg.wait_for_selector('#wlRedir')
-        await pg.evaluate('j => window.__web.setJeton(j, "test")', await self.google(f'M.jeton({json.dumps(email)})'))
-        await pg.wait_for_function('() => { const W = window.__web; return W.app && W.app.seqs().length > 0 && Object.keys(W.scen).length === 3 && !W.fetching; }')
         return pg
+
+    async def connecter(self, pg, email):
+        """retour de Google avec ce compte"""
+        await pg.evaluate('j => window.__web.setJeton(j, "test")', await self.google(f'M.jeton({json.dumps(email)})'))
+
+    async def ouvrir(self, email, taille=ORDI):
+        pg = await self.accueil(taille); await self.connecter(pg, email); await self.entrer(pg)
+        return pg
+
+    async def entrer(self, pg):
+        """attend que le dépouillement et les scénarios soient lus"""
+        await pg.wait_for_function('() => { const W = window.__web; return W.app && W.app.seqs().length > 0 && Object.keys(W.scen).length === 3 && !W.fetching; }')
 
 
 async def aller(pg, h):
@@ -881,6 +892,70 @@ async def lisibilite(g):
         if taille is TEL: check(f'{nom} : boutons et champs d’au moins 44 px', not bas, bas)
 
 
+# ---------- connexion et demande d'accès ----------
+ECRAN = """() => { const box = document.getElementById('webLogin'), dit = e => e.innerText.replace(/\\s+/g, ' ').trim().toLowerCase();
+  return { titre: dit(box.querySelector('#' + box.getAttribute('aria-labelledby'))), boutons: [...box.querySelectorAll('button')].map(dit), texte: dit(box), champ: box.querySelectorAll('textarea').length,
+    erreur: [...box.querySelectorAll('.err')].map(dit).join(''), place: document.activeElement.id }; }"""
+AUTRE = 'utiliser un autre compte google'
+
+async def ecran(pg, titre):
+    """attend l'écran qui porte ce titre et décrit ce qu'il montre"""
+    await pg.wait_for_function("t => { const e = document.querySelector('#webLogin:not([hidden]) #wlTitle'); return e && e.innerText.toLowerCase() === t; }", arg=titre); await pg.wait_for_timeout(50)
+    return await pg.evaluate(ECRAN)
+
+async def demande_acces(g):
+    tailles = {}
+    async def mesurer(nom): m = await p.evaluate(MESURE, [12.5, True]); tailles.update({nom: m} if m['petits'] or m['bas'] or m['depasse'] > 0 else {})
+    p = await g.accueil(TEL); e = await ecran(p, 'dépouillement déco'); await mesurer('connexion')
+    check('connexion : le bouton Google, rien d’autre', e['boutons'] == ['se connecter avec google'] and e['champ'] == 0 and not e['erreur'] and e['place'] == 'wlRedir', e)
+    await g.connecter(p, 'camille@test.fr'); e = await ecran(p, 'tu n’as pas encore accès'); await mesurer('accès')
+    check('compte absent de la liste : un écran pour demander l’accès, sans bouton de connexion ni message d’erreur',
+          e['boutons'] == ['demander l’accès', AUTRE] and 'camille@test.fr' in e['texte'] and e['champ'] == 1 and not e['erreur'] and e['place'] == 'wlTitle', e)
+
+    # l'app se relit quand l'onglet redevient visible : l'écran et le texte tapé ne bougent pas
+    mot = 'Je rejoins l’équipe accessoires.'; await p.fill('#wlDemMsg', mot); await revenir(p); await p.wait_for_timeout(200); e = await p.evaluate(ECRAN)
+    check('retour sur l’onglet : l’écran et le message tapé restent', e['titre'] == 'tu n’as pas encore accès' and e['place'] == 'wlDemMsg' and await p.input_value('#wlDemMsg') == mot, e)
+    await g.google("pannes.push({ action: 'demanderAcces', quoi: 'avant', fois: 1 })"); await p.click('#wlDemSend'); dit = await attendre(p, '#wlErr', 'ne répond pas.*Réessaie')
+    e = await p.evaluate(ECRAN); check('envoi raté : dit sous le bouton, message gardé, on peut recommencer', dit and e['place'] == 'wlDemSend' and await p.is_enabled('#wlDemSend') and await p.input_value('#wlDemMsg') == mot, e)
+    await g.google("pannes.push({ action: 'demanderAcces', attente: 500, fois: 1 })"); await p.click('#wlDemSend'); pendant = await p.is_disabled('#wlDemSend') and await lire(p, '#wlDemSend') == 'envoi…'
+    e = await ecran(p, 'demande envoyée'); await mesurer('envoyée'); d = await g.google('M.onglets.DEMANDES.objets()')
+    check('demande envoyée : la date, l’adresse et la suite, plus rien à envoyer', pendant and e['boutons'] == [AUTRE] and re.search(r'le \d+ \S+ \d{4} à \d\d:\d\d, pour l’adresse camille@test\.fr\.', e['texte'])
+          and 'tu recevras alors un e-mail' in e['texte'] and e['champ'] == 0 and e['place'] == 'wlTitle' and [x['MESSAGE'] for x in d] == [mot], (pendant, e, d))
+    await p.reload(); await p.wait_for_selector('#wlRedir'); await g.connecter(p, 'camille@test.fr'); e2 = await ecran(p, 'demande envoyée')
+    check('retour avant la réponse : « Demande envoyée » avec la même date, pas de deuxième demande', e2['texte'] == e['texte'], e2)
+    check('téléphone : textes lisibles, boutons d’au moins 44 px, rien ne dépasse', not tailles, tailles)
+    await p.click('#wlAutre'); await p.wait_for_url('https://accounts.google.com/**')
+    check('« Utiliser un autre compte Google » ouvre le choix du compte', 'prompt=select_account' in p.url, p.url)
+    r = await g.google("M.appel('admin@test.fr', 'accepterAcces', { email: 'camille@test.fr', role: 'contributeur', nom: 'Camille' })"); q = await g.ouvrir('camille@test.fr')
+    check('demande acceptée : la personne entre dans l’app', r['ok'] and await q.locator('#webLogin').is_hidden(), r.get('message'))
+
+    # la réponse de Google se perd : recommencer montre la demande déjà partie, sans l'écrire deux fois
+    q = await g.accueil(); await g.connecter(q, 'alex@test.fr'); await ecran(q, 'tu n’as pas encore accès')
+    await g.connecter(q, 'sacha@test.fr'); e = await ecran(q, 'tu n’as pas encore accès'); check('autre compte, absent lui aussi : c’est son adresse qui s’affiche', 'sacha@test.fr' in e['texte'] and 'alex@test.fr' not in e['texte'], e)
+    await g.google("pannes.push({ action: 'demanderAcces', quoi: 'apres', fois: 1 })"); await q.click('#wlDemSend'); await attendre(q, '#wlErr', 'ne répond pas'); await q.click('#wlDemSend'); e = await ecran(q, 'demande envoyée')
+    check('réponse perdue : recommencer montre la demande déjà partie, écrite une seule fois', await g.google("M.onglets.DEMANDES.objets().filter(d => d.EMAIL === 'sacha@test.fr').length") == 1, e)
+    # un administrateur ajoute la personne pendant qu'elle est sur cet écran
+    q = await g.accueil(); await g.connecter(q, 'lou@test.fr'); await ecran(q, 'tu n’as pas encore accès')
+    await g.google("M.appel('admin@test.fr', 'ajouterPersonne', { email: 'lou@test.fr', role: 'contributeur' })"); await q.click('#wlDemSend'); await g.entrer(q)
+    check('accès ouvert entre-temps : « Demander l’accès » fait entrer, sans demande', await q.locator('#webLogin').is_hidden() and await g.google("!M.onglets.DEMANDES.objets().some(d => d.EMAIL === 'lou@test.fr')"))
+    # … puis l'en retire : l'app rouverte lit plusieurs choses à la fois, chaque lecture est refusée, une en retard
+    await aller(q, '#projet'); await g.google("M.appel('admin@test.fr', 'retirerPersonne', { email: 'lou@test.fr' })"); await g.google("pannes.push({ action: 'mesEmails', attente: 2000, fois: 1 })")
+    async with q.expect_response(lambda r: 'mesEmails' in (r.request.post_data or '')) as retard:
+        await q.reload(); await ecran(q, 'tu n’as pas encore accès'); await q.wait_for_timeout(400); e = await q.evaluate(ECRAN); await q.evaluate("() => { const b = document.getElementById('wlDemSend'); if (b) b.click(); }"); await q.wait_for_timeout(400)
+    await (await retard.value).finished(); await q.wait_for_timeout(200); e2 = await q.evaluate(ECRAN)
+    check('personne retirée de la liste : l’écran pour demander l’accès, avec son adresse', e['titre'] == 'tu n’as pas encore accès' and 'lou@test.fr' in e['texte'], e)
+    check('sa demande envoyée, un refus arrivé en retard ne ramène pas l’écran d’avant', e2['titre'] == 'demande envoyée' and 'lou@test.fr' in e2['texte'], e2)
+
+    # écran laissé ouvert plus d'une heure : le jeton de Google n'est plus bon
+    longue = 'prenom.nom-compose.decoration-et-accessoires@production-de-la-serie.example'
+    q = await g.accueil({'viewport': {'width': 320, 'height': 568}}); await g.connecter(q, longue); await ecran(q, 'tu n’as pas encore accès'); large = await q.evaluate('document.documentElement.scrollWidth > innerWidth')
+    await q.set_viewport_size({'width': 640, 'height': 320})
+    vu = await q.evaluate("() => { const b = document.getElementById('webLogin'), r = s => document.querySelector(s).getBoundingClientRect(); b.scrollTop = 0; const haut = r('#wlTitle').top; b.scrollTop = 9999; return [haut >= 0, r('#wlAutre').bottom <= innerHeight]; }")
+    check('petit téléphone, droit ou couché, adresse très longue : tout reste atteignable', not large and vu == [True, True], (large, vu))
+    await g.google('M.avancer(2 * 3600e3)'); await q.click('#wlDemSend'); e = await ecran(q, 'dépouillement déco')
+    check('connexion expirée : retour au premier écran, qui dit quoi faire', 'la connexion a expiré. reconnecte-toi, puis demande l’accès.' in e['erreur'] and e['boutons'] == ['se connecter avec google'], e)
+
+
 # ---------- déconnexion ----------
 COPIE = """async () => { let t = JSON.stringify(localStorage);
   for (const b of await indexedDB.databases()) { const db = await new Promise(f => { const r = indexedDB.open(b.name); r.onsuccess = () => f(r.result); });
@@ -901,7 +976,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
+            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])
