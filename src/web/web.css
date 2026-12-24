@@ -278,12 +278,14 @@ table.impraw th { background: var(--sunk); }
 .impch { display: inline-flex; gap: 6px; align-items: center; min-height: 40px; cursor: pointer; font-weight: 600; }
 .impch input { width: 20px; height: 20px; }
 .impstep .ecartbox { margin: 0; }
-/* version 19 : comparer case par case, ou remplacer tout le dépouillement */
+/* version 19 : comparer case par case, ou remplacer tout le dépouillement ; version 20 : ou reprendre ses couleurs seules */
 .impmodes { display: grid; gap: 8px; margin: 0; padding: 0; border: 0; min-width: 0; }
 .impmodes legend { padding: 0 0 6px; }
-@media (min-width: 761px) { .impmodes { grid-template-columns: 1fr 1fr; } }
+@media (min-width: 761px) { .impmodes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
 .impmode { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--edge); border-radius: 10px; background: var(--surface); cursor: pointer; }
 .impmode.on { border-color: var(--ink); box-shadow: inset 0 0 0 1px var(--ink); }
+.impmode.off { border-color: var(--line); cursor: default; }
+.impmode.off b { color: var(--muted); }
 .impmode input { flex: none; width: 20px; height: 20px; margin: 1px 0 0; }
 .impmode b, .impmode .hint { display: block; }
 .impgrp { display: grid; gap: 8px; min-width: 0; }

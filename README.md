@@ -4,6 +4,22 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Version 20 (24 décembre 2026, script v20-1) : les couleurs d'un tableau importé
+
+Correctif demandé par Corentin le 24/12/2026, le jour où il transmet l'app aux équipes : l'import d'un tableau ne reprenait que les textes, les couleurs de fond des cases étaient perdues. Avec lui, deux défauts trouvés en chemin. `src/app/` (v4) n'est pas touché.
+
+- **Lecture** (`src/couleurs.js`) : SheetJS laisse de côté une partie des couleurs, celles d'un fichier exporté de Numbers entre autres (palette propre au fichier). Elles sont lues directement dans les fichiers du classeur .xlsx : palette du fichier, couleurs du thème et leurs nuances, couleur d'une ligne ou d'une colonne entière. Blanc = aucune couleur, comme dans le Sheet. Pour un Google Sheet du Drive, c'est le script qui les donne (`fonds_`).
+- **« Remplacer tout le dépouillement »** : case « Reprendre les couleurs du tableau », cochée d'avance. Décochée, chaque séquence garde ses couleurs, comme en version 19.
+- **« Reprendre seulement les couleurs »** (administrateur, troisième choix de l'aperçu ; proposé aussi après un import case par case et pour un Excel téléchargé depuis l'app) : aucun texte n'est écrit. Les séquences sont reliées comme pour un remplacement (`src/remplacer.js`), l'aperçu compte les cases qui prennent, changent ou perdent une couleur. Le tableau fait foi : une case qui n'y a pas de couleur perd la sienne ; un titre sans couleur garde la sienne ; une colonne ou une séquence absente du tableau n'est pas touchée. C'est ainsi qu'un dépouillement importé avant la version 20 retrouve ses couleurs, sans rien perdre de ce qui a été fait depuis.
+- **Script** : `reprendreCouleurs_` prend la photo d'avant (VERSIONS), écrit une seule ligne au JOURNAL (« couleurs reprises »), puis les fonds par blocs de colonnes voisines (`colorer_`). `annulerCouleurs_` remet la couleur d'avant de chaque case changée, sauf si elle a été recolorée depuis, même si la séquence a changé de place ou de numéro, même si Google a coupé l'écriture en route.
+- **Pas repris, et dit à l'écran** : les couleurs posées par une règle (mise en forme conditionnelle), et celles d'un fichier .xls, .ods ou .csv. La couleur des textes, le gras et les bordures ne sont pas lus.
+- **Fichier choisi pendant que l'écran se redessine** (relecture automatique) : il était perdu sans rien dire ; il passe maintenant au champ qui a remplacé l'ancien (tableaux, FDS, PDT).
+- **« Rafraîchir » de la page Projet** : ouverte pendant une relecture qui ne trouvait rien de nouveau, la page gardait ce bouton grisé (depuis la version 13).
+- Le script v20-1 marche avec l'app v19 (ses 206 parcours) : il se publie en premier. L'app v20 avec le script v19-1 le signale dans Projet, ferme le choix des couleurs et n'écrit rien de travers. Retour à la version 19 possible ; une reprise de couleurs ne s'annule que depuis la 20.
+- Tests ajoutés : `tests/test_couleurs.js`, scénarios `couleurs`, `couleurs_import` et `couleurs_ailleurs` de `tests/test_banc.py`.
+
+Gestes : coller `script/Code.gs` (CLIENT_ID rempli), lancer `testerDepuisEditeur` ; Déployer › Gérer les déploiements › Nouvelle version ; PUIS fusionner la PR. `installerAutomatismes` n'est pas à relancer, aucune nouvelle autorisation.
+
 ## Version 19 (24 décembre 2026, script v19-1) : remplacer tout le dépouillement, numéros décalés, fiches décor en cartes
 
 Liste de Corentin close par son go final le 23/12/2026 (points 17 à 28 ; maquette validée pour les fiches décor). `src/app/` (v4) n'est pas touché : remplacements exacts dans `build_web.py` (blocs « version 19 »), écrans dans `src/web/`.
@@ -250,6 +266,7 @@ src/
   numeros.js          Comparaison de deux versions d'une même histoire (ancien et nouveau tableau, tableau et scénario) par
                       leurs mots, pour retrouver une séquence qui a changé de numéro (version 19).
   remplacer.js        « Remplacer tout le dépouillement » : l'ancien et le nouveau tableau côte à côte, et les lignes à écrire (version 19).
+  couleurs.js         Couleurs de fond d'un tableau .xlsx, lues dans les fichiers du classeur (version 20).
   web/                Couche de l'app web (voir le tableau « Fichier / Rôle » plus haut).
   numbers-colors.js   Couleurs de fond des cellules d'un fichier .numbers : dézippage, blocs IWA
                       (Snappy), protobuf, styles de cellules. Vérifié identique cellule par cellule
@@ -375,6 +392,8 @@ Onglet Décors, trois présentations (mémorisées dans localStorage `decMode`) 
 **Version 18** : `run_tests.py` lance aussi `node tests/test_lecteurs.js` (numéros, FDS et PDT inventés `fixtures/pdt-3.0.pdf` et `pdt-3.1.pdf`, créés par `make_pdt_fixture.py`) et `python3 tests/test_banc.py` : l'app construite et le vrai script ensemble, dans un faux Google (`tests/banc/`), avec des pannes au choix (demande perdue, réponse perdue, page d'erreur, arrêt au milieu d'un import), sur ordinateur et téléphone. Rien n'est appelé en dehors de la machine : l'adresse du vrai script n'est jamais utilisée par les tests.
 
 **Version 19** : `run_tests.py` lance aussi `node tests/test_numeros.js` : rapprochement de deux tableaux et du scénario par les mots, « Remplacer tout le dépouillement » avec Google coupé à chaque moment de l'écriture, annulation, renumérotation. Mêmes parcours à l'écran dans `test_banc.py`.
+
+**Version 20** : `run_tests.py` lance aussi `node tests/test_couleurs.js` : lecture des couleurs dans des classeurs fabriqués (façon Numbers, Excel et autres logiciels), reprise des couleurs seules ou avec un remplacement, refus, annulation, Google coupé à chaque moment. Les mêmes gestes à l'écran dans `test_banc.py` (`couleurs`, `couleurs_import`, `couleurs_ailleurs`).
 
 **Anciens scripts.** Les scripts de `tests/` sont ceux utilisés pendant le développement (Node + Playwright avec Chromium, plus `npm i xlsx@0.18.5 pdfjs-dist@3.11.174`). `t9-fds.js` simule le script Google (google.script.run) et teste FDS, fiches décors et conflits avec la FDS J18 (non incluse). Ils attendent un dépouillement réel en `../work/orig.numbers` (non inclus, données de production) et le faux scénario `tests/faux-scenario.pdf` (contenu inventé, généré par `tests/fakepdf.py`). Les chemins sont à adapter. Safari et Google Apps Script n'ont pas été testés automatiquement : ils ont été validés à la main le 3 novembre 2026.
 

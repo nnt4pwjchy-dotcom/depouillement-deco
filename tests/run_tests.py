@@ -3,7 +3,7 @@
 # Construit les deux pages, importe le jeu de test inventé (tests/fixtures, recréé par make_fixtures.py),
 # ouvre chaque onglet sur ordinateur et sur téléphone, contrôle les chiffres clés, exporte la page équipe,
 # la passe au nettoyage de Google (google_strip.py) et la rouvre. Lance ensuite les suites de l'app web : test_script.js, test_numeros.js,
-# test_lecteurs.js, test_web.py et test_banc.py. Sortie : liste OK / ÉCHEC, code 1 si un test échoue.
+# test_couleurs.js, test_lecteurs.js, test_web.py et test_banc.py. Sortie : liste OK / ÉCHEC, code 1 si un test échoue.
 import asyncio, json, os, subprocess, sys, tempfile, re
 from pathlib import Path
 from playwright.async_api import async_playwright
@@ -267,6 +267,9 @@ async def main():
     # version 19 : tout remplacer, renuméroter, annuler (vrai script dans un faux Google)
     r = subprocess.run(['node', str(ROOT / 'tests' / 'test_numeros.js')], capture_output=True, text=True)
     check('remplacement et numéros (tests/test_numeros.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
+    # version 20 : les couleurs d'un tableau, lues dans le fichier, écrites puis annulées (vrai script dans un faux Google)
+    r = subprocess.run(['node', str(ROOT / 'tests' / 'test_couleurs.js')], capture_output=True, text=True)
+    check('couleurs d’un tableau (tests/test_couleurs.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
     # version 18 : lecteurs de PDF et de tableaux
     r = subprocess.run(['node', str(ROOT / 'tests' / 'test_lecteurs.js')], capture_output=True, text=True)
     check('lecteurs (tests/test_lecteurs.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])

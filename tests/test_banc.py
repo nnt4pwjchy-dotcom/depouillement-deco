@@ -4,6 +4,7 @@
 # Données inventées (tests/fixtures), aucune sortie réseau.
 import asyncio, io, json, os, re, subprocess, sys, tempfile, time, traceback
 import openpyxl
+from openpyxl.styles import PatternFill
 from pathlib import Path
 from playwright.async_api import async_playwright, TimeoutError as Delai
 
@@ -75,6 +76,15 @@ async def revenir(pg):
 
 def pdf(nom, fixture): return {'name': nom, 'mimeType': 'application/pdf', 'buffer': (FIX / fixture).read_bytes()}
 
+async def deposer_pdt(pg, nom, fixture):
+    """comme une personne : le bouton, puis la fenêtre du système ; la page peut se redessiner entre les deux (FDS qui arrivent)"""
+    async with pg.expect_file_chooser() as choix: await pg.locator('[data-act=pdtDeposer]').first.click()
+    await (await choix.value).set_files(pdf(nom, fixture))
+
+async def appliquer_pdt(pg):
+    """l'app revient d'elle-même à l'onglet Tournage : aller ailleurs avant croiserait ce retour"""
+    await pg.locator('[data-act=pdtAppliquer]').first.click(); await pg.wait_for_function("() => location.hash === '#tournage'")
+
 def classeur(nom, wb):
     f = io.BytesIO(); wb.save(f)
     return {'name': nom, 'mimeType': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'buffer': f.getvalue()}
@@ -94,7 +104,7 @@ async def plan_de_travail(g):
     check('Tournage sans PDT : l’écran dit quoi faire', 'aucun pdt importé' in await lire(p, '#main'), await lire(p, '#main'))
 
     # la version n'est pas dans le nom du fichier : elle est demandée
-    await p.set_input_files('#pdtFile', pdf('PLAN strips.pdf', 'pdt-3.0.pdf')); await p.wait_for_selector('#pdtVersion')
+    await deposer_pdt(p, 'PLAN strips.pdf', 'pdt-3.0.pdf'); await p.wait_for_selector('#pdtVersion')
     await p.fill('#pdtVersion', 'V 3,0'); await p.press('#pdtVersion', 'Enter'); await p.wait_for_selector('.pvers')
     check('PDT déposé : version demandée, puis relecture avant d’appliquer', await lire(p, 'h1') == 'pdt v3.0' and not await g.google('(M.onglets.PDT ? M.onglets.PDT.dernR() : 0) > 1'), await lire(p, 'h1'))
     points = p.locator('.pver'); inconnu = points.filter(has_text='12pel'); choix = await p.locator('.pver select').evaluate_all('l => l.map(s => s.value)')
@@ -106,7 +116,7 @@ async def plan_de_travail(g):
     check('PDT : relier à un numéro qui n’existe pas est refusé', await inconnu.locator('.err').count() == 1)
     await inconnu.locator('input').fill('302'); await p.keyboard.press('Enter'); await p.wait_for_timeout(150)
     for n in ('307A', '307C'): await points.filter(has_text=n).locator('select').select_option('307')
-    await p.locator('[data-act=pdtAppliquer]').first.click()
+    await appliquer_pdt(p)
     ok = await g.google_devient('!!M.onglets.PDT && M.onglets.PDT.dernR() === 15')
     liens = await g.google("Object.fromEntries(M.onglets.PDT.txt().slice(1).map(l => [l.find(x => /^(12pel|307A|307C|4 B)$/.test(x)), l]).filter(x => x[0]))")
     check('PDT appliqué : 14 lignes dans l’onglet PDT, avec les séquences choisies', ok and '302' in liens['12pel'] and '307' in liens['307A'] and '307' in liens['307C'], liens)
@@ -131,13 +141,13 @@ async def plan_de_travail(g):
 
     # nouveau PDT : ce qui a bougé, puis il remplace le précédent
     await g.google('M.avancer(120000)'); await aller(p, 'tournage')
-    await p.set_input_files('#pdtFile', pdf('PDT 3.1 Strips.pdf', 'pdt-3.1.pdf')); await p.wait_for_selector('table.tb')
+    await deposer_pdt(p, 'PDT 3.1 Strips.pdf', 'pdt-3.1.pdf'); await p.wait_for_selector('table.tb')
     bouge = await p.locator('table.tb tbody tr').all_inner_texts(); appart = [l for l in bouge if 'APPARTEMENT LEA' in l and '18 janv' in l]
     check('nouveau PDT : dates d’avant et d’après', len(appart) == 1 and '20 janv' in appart[0], bouge)
     check('nouveau PDT : les liens choisis pour le précédent sont repris', await p.locator('.pver select:visible').count() == 0 and '3 numéros reliés comme dans le pdt v3.0' in await lire(p, '#main'), await lire(p, '#main'))
     await p.click('[data-act=pdtGarder]'); await p.wait_for_timeout(300); await aller(p, 'tournage')
     check('nouveau PDT mis de côté : le précédent reste, plus d’annonce', await p.locator('.tavis').count() == 0 and await attendre(p, '#hVers', r'PDT\s*V3\.0', 1000), await lire(p, '#main'))
-    await p.set_input_files('#pdtFile', pdf('PDT 3.1 Strips.pdf', 'pdt-3.1.pdf')); await p.wait_for_selector('table.tb'); await p.locator('[data-act=pdtAppliquer]').first.click()
+    await deposer_pdt(p, 'PDT 3.1 Strips.pdf', 'pdt-3.1.pdf'); await p.wait_for_selector('table.tb'); await appliquer_pdt(p)
     check('nouveau PDT appliqué : version et dates à jour', await attendre(p, '#hVers', r'PDT\s*V3\.1') and await g.google("M.onglets.PDT.txt().some(l => l.includes('20/01/2027'))"))
 
     c = await g.ouvrir(CONTRIB, TEL); await aller(c, 'tournage'); await c.wait_for_selector('table.tj')
@@ -182,14 +192,14 @@ async def propositions(g):
 async def episode_un(g):
     """version 19 : le PDT écrit 101, 102… les séquences 1, 2… de l'épisode 1 ; ni numéro changé, ni lien fait à la main"""
     p = await g.ouvrir(ADMIN); await aller(p, 'tournage')
-    await p.set_input_files('#pdtFile', pdf('PDT 4.0 Strips.pdf', 'pdt-ep1.pdf')); await p.wait_for_selector('.pvers')
+    await deposer_pdt(p, 'PDT 4.0 Strips.pdf', 'pdt-ep1.pdf'); await p.wait_for_selector('.pvers')
     t = await lire(p, '#main'); doute = p.locator('.pver', has_text='« 104 »')
     check('épisode 1 : 101, 102… du PDT sont les séquences 1, 2… du dépouillement', '4 numéros de l’épisode 1 reliés : 101 à 104 dans le pdt = 1 à 4 dans le dépouillement' in t, t)
     choix = await p.locator('.pvers').first.locator('select').evaluate_all('l => l.map(s => s.value)')
     check('épisode 1 : un autre décor, ou une lettre en plus, reste à relier sans choix par défaut', 'à vérifier · 3 points' in t and choix == ['', ''], (choix, t))
     check('épisode 1 : les deux décors sont montrés, et la séquence 4 est proposée', 'commissariat séquence 4 dans le dépouillement : appartement lea, salon' in re.sub(r'\s+', ' ', (await doute.inner_text()).lower())
           and await doute.locator('option[value="4"]').count() == 1, await doute.inner_text())
-    await p.locator('[data-act=pdtAppliquer]').first.click(); await g.google_devient('!!M.onglets.PDT && M.onglets.PDT.dernR() === 8')
+    await appliquer_pdt(p); await g.google_devient('!!M.onglets.PDT && M.onglets.PDT.dernR() === 8')
     liens = await g.google("Object.fromEntries(M.onglets.PDT.objets().map(l => [l['NUMERO PDT'], l.SEQUENCE]))")
     check('épisode 1 : l’onglet PDT garde le numéro écrit et la séquence reliée', liens == {'101': '1', '102': '2', '103': '3', '201': '201', '104': '', '104 B': '4B', '104A': ''}, liens)
 
@@ -203,7 +213,7 @@ async def episode_un(g):
     # le choix fait à la main passe avant la règle, et se garde
     await aller(p, 'pdt'); await p.locator('.pver', has_text='« 104 »').locator('select').select_option('4')
     await p.locator('summary', has_text='de l’épisode 1 reliés').click(); await p.locator('.pver', has_text='« 102 »').locator('select').select_option('-')
-    await p.locator('[data-act=pdtAppliquer]').click()
+    await appliquer_pdt(p)
     ok = await g.google_devient("(l => l['104'] === '4' && l['102'] === '-' && l['101'] === '1')(Object.fromEntries(M.onglets.PDT.objets().map(l => [l['NUMERO PDT'], l.SEQUENCE])))")
     await aller(p, 'seq-4'); t = await lire(p, '.deppanel .ctxf')
     check('épisode 1 : le choix fait à la main passe avant la règle', ok and 'lun. 18 janv.' in t and 'écrit « 104 »' in t, t)
@@ -264,8 +274,8 @@ async def versions(g):
     """version 19 : numéros de version tapés par un administrateur ; un numéro ne vaut que pour le fichier en place"""
     await g.google("M.scenarios[0].nom = 'TEST EPISODE1.pdf'")
     p = await g.ouvrir(ADMIN)
-    await aller(p, 'tournage'); await p.set_input_files('#pdtFile', pdf('PDT 3.0 Strips.pdf', 'pdt-3.0.pdf')); await p.wait_for_selector('.pvers')
-    await p.locator('[data-act=pdtAppliquer]').first.click(); await g.google_devient('!!M.onglets.PDT')
+    await aller(p, 'tournage'); await deposer_pdt(p, 'PDT 3.0 Strips.pdf', 'pdt-3.0.pdf'); await p.wait_for_selector('.pvers')
+    await appliquer_pdt(p); await g.google_devient('!!M.onglets.PDT')
     ok = await attendre(p, '#hVers', r'PDT\s*V3\.0'); v = await lire(p, '#hVers')
     check('versions : un numéro absent du nom d’un scénario se voit', ok and v.startswith('scénario v2, v? pdt v3.0 dépouillement v?'), v)
 
@@ -460,7 +470,7 @@ async def excel_telecharge(g):
     async with p.expect_download() as d: await p.click('#xlDown')
     wb = openpyxl.load_workbook(io.BytesIO((await (await d.value).path()).read_bytes())); ws = wb['DEPOUILLEMENT']; col = {' '.join(str(c.value).split()): c.column for c in ws[1]}
     await p.set_input_files('#xlFile', classeur('Dépouillement.xlsx', wb)); t = await lire(p, '.xlres')
-    check('Excel téléchargé, sans changement : l’app le dit, et peut le mettre à la place de tout', 'rien n’a changé' in t and await p.locator('#xlTout').count() == 1 and await p.locator('#impDecalees').count() == 0, t)
+    check('Excel téléchargé, sans changement : l’app le dit, et peut le mettre à la place de tout', 'aucun texte n’a changé' in t and await p.locator('#xlTout').count() == 1 and await p.locator('#impDecalees').count() == 0, t)
     for l in range(2, ws.max_row + 1):
         c = ws.cell(l, col['SEQUENCE'])
         if c.value == '202': ligne = l
@@ -486,6 +496,110 @@ async def excel_telecharge(g):
     await p.click('#impApercu'); await p.locator('#impApercuBox input[value=remplacer]').check(); await p.click('#impGo'); await p.wait_for_selector('#impRes')
     memo = await g.google("M.onglets.CORRESPONDANCES.objets().map(c => c['COLONNE DU FICHIER'] + ' > ' + c['COLONNE DU DEPOUILLEMENT']).join(', ')")
     check('import : une colonne absente du dépouillement et laissée de côté n’est pas gardée comme un choix', memo == 'N° > SEQUENCE, DECOR > DECOR, MEUBLAGE > (non reprise)', memo)
+
+
+# ---------- import : les couleurs du tableau ----------
+FONDS = "Object.fromEntries([...M.onglets.DEPOUILLEMENT.bg].sort())"
+# tout ce qui ne doit pas bouger quand seules les couleurs sont reprises
+TEXTES = "JSON.stringify(['DEPOUILLEMENT', 'QUESTIONS', 'PDT', 'PARAMETRES', 'DECORS'].map(n => M.onglets[n] && M.onglets[n].txt()))"
+def teinte(seq, colonne):
+    """la couleur d'une case du tableau inventé : une par ligne, une plus foncée pour le décor ; MEUBLAGE n'en a pas"""
+    n = sum(map(ord, seq)); return '' if colonne == 'MEUBLAGE' else '#%02x%02x%02x' % ((200 + n % 50, 120 + n % 60, 90) if colonne == 'DECOR' else (230 + n % 20, 215 + n % 30, 200 + n % 40))
+
+def colore(nom, lignes):
+    """le même tableau que xlsx(), titres et cases colorés"""
+    wb = openpyxl.Workbook(); ws = wb.active; H = [' '.join(t.split()) for t in lignes[0]]; i = H.index('SEQUENCE')
+    for r, l in enumerate(lignes, 1):
+        for c, (x, h) in enumerate(zip([*l, *[''] * (len(H) - len(l))], H), 1):
+            if x: ws.cell(r, c).value = x
+            k = '#ffd932' if r == 1 else teinte(l[i], h)
+            if k: ws.cell(r, c).fill = PatternFill('solid', fgColor='FF' + k[1:].upper())
+    return classeur(nom, wb)
+
+async def teintes(g, seqs, colonnes):
+    """les couleurs de ces séquences dans le Sheet, et celles du tableau"""
+    vu = await g.google("(() => { const D = M.onglets.DEPOUILLEMENT, H = D.txt()[0].map(t => t.replace(/\\s+/g, ' ')); return %s.map(s => %s.map(c => D.bg.get(M.seq(s)._ligne + ':' + (H.indexOf(c) + 1)) || '')); })()" % (json.dumps(seqs), json.dumps(colonnes)))
+    return vu, [[teinte(s, c) for c in colonnes] for s in seqs]
+
+async def couleurs(g):
+    """version 20 : le tableau a été importé sans ses couleurs et le dépouillement corrigé depuis ; seules ses couleurs sont reprises, et tout s'annule"""
+    p = await g.ouvrir(ADMIN); await tout_remplacer(p); await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes')
+    # depuis : un texte corrigé, une séquence ajoutée dans l'app, une question ; puis le même fichier, avec ses couleurs et une séquence de plus
+    await g.google("""(() => { const A = 'admin@test.fr', cel = { type: 'cellule', champ: 'cellule', seqColonne: 'SEQUENCE', seq: '203', ligne: M.seq('203')._ligne, colonne: 'EFFET', avant: M.seq('203').EFFET, texte: 'EXT / JOUR', direct: true };
+      M.appel(A, 'proposer', cel); M.appel(A, 'proposer', { type: 'ajout', seqColonne: 'SEQUENCE', apres: '302', apresLigne: M.seq('302')._ligne, direct: true, valeurs: { SEQUENCE: '303', DECOR: 'TOIT' } }); M.appel(A, 'poserQuestion', { seq: '205', question: 'Quel banc ?', pour: ['MES'] }); })()""")
+    avant, textes = await g.google(FONDS), await g.google(TEXTES); lignes = tableau_recent(); de_plus = [''] * len(lignes[0]); de_plus[[' '.join(x.split()) for x in lignes[0]].index('SEQUENCE')] = '999'
+    f = colore('Dépouillement V4.xlsx', lignes + [de_plus]); await aller(p, 'excel'); await p.click('[data-act=webImpReset]'); await p.set_input_files('#xlFile', f); await p.wait_for_selector('#impMap'); await p.click('#impApercu')
+    await p.check('#impModes input[value=couleurs]'); await p.wait_for_selector('#impColorer'); t = await lire(p, '#impApercuBox')
+    check('couleurs seules : l’aperçu compte les cases, et dit ce qui n’a pas de séquence en face', re.search(r'\d+ cases prennent une couleur \d+ cases changent de couleur \d+ séquences reliées', t) and '1 ligne du tableau n’est pas dans le dépouillement' in t and '1 ligne du dépouillement n’est pas dans le tableau' in t, t)
+    check('couleurs seules : toutes les colonnes sont reprises, DATE TOURNAGE comprise', await p.locator('#impNonRep').count() == 0, t)
+    check('couleurs seules : rien n’est écrit avant l’accord', await g.google(FONDS) == avant)
+    # quelqu'un écrit dans le dépouillement pendant l'aperçu : l'app relie de nouveau le tableau, sans rien demander
+    await g.google("M.onglets.DEPOUILLEMENT.ecrire(M.seq('1')._ligne, 16, 'Tapé pendant l’aperçu')"); textes = await g.google(TEXTES)
+    await p.click('#impColorer'); await p.wait_for_selector('#impRes'); t = await lire(p, '#impRes')
+    vu, veut = await teintes(g, ['1', '4 B', '202', '203', '205', '311 BIS'], ['SEQUENCE', 'DECOR', 'ACTION', 'MEUBLAGE', 'DATE TOURNAGE', 'REGION'])
+    check('couleurs seules : chaque séquence a celles du tableau, sous son numéro d’aujourd’hui', vu == veut, (vu, veut))
+    check('couleurs seules : aucun texte ne change, une séquence absente du tableau garde les siennes', await g.google(TEXTES) == textes and 'aucun texte n’a changé' in t and (await teintes(g, ['303'], ['DECOR']))[0] == [['']], t)
+    n = int(re.sub(r'\D', '', re.search(r'reprises : ([\d\s]+) cases', t)[1])); apres = await g.google(FONDS)
+    check('couleurs seules : le compte est juste', n == len({k for k in {*avant, *apres} if avant.get(k) != apres.get(k)}), (n, t))
+    await aller(p, 'sequences'); c = "getComputedStyle([...document.querySelectorAll('table.dep tbody tr[data-h]')].find(l => l.querySelector('td.first').textContent.trim() === '203').cells[4]).backgroundColor"; r, v, b = (int(teinte('203', 'DECOR')[i:i + 2], 16) for i in (1, 3, 5))
+    check('couleurs seules : le tableau de l’app les montre', await p.wait_for_function(f"() => {c} === 'rgb({r}, {v}, {b})'") is not None, await p.evaluate(c))
+    await aller(p, 'excel'); await p.click('#impUndo'); await p.click('#impUndo'); ok = await attendre(p, '#impOk', 'Reprise des couleurs annulée')
+    check('couleurs seules annulées en un clic : celles d’avant reviennent, les textes ne bougent pas', ok and await g.google(FONDS) == avant and await g.google(TEXTES) == textes, await lire(p, '#impOk'))
+    # une deuxième fois, annulée depuis l'Historique ; l'écran se redessine pendant que le fichier se choisit
+    async with p.expect_file_chooser() as choix: await p.click('label:has(#xlFile)')
+    ouvert = await choix.value; await p.evaluate("() => window.__web.app.render()"); await ouvert.set_files(f)
+    check('fichier choisi pendant que l’écran se redessine : il n’est pas perdu', await attendre(p, '#impMap', 'SEQUENCE')); await p.click('#impApercu'); await p.check('#impModes input[value=couleurs]'); await p.click('#impColorer'); await p.wait_for_selector('#impRes')
+    await aller(p, 'journal'); await p.wait_for_selector('#jImports'); b = p.locator('[data-act=webJImport]').first; t = await lire(p, '#jImports .jrow >> nth=0'); await b.click(); arme = await b.inner_text(); await b.click(); ok = await attendre(p, '#jMsg', 'Reprise des couleurs annulée')
+    check('couleurs : dans l’Historique, avec leur nombre, et annulables de là', f'couleurs reprises : {n} cases' in t and 'remettre les couleurs d’avant' in arme.lower() and ok and await g.google(FONDS) == avant, (t, arme))
+
+async def couleurs_import(g):
+    """version 20 : elles arrivent avec le tableau, qu'il remplace tout ou case par case ; ou l'app dit pourquoi elle ne peut pas les reprendre"""
+    avant, textes = await g.google(FONDS), await g.google(ETAT); p = await g.ouvrir(ADMIN); lignes = tableau_recent(); f = colore('Dépouillement V4.xlsx', lignes); S, H = ['1', '4 B', '202', '203', '205', '311 BIS'], ['SEQUENCE', 'DECOR', 'ACTION', 'MEUBLAGE', 'REGION']
+    async def deposer(fichier, mode='tout'):
+        await aller(p, 'excel')
+        if await p.locator('[data-act=webImpReset]').count(): await p.click('[data-act=webImpReset]')
+        await p.set_input_files('#xlFile', fichier); await p.wait_for_selector('#impMap'); await p.click('#impApercu'); await p.wait_for_selector('#impModes')
+        if mode: await p.check(f'#impModes input[value={mode}]'); await p.wait_for_selector('#impRemplacer')
+    await deposer(f); coche = await p.is_checked('#impAvecCouleurs'); await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes'); vu, veut = await teintes(g, S, H)
+    check('remplacer : les couleurs du tableau sont reprises d’office', coche and vu == veut and 'les couleurs sont celles du tableau' in await lire(p, '#impRes'), (coche, vu, veut))
+    await p.click('#impUndo'); await p.click('#impUndo'); await attendre(p, '#impOk', 'revenu comme avant')
+    check('remplacement avec couleurs annulé : textes et couleurs d’avant', await g.google(FONDS) == avant and await g.google(ETAT) == textes)
+    await deposer(f); await p.uncheck('#impAvecCouleurs'); await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes'); vu, _ = await teintes(g, ['202', '203', '205'], ['DECOR'])
+    check('remplacer sans les couleurs : chaque séquence garde les siennes, même renumérotée', vu == [[''], ['#fff2cc'], ['#d9d2e9']], vu)
+    # case par case, puis les couleurs du même tableau
+    await g.google('nouveau()'); await p.context.close(); p = await g.ouvrir(ADMIN); T = [['SEQUENCE', 'DECOR', 'MEUBLAGE', 'NOTES'], ['1', 'GARAGE', 'Établi neuf', ''], ['205', 'QUAI', '', 'Nuit']]
+    await deposer(colore('Correctif.xlsx', T), ''); await p.locator('#impApercuBox input[value=remplacer]').first.check(); await p.click('#impGo'); await p.wait_for_selector('#impAussiCouleurs'); await p.click('#impAussiCouleurs'); await p.wait_for_selector('#impColorer'); await p.click('#impColorer'); await attendre(p, '#impRes', 'Couleurs du tableau reprises'); vu, veut = await teintes(g, ['1', '205'], T[0])
+    check('case par case : les couleurs du même tableau se reprennent juste après, séquence ajoutée comprise', vu == veut and (await teintes(g, ['2'], ['DECOR']))[0] == [['#f4cccc']] and await g.google("M.seq('1').MEUBLAGE") == 'Établi neuf', (vu, veut))
+    # rien à reprendre, ou pas possible : l'app dit pourquoi
+    async def pourquoi(fichier): await deposer(fichier, ''); return await p.is_disabled('#impModes input[value=couleurs]'), await lire(p, '#impModes .impmode >> nth=2')
+    sans, csv = await pourquoi(xlsx('Sans couleur.xlsx', T)), await pourquoi({'name': 'Tableau.csv', 'mimeType': 'text/csv', 'buffer': 'SEQUENCE,DECOR\n1,GARAGE\n'.encode()})
+    check('couleurs : un tableau qui n’en a pas, ou un format qui ne les donne pas : le choix est fermé et dit pourquoi', sans[0] and 'aucune couleur de fond lue' in sans[1] and csv[0] and '.xlsx' in csv[1], (sans, csv))
+    await p.check('#impModes input[value=tout]'); await p.wait_for_selector('#impRemplacer'); t = await lire(p, '#impCouleurs')
+    check('remplacer par un tableau sans couleur : dit que chaque séquence garde les siennes', await p.locator('#impAvecCouleurs').count() == 0 and 'garde ses couleurs' in t, t)
+    await g.google("M.forcer = { VERSION: 'v19-1' }"); await revenir(p); await p.wait_for_function('() => window.__web.scriptVieux'); vieux = await pourquoi(f); await p.check('#impModes input[value=tout]'); await p.wait_for_selector('#impRemplacer'); await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes')
+    envoye = await g.google("(({ corps }) => ['couleurs' in corps, corps.lignes.some(l => 'fonds' in l)])(appels.filter(a => a.action === 'remplacerDepouillement').pop())"); await g.google('M.forcer = null')
+    check('couleurs : avec l’ancien script, le choix est fermé, et un remplacement n’en envoie pas', vieux[0] and 'nouveau script' in vieux[1] and envoye == [False, False], (vieux, envoye))
+
+async def couleurs_ailleurs(g):
+    """version 20 : tableau envoyé par un contributeur (repris au téléphone), Google Sheet du Drive, Excel téléchargé depuis l'app"""
+    lignes = tableau_recent(); H = ['SEQUENCE', 'DECOR', 'ACTION', 'MEUBLAGE']
+    c = await g.ouvrir(CONTRIB); await aller(c, 'excel'); await c.set_input_files('#xlFile', colore('Tableau de Cleo.xlsx', lignes)); await c.click('#impEnvoyer'); await attendre(c, '#impOk', 'envoyé')
+    p = await g.ouvrir(ADMIN, TEL); await aller(p, 'propositions'); await p.click('[data-act=webPTableau]'); await p.wait_for_selector('#impMap'); await p.click('#impApercu'); await p.check('#impModes input[value=couleurs]'); await p.wait_for_selector('#impColorer')
+    bas = await p.evaluate(MESURE, [12.5, True]); await p.click('#impColorer'); await p.wait_for_selector('#impRes'); vu, _ = await teintes(g, ['1', '302'], H)
+    check('couleurs d’un tableau envoyé par un contributeur, reprises au téléphone', vu == [[teinte(s, h) for h in H] for s in ('1', '302')], vu)
+    check('couleurs au téléphone : rien ne dépasse, textes et boutons assez grands', bas['depasse'] <= 0 and not bas['petits'] and not bas['bas'], bas)
+    await g.google('nouveau()'); await p.context.close(); p = await g.ouvrir(ADMIN)
+    lien = await g.google("""(() => { const f = M.fichier('Tableau en ligne', 'application/vnd.google-apps.spreadsheet', M.racine, ''), F = new M.Feuille('Feuille 1', [['SEQUENCE', 'DECOR', 'PATINE'], ['1', 'GARAGE', 'Rouille'], ['2', 'GARAGE', '']]);
+      F.fond(1, 1, '#ffd932'); F.fond(2, 1, '#aabbcc'); F.fond(2, 2, '#112233'); M.autresClasseurs[f.id] = { 'Feuille 1': F }; return 'https://docs.google.com/spreadsheets/d/' + f.id + '/edit'; })()""")
+    await aller(p, 'excel'); await p.fill('#impLien', lien); await p.click('#impDriveBtn'); await p.wait_for_selector('#impMap'); await p.click('#impApercu'); await p.check('#impModes input[value=couleurs]'); await p.wait_for_selector('#impColorer'); t = await lire(p, '#impCompte'); absente = await lire(p, '#impNonRep'); await p.click('#impColorer'); await p.wait_for_selector('#impRes'); vu, _ = await teintes(g, ['1', '2', '3'], ['SEQUENCE', 'DECOR'])
+    check('couleurs d’un Google Sheet : reprises ; une case sans couleur dans le tableau perd la sienne, c’est annoncé', vu == [['#aabbcc', '#112233'], ['', ''], ['', '#d9ead3']] and '1 case perd sa couleur' in t, (vu, t))
+    check('couleurs : une colonne que le dépouillement n’a pas est annoncée, pas créée', absente.endswith(': patine') and not await g.google("M.onglets.DEPOUILLEMENT.txt()[0].includes('PATINE')"), absente)
+    # téléchargé depuis l'app, une couleur changée dans Excel, réimporté
+    async with p.expect_download() as d: await p.click('#xlDown')
+    wb = openpyxl.load_workbook(io.BytesIO((await (await d.value).path()).read_bytes())); ws = wb['DEPOUILLEMENT']; col = {' '.join(str(x.value).split()): x.column for x in ws[1]}
+    l = next(r for r in range(2, ws.max_row + 1) if ws.cell(r, col['SEQUENCE']).value == '302'); ws.cell(l, col['ACTION']).fill = PatternFill('solid', fgColor='FF00FF00'); avant = await g.google(FONDS)
+    await p.click('[data-act=webImpReset]'); await p.set_input_files('#xlFile', classeur('Dépouillement.xlsx', wb)); await p.click('#xlCouleurs'); await p.wait_for_selector('#impColorer'); t = await lire(p, '#impCompte'); await p.click('#impColorer'); await p.wait_for_selector('#impRes'); apres = await g.google(FONDS)
+    check('Excel téléchargé, une couleur changée : elle seule change dans le dépouillement', '1 case prend une couleur' in t and {k: v for k, v in apres.items() if avant.get(k) != v} == {f'{l}:' + str(col['ACTION']): '#00ff00'} and len(apres) == len(avant) + 1, (t, len(avant), len(apres)))
 
 
 # ---------- numéros décalés entre le dépouillement et le scénario ----------
@@ -544,11 +658,11 @@ async def numeros_decales(g):
 async def dates_a_verifier(g):
     """le tableau est décalé et un PDT arrive : il donne la date d'une autre séquence ; un lien fait à la main est sûr"""
     await g.google(DECALER); p = await g.ouvrir(ADMIN); await aller(p, 'tournage')
-    await p.set_input_files('#pdtFile', pdf('PDT 3.0.pdf', 'pdt-3.0.pdf')); await p.wait_for_selector('.pvers'); t = await lire(p, '.pvers')
+    await deposer_pdt(p, 'PDT 3.0.pdf', 'pdt-3.0.pdf'); await p.wait_for_selector('.pvers'); t = await lire(p, '.pvers')
     check('PDT à relire : les séquences dont il écrit un autre décor sont nommées', '2 séquences n’ont pas le même décor dans ce pdt et dans le dépouillement' in t and '202 : parking dans ce pdt, garage, bureau dans le dépouillement' in t and '203 : commissariat dans ce pdt, parking dans le dépouillement' in t, t)
     for n, a in (('12pel', '204'), ('307A', '307'), ('307C', '307')):
         x = p.locator('.pver', has_text=n); await x.locator('select').select_option(label='Autre séquence…'); await x.locator('input').fill(a); await p.keyboard.press('Enter'); await p.wait_for_timeout(100)
-    await p.locator('[data-act=pdtAppliquer]').first.click(); await g.google_devient('!!M.onglets.PDT && M.onglets.PDT.dernR() > 5'); await p.wait_for_timeout(400); await aller(p, 'tournage')
+    await appliquer_pdt(p); await g.google_devient('!!M.onglets.PDT && M.onglets.PDT.dernR() > 5'); await p.wait_for_timeout(400); await aller(p, 'tournage')
     t, j = await lire(p, '.tavis'), re.sub(r'\s+', ' ', await p.locator('table.tj tbody', has_text='19 janv').inner_text())
     check('Tournage : les dates à vérifier sont comptées en haut', '2 séquences ont une date à vérifier' in t and 'le scénario n’a pas la même séquence' in t and 'voir les numéros' in t, t)
     check('Tournage par jour : le décor du PDT à côté du nôtre ; un lien fait à la main n’est pas mis en doute', re.search(r'GARAGE ↳ BUREAU.{0,3}À VÉRIFIER.{0,3}PARKING dans le PDT', j) and re.search(r'PARKING.{0,3}À VÉRIFIER.{0,3}COMMISSARIAT dans le PDT', j) and '202 ?' in j and '203 ?' in j and re.search(r'\b204\b(?! \?)', j), j)
@@ -719,6 +833,12 @@ async def reseau(g):
     await g.google('pannes.length = 0'); await aller(p, 'projet'); await aller(p, 'personnes')
     check('… et l’écran rouvert se lit à nouveau', await attendre(p, '#main', 'contrib@test.fr'), await lire(p, '#main'))
 
+    # la page Projet s'ouvre pendant une relecture lente, qui ne trouve rien de nouveau (les FDS, lues juste avant, ne le sont pas de nouveau)
+    await aller(p, 'projet'); await p.click('#webReloadBtn'); await p.wait_for_function('() => !window.__web.fetching'); await aller(p, 'sequences')
+    await g.google("pannes.push({ action: 'projet', attente: 700, fois: 1 })"); await revenir(p); await aller(p, 'projet'); pendant = await p.is_disabled('#webReloadBtn')
+    await p.wait_for_function('() => !window.__web.fetching'); await p.wait_for_timeout(200)
+    check('Projet ouvert pendant une relecture : « Rafraîchir » redevient cliquable quand elle finit', pendant and await p.is_enabled('#webReloadBtn'), pendant)
+
 
 # ---------- historique complet ----------
 async def historique(g):
@@ -781,7 +901,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
+            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])
