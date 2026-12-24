@@ -683,6 +683,9 @@ async def dates_a_verifier(g):
     for h in ('seq-203', 'seq-204', 'decor-paris-parking', 'decor-paris-commissariat'): await aller(p, h); dates[h] = 'à vérifier' in re.sub(r'(?i)numéros? à vérifier', '', await p.locator('#main').evaluate('e => e.textContent')).lower()
     check('page de la séquence et fiche décor : même marque', dates == {'seq-203': True, 'seq-204': False, 'decor-paris-parking': True, 'decor-paris-commissariat': False}, dates)
 
+    await aller(p, 'decors'); await p.click('[data-act=decMode][data-val=tour]'); t, L = await lire(p, '.tavis'), {v[0]: dict(v[2]) for v in await p.evaluate(VILLES)}['LYON']
+    check('Décors par lieu tournage : la ville qui est peut-être celle d’une autre séquence est dite, pas celle d’un lien fait à la main', '1 séquence a une ville à vérifier' in t and 'la ville est peut-être celle d’une autre' in t and L == {'COMMISSARIAT · PARIS': '204', 'GARAGE · LYON': '202 ? (numéro à vérifier)'}, (t, L))
+
     # une FDS cite un numéro décalé : son décor n'est pas celui de la ligne
     await g.google("{ const D = M.onglets.DEPOUILLEMENT; D.ecrire(M.seq('4 B')._ligne, D.txt()[0].indexOf('SEQUENCE') + 1, '4 C'); D.ecrire(M.seq('205')._ligne, D.txt()[0].indexOf('SEQUENCE') + 1, '201'); }")
     await revenir(p); await p.wait_for_timeout(700); await aller(p, 'tournage'); await p.locator('a[href^="#fds-"]').first.click(); await p.wait_for_selector('.view-title'); t = await lire(p, '#main')
@@ -698,6 +701,71 @@ async def import_decale(g):
     check('import : les numéros du tableau qui ne sont pas ceux du scénario sont annoncés dans l’aperçu', '5 numéros de ce tableau à vérifier' in t and re.search(r'séq\. 203 · parking[^:]*: dans le scénario, commissariat, bureau', t) and re.search(r'séq\. 205 · commissariat[^:]*: pas dans le scénario', t), t)
     await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes #impNumeros'); t = await lire(p, '#impNumeros'); await p.click('#impNumeros a[href="#numeros"]'); await p.wait_for_selector('#nuGo')
     check('import : après le remplacement, le résultat mène à la liste des numéros', '5 numéros à vérifier' in t and [l[1] for l in await p.evaluate(LISTE)] == ['201', '202', '203', '204', '302'], t)
+
+
+# ---------- villes de tournage (version 22) : Décors « Par lieu tournage », filtre du tableau ----------
+VILLES = """() => [...document.querySelectorAll('section.ville')].map(v => [v.querySelector('h2').textContent, v.querySelector('.vhead > .num').textContent,
+    [...v.querySelectorAll('.drow2')].map(d => [d.querySelector('.dn').textContent + ' · ' + (d.querySelector('.dm').textContent.match(/Lieu : ([A-Z]+)/) || [])[1], [...d.querySelectorAll('.seqlink')].map(x => x.textContent).join(' ')])])"""
+VILLES_PDT = [('1', 'GRENOBLE'), ('2', 'Grenoble'), ('3', 'GRENOBLE'), ('201', 'ROUEN'), ('4', 'LYON ?'), ('4 B', 'LYON ?'), ('202', 'LYON'), ('203', ''), ('301', 'XXX (Suisse)'), ('307', 'XXX (Suisse)'), ('307', 'ROUEN'), ('302', 'XXX (Suisse)'), ('311 BIS', '')]
+METTRE_PDT = "M.ajouterOnglet('PDT', %s)" % json.dumps([['SEQUENCE', 'DATE', 'JOUR', 'VILLE', 'NUMERO PDT', 'DECOR PDT', 'PAGES', 'NOTE', 'VERSION', 'FICHIER', 'CLE FICHIER']]
+    + [[n, f'{4 + i:02}/01/2027', f'J{i + 1}', v, n, '', '', '', '3.0', 'PDT 3.0.pdf', 'cle'] for i, (n, v) in enumerate(VILLES_PDT)])
+LIGNES = "() => [...document.querySelectorAll('table.dep tr[data-h] .rowl')].map(e => e.textContent.trim())"
+
+async def villes_tournage(g):
+    vues = lambda pg: pg.locator('[data-act=decMode]').all_text_contents()
+    async def voir(pg, vue): await aller(pg, 'decors'); await pg.click(f'[data-act=decMode][data-val={vue}]')
+    async def filtrer(sel, texte):
+        o = p.locator(sel + ' option'); await p.select_option(sel, index=next(i for i, x in enumerate(await o.all_text_contents()) if x.startswith(texte)))
+    p = await g.ouvrir(ADMIN); await aller(p, 'sequences'); n = await p.locator('#fVilleTour').count(); await aller(p, 'decors'); v = await vues(p)
+    check('sans PDT : pas de vue ni de filtre par ville de tournage', n == 0 and v == ['Par lieu scénario', 'Par épisode'], (n, v))
+    await g.google(METTRE_PDT); await revenir(p); await p.wait_for_selector('[data-act=decMode][data-val=tour]'); v = await vues(p); await voir(p, 'tour'); L = await p.evaluate(VILLES)
+    check('Décors : « Par lieu scénario », « Par lieu tournage », « Par épisode »', v == ['Par lieu scénario', 'Par lieu tournage', 'Par épisode'], v)
+    check('par lieu tournage : les villes écrites dans le PDT (majuscules ou non), un décor tourné dans deux villes est dans les deux, les séquences sans ville à la fin', L == [
+        ['GRENOBLE', '2 décors · 3 séq.', [['GARAGE · LYON', '1 2'], ['RUE · LYON', '3']]],
+        ['XXX (Suisse)', '3 décors · 3 séq.', [['HOTEL · GAND', '302'], ['QUAI · GAND', '301'], ['RUE · GAND', '307']]],
+        ['LYON ?', '1 décor · 2 séq.', [['APPARTEMENT LEA · LYON', '4 B 4']]],
+        ['ROUEN', '2 décors · 2 séq.', [['GARAGE · LYON', '201'], ['RUE · GAND', '307']]],
+        ['LYON', '1 décor · 1 séq.', [['PARKING · PARIS', '202']]],
+        ['Ville non renseignée', '2 décors · 3 séq.', [['COMMISSARIAT · PARIS', '203 204'], ['HOTEL · GAND', '311 BIS']]]], L)
+    t = await lire(p, '.view-title'); await p.fill('#decQ', 'gar'); await p.wait_for_timeout(300)
+    check('par lieu tournage : villes et décors comptés une fois, y compris avec un mot cherché', '5 villes · 8 décors' in t and '2 villes · 1 décor' in await lire(p, '.view-title') and [x[0] for x in await p.evaluate(VILLES)] == ['GRENOBLE', 'ROUEN'], (t, await lire(p, '.view-title')))
+    await p.fill('#decQ', ''); await p.wait_for_timeout(300); await filtrer('#decVilleSel', 'ROUEN'); t, L = await lire(p, '.view-title'), [x[0] for x in await p.evaluate(VILLES)]; await p.select_option('#epSel', '2'); await p.wait_for_timeout(150); L2 = [x[0] for x in await p.evaluate(VILLES)]
+    await p.select_option('#epSel', '1'); await p.wait_for_timeout(150); L1 = [x[0] for x in await p.evaluate(VILLES)]; await p.select_option('#epSel', ''); await p.wait_for_timeout(150)
+    check('par lieu tournage : une seule ville choisie ; elle le reste dans un épisode qui y tourne, et le filtre tombe dans un autre', 'rouen · 2 décors' in t and L == L2 == ['ROUEN'] and L1 == ['GRENOBLE', 'LYON ?'], (t, L, L2, L1))
+
+    await aller(p, 'chiffres'); await p.locator('[data-act=goRegion]', has_text='BELGIQUE').first.click(); await p.wait_for_selector('.dvues'); v, t = await p.locator('[data-act=decMode][aria-pressed=true]').text_content(), await lire(p, '.view-title')
+    check('Chiffres : une région mène à ses décors par lieu scénario, même si l’autre vue était choisie', v == 'Par lieu scénario' and 'belgique' in t and [x[0] for x in await p.evaluate(VILLES)] == ['GAND'], (v, t))
+
+    # la vue choisie est gardée ; « suivant » d'une fiche décor suit son ordre, chaque décor une fois
+    await p.reload(); await g.entrer(p); await aller(p, 'decors'); garde = await p.locator('[data-act=decMode][aria-pressed=true]').get_attribute('data-val'); await p.click('.drow2 summary'); await p.click('.drow2[open] .dbody p a'); ordre = []
+    while len(ordre) < 12:
+        await p.wait_for_selector('.dband h1'); ordre.append(await p.inner_text('.dband h1')); s = p.locator('.dpager a[title^="Décor suivant"]')
+        if not await s.count(): break
+        await s.click(); await p.wait_for_timeout(120)
+    check('par lieu tournage : vue gardée à la prochaine ouverture, et parcourue de fiche en fiche', garde == 'tour' and ordre == ['GARAGE', 'RUE', 'HOTEL', 'QUAI', 'RUE', 'APPARTEMENT LEA', 'PARKING', 'COMMISSARIAT'], (garde, ordre))
+
+    # tableau : la ville limite le menu des décors, et le lieu limite celui des villes
+    await aller(p, 'sequences'); menu = await p.locator('#fVilleTour option').all_text_contents(); await filtrer('#fVilleTour', 'XXX'); L, t, D = await p.evaluate(LIGNES), await lire(p, '.activef'), await p.locator('#fDecor option').all_text_contents()
+    check('tableau : filtre « Ville de tournage »', menu == ['Toutes les villes de tournage', 'GRENOBLE · 3 séq.', 'XXX (Suisse) · 3 séq.', 'LYON ? · 2 séq.', 'ROUEN · 2 séq.', 'LYON · 1 séq.', 'Ville non renseignée · 3 séq.'] and L == ['301', '302', '307'] and 'ville de tournage : xxx (suisse) · 3 séquences sur 13' in t and D == ['Tous les décors', 'HOTEL', 'QUAI', 'RUE'], (menu, L, t, D))
+    await p.select_option('#epSel', '1'); await p.wait_for_timeout(150); a = [await p.locator('#fVilleTour option:checked').text_content(), await p.evaluate(LIGNES)]; await p.select_option('#epSel', ''); await p.click('.activef [data-act=clearFilters]'); b = [await p.input_value('#fVilleTour'), len(await p.evaluate(LIGNES))]
+    check('tableau : la ville choisie reste écrite dans un épisode qui n’y tourne pas ; « Tout afficher » l’enlève', a == ['XXX (Suisse) · 0 séq.', []] and b == ['', 13], (a, b))
+    await filtrer('#fVille', 'LYON'); menu = await p.locator('#fVilleTour option').all_text_contents(); await p.select_option('#fDecor', label='RUE'); await filtrer('#fVilleTour', 'ROUEN'); t = await lire(p, '.activef'); await filtrer('#fVille', 'Tous'); await filtrer('#fVilleTour', 'Ville non'); L, t2 = await p.evaluate(LIGNES), await lire(p, '.activef')
+    check('tableau : lieu et ville se combinent ; un décor qui n’est pas tourné dans la ville choisie n’est plus filtré', menu == ['Toutes les villes de tournage', 'GRENOBLE · 3 séq.', 'LYON ? · 2 séq.', 'ROUEN · 1 séq.'] and 'lieu : lyon · ville de tournage : rouen · 1 séquence sur 13' in t and 'décor' not in t and L == ['203', '204', '311 BIS'] and 'ville de tournage : non renseignée' in t2, (menu, t, L, t2))
+    await filtrer('#fVille', 'PARIS'); await voir(p, 'ep'); await p.locator('table.mtable tr', has_text='GARAGE').first.locator('.mcb').first.click(); await p.wait_for_selector('table.dep'); L, t = await p.evaluate(LIGNES), await lire(p, '.activef')
+    check('par épisode : un nombre mène à ses séquences, même si le tableau était filtré', L == ['1', '2'] and 'lieu' not in t and 'ville' not in t, (L, t))
+
+    # téléphone : trois noms lisibles, filtres sur une colonne, dernier bouton à l'écran
+    for largeur in (390, 320):
+        c = await g.ouvrir(CONTRIB, dict(TEL, viewport={'width': largeur, 'height': 664})); await voir(c, 'tour'); m = await c.evaluate(MESURE, [12.5, True]); n = await c.locator('.dvues button').evaluate_all("L => L.filter(b => b.scrollWidth <= b.clientWidth && b.getBoundingClientRect().right <= innerWidth).length"); bas = []
+        for h, nom in (('decors', 'decors'), ('sequences', 'table')):
+            await aller(c, h); await c.click(f'[data-act=sheet][data-val={nom}]'); await c.wait_for_timeout(250)
+            bas.append(await c.evaluate("() => { const f = document.querySelector('.fsheet.open'), b = f.querySelector('.sfoot .btn').getBoundingClientRect(); return [f.scrollWidth <= f.clientWidth, b.left >= 0 && b.right <= innerWidth && b.top >= 0 && b.bottom <= innerHeight, f.innerText.includes('VILLE DE TOURNAGE')]; }")); await c.click('.fsheet.open .sfoot .btn')
+        check(f'téléphone de {largeur} px : les trois vues et les filtres tiennent dans l’écran', n == 3 and bas == [[True] * 3] * 2 and not m['petits'] and not m['bas'] and m['depasse'] <= 0, (n, bas, m))
+
+    # le PDT suivant n'écrit plus de ville : la vue et le filtre disparaissent, tout est de nouveau affiché
+    await aller(p, 'sequences'); await p.click('.activef [data-act=clearFilters]'); await p.select_option('#epSel', ''); await filtrer('#fVilleTour', 'LYON ?'); await g.google("M.onglets.PDT.txt().forEach((l, i) => { if (i) M.onglets.PDT.ecrire(i + 1, 4, ''); })"); await revenir(p)
+    ok = await p.wait_for_function("() => !document.getElementById('fVilleTour')"); n = len(await p.evaluate(LIGNES)), await p.locator('#fDecor optgroup option').count(); await aller(p, 'decors'); v = await vues(p)
+    check('PDT sans ville : la vue et le filtre partent, rien ne reste caché', ok and n == (13, 8) and v == ['Par lieu scénario', 'Par épisode'], (n, v))
 
 
 # ---------- carte « À vérifier » ----------
@@ -976,7 +1044,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, deconnexion):
+            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, villes_tournage, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])

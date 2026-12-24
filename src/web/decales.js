@@ -100,10 +100,12 @@ function avisNumero(s) {
   const d = s.decale; if (!d) return '';
   return `<div class="ecartbox" role="note"><b>⚠ Numéro à vérifier</b> <span>Dans ${NOM_REF[d.ref]}, ${d.la ? `la ${esc(s.label)} est <b>${esc(d.la.nom)}</b>.` : `il n’y a pas de ${esc(s.label)}.`}${d.ici ? ` Cette séquence y ressemble à la ${esc(d.ici.num)}, <b>${esc(d.ici.nom)}</b>.` : ''}</span> ${lienNumeros(' small')}</div>`;
 }
-// en haut de l'onglet Tournage : seulement s'il y a des dates dont on doute
-function annonceDecales() {
-  const L = S.seqs.filter(s => infoTour(s).dates.some(d => douteuse(s, d))), n = L.length; if (!n) return '';
-  return `<div class="tavis"><p><b>${pluriel(n, 'séquence')} ${n > 1 ? 'ont' : 'a'} une date à vérifier.</b> Sous ${n > 1 ? 'leur' : 'son'} numéro, ${nomRefs(L.map(s => s.decale))} n’a pas la même séquence que le dépouillement : la date est peut-être celle d’une autre.</p>${lienNumeros()}</div>`;
+// la ville du PDT est alors aussi peut-être celle d'une autre, sauf si une ligne reliée à la main l'écrit
+const villeDouteuse = (s, key) => !!key && douteuse(s, { sur: infoTour(s).lignes.some(x => normKey(x.l.ville || '') === key && lieeMain(x.l)) });
+// en haut de l'onglet Tournage (date) et de Décors « Par lieu tournage » (ville) : seulement s'il y a de quoi douter
+function annonceDecales(quoi = 'date') {
+  const L = S.seqs.filter(s => (quoi === 'ville' ? clesVille(s).some(k => villeDouteuse(s, k)) : infoTour(s).dates.some(d => douteuse(s, d)))), n = L.length; if (!n) return '';
+  return `<div class="tavis"><p><b>${pluriel(n, 'séquence')} ${n > 1 ? 'ont' : 'a'} une ${quoi} à vérifier.</b> Sous ${n > 1 ? 'leur' : 'son'} numéro, ${nomRefs(L.map(s => s.decale))} n’a pas la même séquence que le dépouillement : la ${quoi} est peut-être celle d’une autre.</p>${lienNumeros()}</div>`;
 }
 // un PDT à relire : séquences au numéro décalé qu'il daterait, alors qu'il écrit un autre décor
 function decalesDuPdt(lignes) {
