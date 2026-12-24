@@ -47,7 +47,8 @@
  *   - recapQuotidien, vers 8 h : récap à chaque personne qui l'a choisi (« Mes e-mails »), seulement s'il y a du nouveau ;
  *   - envoyerAlertes, toutes les 5 minutes : alertes groupées (envoi après 10 min sans nouvel événement, au plus tard 30 min
  *     après le premier), selon le choix de chacun (Toutes / Seulement ce qui me concerne / Aucune) ; tableau de consultation remis à jour ;
- *   - photoQuotidienne, vers 3 h : photo du dépouillement dans VERSIONS s'il a changé ; une fois par semaine, copie complète du Sheet.
+ *   - photoQuotidienne, vers 3 h : photo du dépouillement dans VERSIONS s'il a changé ; une fois par semaine, copie complète du Sheet
+ *     et ménage des vieilles sauvegardes (menageVersions_).
  * Expéditeur des e-mails : « Dépouillement {TITRE du projet} ». Quota Gmail : environ 100 destinataires par jour
  * (compte gratuit) ; quand il est épuisé, les e-mails ne partent plus jusqu'au lendemain (noté dans les journaux d'exécution).
  *
@@ -56,7 +57,7 @@
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'v24-1';
+var VERSION = 'v24-2';
 var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL', soum: 'SOUMISSIONS',
   questions: 'QUESTIONS', remarques: 'REMARQUES', demandes: 'DEMANDES', pdt: 'PDT', reperages: 'REPERAGES', intentions: 'INTENTIONS' };
 // version 14 (décision du 20/12/2026) : plus que deux rôles. Une ligne « lecteur » restée dans UTILISATEURS = rôle illisible, sans accès.
@@ -2291,26 +2292,78 @@ function photoQuotidienne() {
   MEMO_ = {};
   Logger.log(JSON.stringify(prendrePhoto_(false)));
   try { Logger.log(JSON.stringify(copieComplete_())); } catch (e) { Logger.log('Copie complète non faite : ' + (e && e.message)); }
+  try { Logger.log(JSON.stringify(menageVersions_())); } catch (e) { Logger.log('Ménage des sauvegardes non fait : ' + (e && e.message)); }
 }
 /**
  * Version 18 : la photo de la nuit ne garde que l'onglet DEPOUILLEMENT. Chaque semaine, le Sheet entier (tous les onglets) est copié
- * dans VERSIONS, sous le nom « Copie complète AAAA-MM-JJ · … ». Les 8 dernières copies sont gardées, les plus anciennes vont à la corbeille.
+ * dans VERSIONS, sous le nom « Copie complète AAAA-MM-JJ · … ». Version 24 : les anciennes sont rangées par menageVersions_.
  */
-var COPIE_JOURS = 7, COPIES_GARDEES = 8;
+var COPIE_JOURS = 7;
 function copieComplete_() {
   var d = dossierVersions_(true);
   if (!d) return { copie: false, raison: 'dossier du dépouillement introuvable' };
   var copies = [], it = d.getFiles();
   while (it.hasNext()) {
     var f = it.next(), m = /^Copie complète (\d{4})-(\d{2})-(\d{2}) · /.exec(f.getName());
-    if (m) copies.push({ f: f, nom: f.getName(), t: new Date(+m[1], +m[2] - 1, +m[3], 12).getTime() });
+    if (m) copies.push({ nom: f.getName(), t: new Date(+m[1], +m[2] - 1, +m[3], 12).getTime() });
   }
   copies.sort(function (a, b) { return b.t - a.t; });
   if (copies.length && Date.now() - copies[0].t < (COPIE_JOURS - 0.5) * 86400000) return { copie: false, raison: 'dernière : ' + copies[0].nom };
   var ss = SpreadsheetApp.getActiveSpreadsheet(), nom = 'Copie complète ' + jour_(new Date()) + ' · ' + ss.getName();
   DriveApp.getFileById(ss.getId()).makeCopy(nom, d);
-  copies.slice(COPIES_GARDEES - 1).forEach(function (x) { x.f.setTrashed(true); });
   return { copie: true, nom: nom };
+}
+/**
+ * Version 24 : ménage des vieilles sauvegardes, une fois par semaine après la photo de la nuit (demande de Corentin, 24/12/2026).
+ * Tout est gardé 30 jours (et les 8 dernières copies complètes) ; au-delà, la dernière photo et la dernière copie complète de chaque mois.
+ * Le reste va à la corbeille de Drive (Google la vide au bout de 30 jours), jamais supprimé directement. Ne sont pas touchés :
+ *   - ce qui ne porte pas exactement le nom et le type que le script donne à ses photos et à ses copies, ou appartient à un autre compte ;
+ *   - toute sauvegarde citée dans le JOURNAL, même ancienne : un import, une reprise de couleurs ou un PDT s'annule avec elle. Les PDT d'avant
+ *     (« pdt-… ») sont tous dans ce cas : le ménage ne les regarde donc pas.
+ * Noté dans le JOURNAL avant d'être fait. 40 fichiers par nuit au plus : s'il en reste, la suite est faite la nuit d'après.
+ */
+var MENAGE_JOURS = 30, MENAGE_COPIES = 8, MENAGE_MAX = 40;
+var MENAGE_NOMS = [
+  { nom: /^depouillement-(\d{4})-(\d{2})-(\d{2})-\d{4}-[-\w]{1,12}\.json$/, type: 'application/json', garder: 1 },
+  { nom: /^Copie complète (\d{4})-(\d{2})-(\d{2}) · /, type: 'application/vnd.google-apps.spreadsheet', garder: MENAGE_COPIES }
+];
+function menageVersions_() {
+  var props = PropertiesService.getScriptProperties(), maintenant = Date.now();
+  if (maintenant - (Number(props.getProperty('MENAGE_VERSIONS')) || 0) < 6.5 * 86400000) return { menage: false, raison: 'déjà fait cette semaine' };
+  var d = dossierVersions_(false), moi = proprietaire_(), journal = SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLETS.journal);
+  if (!d || !moi || !journal) return { menage: false, raison: 'dossier VERSIONS, compte ou JOURNAL introuvable' };
+  var aMoi = function (f) { try { return String(f.getOwner().getEmail()).toLowerCase() === moi; } catch (e) { return false; } };
+  var limite = jour_(new Date(maintenant - MENAGE_JOURS * 86400000)), sortes = MENAGE_NOMS.map(function () { return []; }), it = d.getFiles();
+  while (it.hasNext()) {
+    var f = it.next(), nom = f.getName();
+    MENAGE_NOMS.forEach(function (s, i) { var m = s.nom.exec(nom); if (m && f.getMimeType() === s.type && aMoi(f)) sortes[i].push({ f: f, nom: nom, jour: m[1] + '-' + m[2] + '-' + m[3], mois: m[1] + '-' + m[2] }); });
+  }
+  var vieux = [];
+  sortes.forEach(function (L, i) {
+    var mois = {};
+    L.sort(function (a, b) { return a.nom < b.nom ? 1 : a.nom > b.nom ? -1 : 0; }).forEach(function (x, n) {   // les plus récentes d'abord
+      var derniereDuMois = !mois[x.mois]; mois[x.mois] = true;
+      if (n >= MENAGE_NOMS[i].garder && !derniereDuMois && x.jour < limite) vieux.push(x);
+    });
+  });
+  if (vieux.length) {
+    var cites = journal.getDataRange().getDisplayValues().map(function (l) { return l.join(' '); }).join(' ');
+    vieux = vieux.filter(function (x) { return cites.indexOf(x.f.getId()) < 0; }).sort(function (a, b) { return a.jour < b.jour ? -1 : a.jour > b.jour ? 1 : 0; });
+  }
+  var ranger = vieux.slice(0, MENAGE_MAX), reste = vieux.length > MENAGE_MAX;
+  if (ranger.length) {
+    var dit = function (n) { return n + ' ancienne' + (n > 1 ? 's' : '') + ' sauvegarde' + (n > 1 ? 's' : '') + ' (' + ranger[0].jour + (n > 1 ? ' à ' + ranger[ranger.length - 1].jour : '') + ') mise' + (n > 1 ? 's' : '') + ' à la corbeille de Drive'; };
+    var verrou = verrou_(20000), rates = 0;
+    try {
+      var ligne = ecrireJournal_({ EMAIL: moi, ACTION: 'ménage des sauvegardes', ONGLET: DOSSIER_VERSIONS, COLONNE: '(sauvegardes)', APRES: dit(ranger.length), DONNEES: JSON.stringify({ fichiers: ranger.map(function (x) { return x.nom; }) }) });
+      SpreadsheetApp.flush();
+      ranger.forEach(function (x) { try { x.f.setTrashed(true); } catch (e) { rates++; } });
+      if (rates) { var t = tete_(ONGLETS.journal, JOURNAL_COLS); t.f.getRange(ligne, t.idx.APRES + 1).setValue(dit(ranger.length - rates) + ' ; ' + rates + ' refusée' + (rates > 1 ? 's' : '') + ' par Google'); }
+    } finally { verrou.releaseLock(); }
+    CacheService.getScriptCache().remove('liste_photos');
+  }
+  if (!reste) props.setProperty('MENAGE_VERSIONS', String(maintenant));
+  return { menage: true, rangees: ranger.length, reste: reste };
 }
 
 /* =====================================================================================

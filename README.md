@@ -4,7 +4,7 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
-## Version 24 (24 décembre 2026, script v24-1) : audit d'ergonomie et cinq défauts du code
+## Version 24 (24 décembre 2026, script v24-2) : audit d'ergonomie et cinq défauts du code
 
 Audit de la version 23 : points 1 à 11 validés par Corentin le 24/12/2026 (le 12, titre du tableau sur ordinateur, est refusé). Cinq défauts trouvés à la relecture du code, corrigés dans la même version. La version 23 n'avait pas été publiée : une seule PR et un seul script pour les deux. `src/app/` (v4) ne change pas.
 
@@ -24,7 +24,14 @@ Défauts corrigés :
 4. **Sheet modifié à la main pendant un import** : titres et numéros de séquence relus avant chaque paquet (`depBouge_`). Si une ligne ou une colonne a bougé, l'import s'arrête, le dit, et se reprend. Il reste une fraction de seconde entre la relecture et l'écriture : l'écran demande donc de ne pas toucher au Sheet pendant l'import.
 5. **Tableau de consultation en échec** : nouvel essai après 30 min, puis 1 h, 2 h… (6 h au plus), noté avant de commencer, au lieu de toutes les 5 minutes. « Mettre à jour » essaie tout de suite.
 
-- **App et script se publient dans n'importe quel ordre** : app v24 avec script v20-1, app v22 avec script v24-1. Avec l'ancien script, « Répondre » sur les questions du tableau et les prénoms n'apparaissent pas, et Projet › À vérifier le dit.
+Ménage des vieilles sauvegardes (`menageVersions_`, script v24-2, demandé par Corentin le 24/12/2026 au soir) :
+- Une fois par semaine, dans le déclencheur de 3 h déjà en place, après la photo de la nuit (si elle échoue, pas de ménage). Tout est gardé 30 jours ; au-delà, la dernière photo et la dernière copie complète de chaque mois. Les 8 dernières copies complètes restent de toute façon.
+- Mise à la corbeille de Drive seulement (Google la vide au bout de 30 jours). 40 fichiers par nuit au plus, la suite la nuit d'après.
+- Seulement les fichiers du dossier VERSIONS qui ont exactement le nom et le type donnés par le script et appartiennent à son compte.
+- Une sauvegarde citée dans le JOURNAL n'est jamais rangée, même ancienne : elle sert à annuler un import, une reprise de couleurs ou un PDT. Les PDT d'avant (`pdt-…`) sont tous dans ce cas, ils restent donc tous.
+- Noté dans l'Historique avec le nom des fichiers. Rien n'est effacé du JOURNAL.
+
+- **App et script se publient dans n'importe quel ordre** : app v24 avec script v20-1, app v22 avec script v24. Avec l'ancien script, « Répondre » sur les questions du tableau et les prénoms n'apparaissent pas, et Projet › À vérifier le dit.
 - Tests ajoutés : `tests/test_version24.js`, scénarios `envoi_repris`, `fenetre_occupee`, `saisie_rechargee`, `audit_telephone`, `reponse_colonne` de `tests/test_banc.py`. `BANC_SCRIPT=chemin/Code.gs` lance le banc avec un autre script ; `test_banc.py nom…` ne lance que ces essais, `1/2` une moitié.
 - Pas testé : Safari, vrai iPhone, vraies données, Google en ligne.
 

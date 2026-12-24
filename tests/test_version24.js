@@ -1,5 +1,5 @@
 // Tests de la version 24 : réponse aux questions écrites dans une colonne du dépouillement, import pendant que quelqu'un travaille dans le
-// Sheet, mise à jour du tableau de consultation qui échoue.
+// Sheet, mise à jour du tableau de consultation qui échoue, ménage des vieilles sauvegardes.
 // Lancer : node tests/test_version24.js
 // Le vrai script/Code.gs, dans le faux Google de tests/banc/. Données inventées.
 'use strict';
@@ -96,6 +96,76 @@ const ADMIN = 'admin@test.fr', CONTRIB = 'contrib@test.fr', SC = 'SEQUENCE';
   test('« Mettre à jour » n’attend pas le prochain essai', M.appel(ADMIN, 'majConsultation', {}).ok && !C().erreur && !C().echecs && !C().prochain, C());
   const ecrit = C().ecrit; modifier('deux'); passages(1);
   test('réparé : la mise à jour automatique reprend dès le passage suivant', C().ecrit !== ecrit && !C().erreur, C());
+}
+
+// ---------- ménage des vieilles sauvegardes ----------
+{
+  const JOUR = 86400000, SHEET = 'application/vnd.google-apps.spreadsheet', JSONM = 'application/json';
+  const monter = o => {
+    const M = petitMonde(o), V = M.dossier('VERSIONS', M.racine), iso = n => new Date(M.maintenant() - n * JOUR).toISOString().slice(0, 10);
+    M.nuit = () => M.executer(c => c.photoQuotidienne());
+    M.V = V; M.iso = iso;
+    M.photo = (jour, x) => M.fichier(`depouillement-${jour}-0300-${x || 'AbCdEf_-1234'}.json`, JSONM, V, '{"dep":{"valeurs":[],"fonds":{}}}');
+    M.copie = jour => M.fichier(`Copie complète ${jour} · TEST`, SHEET, V, '');
+    M.appel(ADMIN, 'proposer', { type: 'cellule', seqColonne: SC, seq: '203', colonne: 'NOTES', avant: M.seq('203').NOTES, texte: 'x' });   // le JOURNAL existe
+    M.notes = () => M.onglets.JOURNAL.objets().filter(l => l.ACTION === 'ménage des sauvegardes');
+    return M;
+  };
+  const M = monter(), jours = [];
+  for (let n = 1; n <= 400; n += 11) jours.push(M.iso(n));
+  const photos = jours.map(j => M.photo(j)), copies = []; for (let n = 1; n <= 200; n += 7) copies.push(M.copie(M.iso(n)));
+  // ce que le ménage ne doit jamais toucher
+  const vieux = M.iso(380), sacres = {
+    'scénario déposé dans VERSIONS': M.fichier('TEST EPISODE1 V1.pdf', 'application/pdf', M.V, ''), 'PDT gardé pour annuler': M.fichier(`pdt-3.0-${vieux}-101010.json`, JSONM, M.V, '{}'),
+    'photo renommée à la main': M.fichier(`depouillement-${vieux}-0300-AbCdEf_-1234 (à garder).json`, JSONM, M.V, ''), 'copie faite à la main': M.fichier(`Copie de TEST ${vieux}`, SHEET, M.V, ''),
+    'même nom, autre type': M.fichier(`depouillement-${vieux}-0301-AbCdEf_-1234.json`, 'application/pdf', M.V, ''), 'même nom, autre dossier': M.fichier(`depouillement-${vieux}-0300-AbCdEf_-1234.json`, JSONM, M.racine, ''),
+    'fichier d’une autre personne': Object.assign(M.photo(vieux, 'autre'), { proprio: CONTRIB }), 'dossier rangé dans VERSIONS': M.dossier('depouillement-' + vieux, M.V) };
+  const citee = M.photo(M.iso(390), 'citee'), citeeApres = M.photo(M.iso(389), 'citee2');
+  M.appel(ADMIN, 'proposer', { type: 'cellule', seqColonne: SC, seq: '204', colonne: 'NOTES', avant: M.seq('204').NOTES, texte: 'y' });
+  const T = M.onglets.JOURNAL.txt(), iD = T[0].indexOf('DONNEES'); M.onglets.JOURNAL.ecrire(T.length, iD + 1, JSON.stringify({ photo: citee.id, photoApres: citeeApres.id }));
+  const avantJ = M.onglets.JOURNAL.objets().length, dep = JSON.stringify(M.onglets.DEPOUILLEMENT.txt()), nF = Object.keys(M.fichiers).length;
+  for (let i = 0; i < 3; i++) M.nuit();
+
+  const limite = M.iso(30), attendu = L => L.filter((x, i) => x.j >= limite || !L.some(y => y.j.slice(0, 7) === x.j.slice(0, 7) && y.j > x.j));
+  const etat = (F, J) => F.map((f, i) => ({ j: J[i], la: !f.corbeille })), P = etat(photos.concat(citee, citeeApres), jours.concat(M.iso(390), M.iso(389)));
+  test('ménage : tout est gardé pendant 30 jours', P.filter(x => x.j >= limite).length >= 3 && P.filter(x => x.j >= limite).every(x => x.la), P);
+  test('ménage : au-delà, la dernière photo de chaque mois, et rien d’autre', JSON.stringify(P.filter(x => x.la).map(x => x.j)) === JSON.stringify(P.filter((x, i) => i >= photos.length || attendu(P).includes(x)).map(x => x.j)) && P.some(x => !x.la), P);
+  const C = copies.map(f => ({ j: f.nom.slice(16, 26), la: !f.corbeille })), moisC = new Set(C.map(x => x.j.slice(0, 7)));
+  test('ménage : les dernières copies complètes, puis une par mois', C.slice(0, 7).every(x => x.la) && [...moisC].every(m => C.some(x => x.la && x.j.startsWith(m))) && C.some(x => !x.la), C);
+  for (const k in sacres) test('ménage, pas touché : ' + k, !sacres[k].corbeille);
+  test('ménage, pas touché : sauvegardes citées dans l’Historique, même très anciennes', !citee.corbeille && !citeeApres.corbeille);
+  test('ménage, pas touché : scénarios et FDS', M.scenarios.every(f => !f.corbeille) && !M.fds.corbeille);
+  test('ménage : corbeille seulement, aucun fichier supprimé', Object.keys(M.fichiers).length >= nF);
+  const N = M.notes(), dits = N.flatMap(l => JSON.parse(l.DONNEES).fichiers), partis = Object.values(M.fichiers).filter(f => f.corbeille).map(f => f.nom);
+  test('ménage : noté dans l’Historique, avec les noms exacts', N.length >= 1 && /corbeille de Drive/.test(N[0].APRES) && JSON.stringify(dits.slice().sort()) === JSON.stringify(partis.slice().sort()), [N, partis.length]);
+  test('ménage : rien d’effacé dans le JOURNAL, le dépouillement ne bouge pas', M.onglets.JOURNAL.objets().length === avantJ + N.length && JSON.stringify(M.onglets.DEPOUILLEMENT.txt()) === dep);
+  const J = M.appel(ADMIN, 'journal').journal.find(x => x.action === 'ménage des sauvegardes'); test('ménage : visible dans l’app, sans bouton « Annuler »', J && !J.annulable, J);
+  const n = partis.length; M.photo(M.iso(200), 'encore'); M.nuit(); test('ménage : une fois par semaine', Object.values(M.fichiers).filter(f => f.corbeille).length === n);
+
+  // beaucoup de retard : 40 par nuit au plus, la suite la nuit d'après
+  const Z = monter(), vraie = Z.photo(Z.iso(200)), faux = Object.assign(Z.fichier(Z.photo(Z.iso(200), 'z').nom.replace('0300', '2359'), 'application/json', Z.V, ''), { proprio: CONTRIB });
+  Z.V.fichiers.find(f => /-z\.json/.test(f.nom)).corbeille = true; Z.nuit();
+  test('ménage : un fichier étranger ne prend pas la place de la sauvegarde du mois', !vraie.corbeille && !faux.corbeille);
+  const R = monter(), F = []; for (let i = 0; i < 100; i++) F.push(R.photo(R.iso(200), 'x' + String(i).padStart(3, '0')));
+  const partisR = () => F.filter(f => f.corbeille).length; R.nuit(); const a = partisR(), t = R.maintenant(); R.nuit(); const b = partisR(); R.nuit();
+  test('ménage en retard : 40 par nuit, puis la suite', a === 40 && b === 80 && partisR() === 99, [a, b, partisR()]);
+
+  // dernière sauvegarde disponible : gardée, même vieille
+  const S = monter(), seule = S.photo(S.iso(300)); S.forcer = { prendrePhoto_: () => ({ prise: false }) }; S.nuit();
+  test('ménage : la dernière sauvegarde reste, même vieille de 300 jours', !seule.corbeille);
+
+  // Google refuse un fichier, ou la photo de la nuit échoue
+  const G = monter(), g = [G.photo(G.iso(200), 'a'), G.photo(G.iso(200), 'b')]; G.forcer = { lireOnglet_: () => { throw new Error('Service indisponible'); } };
+  try { G.nuit(); } catch (e) {}
+  test('ménage : pas de ménage la nuit où la photo échoue', g.every(f => !f.corbeille));
+
+  // les vrais gestes : remplacer tout, attendre un an, ménage, puis annuler
+  const W = monter(), D = () => W.onglets.DEPOUILLEMENT.txt(), T0 = D(), md5 = v => { let r; W.executer(c => { r = c.empreinteDep_(v); }); return r; };
+  const r = W.appel(ADMIN, 'remplacerDepouillement', { fichier: 'neuf.xlsx', membre: ADMIN, seqColonne: SC, empreinte: md5(T0), colonnes: ['NOTES'], colonnesCreees: [], lignes: [{ seq: '1', de: 2, textes: ['remplacé'] }, { seq: '2', de: 3, textes: ['aussi'] }] });
+  W.avancer(400 * JOUR); for (let i = 0; i < 5; i++) W.photo(W.iso(200), 'v' + i);
+  for (let i = 0; i < 2; i++) W.nuit();
+  const u = W.appel(ADMIN, 'annulerImport', { import: r.import, seqColonne: SC, force: true });
+  test('un an après, un remplacement s’annule encore après le ménage', r.ok && W.notes().length > 0 && u.ok && JSON.stringify(D().map(l => l[0])) === JSON.stringify(T0.map(l => l[0])), [r.code, r.message, u.code, u.message, W.notes().length]);
 }
 
 console.log('\n' + ok + ' réussis, ' + ko + ' échoués');

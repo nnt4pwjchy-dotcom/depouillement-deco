@@ -596,12 +596,12 @@ VERS.files[0].name = VERS.files[0].name.replace(/\d{4}-(\d{2})-(\d{2})/, '2026-0
 ctx.photoQuotidienne();
 test('photo quotidienne : nouvelle photo quand le dépouillement change', photos().length === 2);
 test('version 18 · copie complète : pas une deuxième dans la même semaine', copies().length === 1);
-{ // huit copies plus anciennes : la neuvième est faite au bout d'une semaine, la plus ancienne part à la corbeille
+{ // huit copies plus anciennes : la neuvième est faite au bout d'une semaine (les anciennes sont rangées par le ménage : tests/test_version24.js)
   const jourAvant = n => { const d = new Date(Date.now() - n * 86400000); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); };
   copies()[0].name = 'Copie complète ' + jourAvant(7) + ' · TEST Jalon 1';
   for (let k = 2; k <= 8; k++) file('Copie complète ' + jourAvant(7 * k) + ' · TEST Jalon 1', 'application/vnd.google-apps.spreadsheet', VERS, Buffer.from(''));
   ctx.photoQuotidienne();
-  test('version 18 · copie complète : une par semaine, les 8 dernières gardées', copies().length === 8 && copies().some(f => f.name.includes(jourAvant(0))) && !copies().some(f => f.name.includes(jourAvant(56))));
+  test('version 18 · copie complète : une par semaine, la neuvième est faite', copies().length >= 8 && copies().some(f => f.name.includes(jourAvant(0))));
 }
 r = post({ action: 'projet', idToken: 'lect' });
 test('projet : liste des photos, la plus récente d’abord', r.photos.length === 2 && r.photos[0].nom > r.photos[1].nom);
