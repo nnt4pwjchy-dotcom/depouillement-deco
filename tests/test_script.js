@@ -123,8 +123,11 @@ const ctx = {
   SpreadsheetApp: { getActiveSpreadsheet: () => ({ getName: () => 'TEST Jalon 1', getId: () => SHEET_FILE.id, getSpreadsheetTimeZone: () => 'Europe/Paris',
     getSheets: () => Object.keys(SHEETS).map(n => ({ getName: () => n })), getSheetByName: n => SHEETS[n] ? sheet(n) : null,
     insertSheet: n => { SHEETS[n] = []; return sheet(n); } }), flush: () => { APPELS.flush++; },
-    openById: id => { const x = AUTRES[id]; if (!x) throw new Error('introuvable'); return { getSheets: () => Object.keys(x).map(n => ({ getName: () => n, getDataRange: () => ({ getDisplayValues: () => x[n] }) })),
-      getSheetByName: n => x[n] ? { getName: () => n, getDataRange: () => ({ getDisplayValues: () => x[n] }) } : null }; } },
+    openById: id => {
+      const x = AUTRES[id]; if (!x) throw new Error('introuvable');
+      const f = n => ({ getName: () => n, getDataRange: () => ({ getDisplayValues: () => x[n], getBackgrounds: () => x[n].map((l, i) => l.map((c, j) => (x[n].fonds || {})[i + ':' + j] || '#ffffff')) }) });
+      return { getSheets: () => Object.keys(x).map(f), getSheetByName: n => (x[n] ? f(n) : null) };
+    } },
   DriveApp: {
     getFileById: id => { const d = all().find(x => x.id === id); if (!d) throw new Error('introuvable'); return dApi(d); },
     getFolderById: id => { const f = allFolders().find(x => x.id === id); if (!f) throw new Error('introuvable'); return fApi(f); },
@@ -168,7 +171,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version v19', r.ok === true && /^v19/.test(r.version));
+test('doGet répond avec la version v20', r.ok === true && /^v20/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -973,6 +976,7 @@ post({ action: 'mesEmails', idToken: 'contrib', heure: 8, decors: [], recap: fal
 
 // import du tableau d'un autre membre
 const T1 = [['Liste déco de Jacky', '', ''], ['N°', 'Lieu du décor', 'Accessoires (Jacky)', 'Couleur'], ['1', 'GARAGE', 'Clé à molette, chiffon, bidon.', 'rouge'], ['3', 'RUE', '', ''], ['5', 'CAVE', 'Bougies.', 'noir']];
+T1.fonds = { '1:0': '#FFD932', '1:1': '#ffd932', '2:1': '#f4cccc' };   // version 20 : ses couleurs de fond
 const T1ID = 'S' + 'z'.repeat(24);
 AUTRES[T1ID] = { 'Feuille 1': T1, 'Archive': [['vieux']] };
 all().push({ id: T1ID, name: 'Tableau Jacky', mime: 'application/vnd.google-apps.spreadsheet', parent: ROOT, bytes: Buffer.from(''), trashed: false });
@@ -994,13 +998,14 @@ for (const t of ['contrib', 'admin']) {
 JACKY.lecteurs = ['contrib@test.fr'];
 r = post({ action: 'lireDrive', idToken: 'contrib', lien: 'https://docs.google.com/spreadsheets/d/' + T1ID + '/edit#gid=0' });
 test('v14 · import depuis Drive : Google Sheet lu par son lien (onglets, texte affiché)', r.ok && r.type === 'sheet' && r.onglets.join() === 'Feuille 1,Archive' && r.grille.length === 5 && r.grille[2][2] === 'Clé à molette, chiffon, bidon.');
+test('version 20 · import depuis Drive : les couleurs du Google Sheet, sauf le blanc', JSON.stringify(r.fonds) === JSON.stringify({ '1:0': '#ffd932', '1:1': '#ffd932', '2:1': '#f4cccc' }));
 r = post({ action: 'lireDrive', idToken: 'admin', lien: 'https://drive.google.com/file/d/' + PDFS[0].id + '/view' });
 test('v14 · import depuis Drive : un PDF est refusé', !r.ok && r.code === 'INVALIDE');
 r = post({ action: 'lireDrive', idToken: 'ancien', lien: T1ID });
 test('v14 · import depuis Drive : refusé à un ancien lecteur', !r.ok && r.code === 'NON_AUTORISE');
 // le contributeur envoie son tableau tel quel
 const nS = SHEETS.SOUMISSIONS.length;
-r = post({ action: 'envoyerTableau', idToken: 'contrib', fichier: 'Tableau Jacky', onglet: 'Feuille 1', titres: 1, grille: T1 });
+r = post({ action: 'envoyerTableau', idToken: 'contrib', fichier: 'Tableau Jacky', onglet: 'Feuille 1', titres: 1, grille: T1, fonds: { '1:0': '#FFD932', '2:1': '#f4cccc', '2:2': '#ffffff', '3:0': 'red', 'x:y': '#112233', '9:9': { a: 1 } } });
 const TB = r.id;
 test('v14 · tableau envoyé par un contributeur : proposition « tableau à importer », rien écrit dans le dépouillement', r.ok && r.fait === 'propose' && SHEETS.SOUMISSIONS.length === nS + 1
   && (x => x.TYPE === 'tableau à importer' && x.STATUT === 'en attente' && /Tableau Jacky › Feuille 1 · 3 lignes · 4 colonnes/.test(x['NOUVEAU TEXTE']))(soum().find(x => x.ID === TB)) && affiche(SHEETS.DEPOUILLEMENT[lig('1') - 1][ci('ACCESSOIRES')]) !== 'Clé à molette, chiffon, bidon.');
@@ -1012,6 +1017,7 @@ r = post({ action: 'decider', idToken: 'admin', id: TB, decision: 'valider' });
 test('v14 · un tableau ne se valide pas d’un clic (il faut relier les colonnes)', !r.ok && r.code === 'INVALIDE');
 r = post({ action: 'tableauImport', idToken: 'admin', id: TB });
 test('v14 · préparer l’import : grille, auteur, aucune correspondance mémorisée au premier import', r.ok && r.membre === 'contrib@test.fr' && r.titres === 1 && r.grille.length === 5 && Object.keys(r.correspondance).length === 0);
+test('version 20 · préparer l’import : les couleurs du tableau envoyé, et rien d’autre que des couleurs', JSON.stringify(r.fonds) === JSON.stringify({ '1:0': '#ffd932', '2:1': '#f4cccc' }));
 // l'administrateur relie les colonnes et importe (garder / remplacer / ajouter décidés dans l'app)
 const accAvant = affiche(SHEETS.DEPOUILLEMENT[lig('1') - 1][ci('ACCESSOIRES')]);
 SHEETS.DEPOUILLEMENT[lig('3') - 1][ci('ACCESSOIRES')] = 'Poubelle.';

@@ -63,7 +63,8 @@
   /**
    * Tout le dépouillement d'après, dans l'ordre : {de: ligne du Sheet d'aujourd'hui (0 : nouvelle), seq, textes}, ou {de} seul pour une ligne
    * gardée telle quelle. choix : garder (Set d'indices de A, séquences absentes du tableau à garder), absents et vides (vrai : garder les
-   * épisodes que le tableau n'a pas, les textes qu'il vide), tableau (Set de « ligne:colonne » : cases écrites à la main où il l'emporte).
+   * épisodes que le tableau n'a pas, les textes qu'il vide), tableau (Set de « ligne:colonne » : cases écrites à la main où il l'emporte),
+   * couleurs (vrai : chaque ligne du tableau vient avec ses couleurs, fonds).
    */
   function composer(plan, choix) {
     const { A, B } = plan, out = B.map((l, j) => ({ i: plan.de[j], j })), dit = x => (x.j < 0 ? A[x.i] : B[x.j]);
@@ -83,7 +84,7 @@
       apres(k, i);
     });
     const garde = new Set(plan.cases.filter(x => (x.genre === 'main' ? !choix.tableau.has(A[x.i].ligne + ':' + x.c) : x.genre === 'vide' && choix.vides)).map(x => x.j + ':' + x.c));
-    return out.map(({ i, j }) => (j < 0 ? { de: A[i].ligne } : { de: i < 0 ? 0 : A[i].ligne, seq: B[j].seq, textes: B[j].textes.map((t, c) => (garde.has(j + ':' + c) ? A[i].textes[c] : t)) }));
+    return out.map(({ i, j }) => (j < 0 ? { de: A[i].ligne } : Object.assign({ de: i < 0 ? 0 : A[i].ligne, seq: B[j].seq, textes: B[j].textes.map((t, c) => (garde.has(j + ':' + c) ? A[i].textes[c] : t)) }, choix.couleurs ? { fonds: B[j].fonds } : {})));
   }
 
   const api = { preparer, composer };

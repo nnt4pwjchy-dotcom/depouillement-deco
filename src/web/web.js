@@ -27,7 +27,7 @@
   'use strict';
   const C = window.DEP_CONFIG || {};
   const APPV = '__APP_VERSION_N__';
-  const SCRIPT_MIN = 19;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
+  const SCRIPT_MIN = 20;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
   // à changer quand la lecture des PDF change (parser.js) : les scénarios sont alors relus
   const LECTURE_V = 'lecture-2';
   const P = window.DepParser;
@@ -125,52 +125,64 @@
   }
   // retours du 07/12/2026 : la connexion par redirection est la seule (plus de fenêtre Google ni de bibliothèque Google)
 
-  // ---------- écran de connexion ----------
+  // ---------- connexion et demande d'accès ----------
+  // version 21 (maquette validée par Corentin le 24/12/2026) : trois écrans, une seule action principale chacun.
+  // connexion : le bouton Google ; acces : compte absent de la liste, il peut demander l'accès ; envoyee : sa demande attend un administrateur
+  const DEM = { jeton: null, email: '', date: '', message: '', busy: false };   // jeton gardé à part, seulement pour envoyer la demande
+  W.dem = DEM;
+  const dateLongue = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
+  const ECRANS = {
+    connexion: () => `<h2 id="wlTitle">Dépouillement déco</h2>
+      <p class="hint">Connecte-toi avec ton compte Google. L’app ne demande que ton adresse e-mail, et garde la connexion 30 jours sur cet appareil.</p>
+      <button class="btn primary" type="button" id="wlRedir">Se connecter avec Google</button><p class="err" id="wlErr" role="alert"></p>`,
+    acces: () => `<h2 id="wlTitle" tabindex="-1">Tu n’as pas encore accès</h2>
+      <p>L’adresse <b>${esc(DEM.email)}</b> n’est pas dans la liste du projet. Un administrateur peut t’ouvrir l’accès.</p>
+      <label class="pl"><span class="label">Message (facultatif)</span><textarea id="wlDemMsg" rows="2" maxlength="500" placeholder="Ex. : je rejoins l’équipe accessoires">${esc(DEM.message)}</textarea></label>
+      <button class="btn primary" type="button" id="wlDemSend">Demander l’accès</button><p class="err" id="wlErr" role="alert"></p>
+      <button class="wlautre" type="button" id="wlAutre">Utiliser un autre compte Google</button>`,
+    envoyee: () => `<h2 id="wlTitle" tabindex="-1">Demande envoyée</h2>
+      <p>${dateLongue(DEM.date) ? 'Le ' + dateLongue(DEM.date) + ', pour' : 'Pour'} l’adresse <b>${esc(DEM.email)}</b>.</p>
+      <p>Un administrateur du projet doit l’accepter. Tu recevras alors un e-mail avec le lien de l’app. Tu peux fermer cette page.</p>
+      <button class="wlautre" type="button" id="wlAutre">Utiliser un autre compte Google</button>`,
+  };
   function showLogin(msg) {
     let box = document.getElementById('webLogin');
     if (!box) {
       box = document.createElement('div'); box.id = 'webLogin'; box.className = 'lock';
       box.setAttribute('role', 'dialog'); box.setAttribute('aria-modal', 'true'); box.setAttribute('aria-labelledby', 'wlTitle');
-      box.innerHTML = '<form onsubmit="return false"><h2 id="wlTitle">Dépouillement déco</h2><p class="hint" style="margin:0">Connecte-toi avec ton compte Google. L’app ne demande que ton adresse e-mail, et garde la connexion 30 jours sur cet appareil.</p>'
-        + '<button class="btn primary" type="button" id="wlRedir">Se connecter avec Google</button><p class="err" id="wlErr" role="alert"></p><div id="wlDemande"></div></form>';
+      box.innerHTML = '<form onsubmit="return false"></form>';
       document.body.appendChild(box);
-      box.querySelector('#wlRedir').addEventListener('click', redirection);
+      box.addEventListener('click', e => { if (e.target.closest('#wlRedir, #wlAutre')) redirection(); else if (e.target.closest('#wlDemSend')) envoyerDemande(); });
+      box.addEventListener('input', e => { if (e.target.id === 'wlDemMsg') DEM.message = e.target.value; });
     }
-    if (box.hidden || !box.contains(document.activeElement)) setTimeout(() => box.querySelector('#wlRedir').focus(), 0);
+    // la page appelle showLogin à chaque retour sur l'onglet : un écran déjà affiché n'est pas refait (texte tapé, place du curseur)
+    const ecran = DEM.date ? 'envoyee' : DEM.jeton ? 'acces' : 'connexion', change = box.dataset.ecran !== ecran;
+    if (change) { box.dataset.ecran = ecran; box.firstChild.innerHTML = ECRANS[ecran](); }
+    if (change || box.hidden || !box.contains(document.activeElement)) setTimeout(() => { const x = box.querySelector('#wlRedir, #wlTitle[tabindex]'); if (x) x.focus(); }, 0);
     box.hidden = false; fond(true);
-    box.querySelector('#wlErr').textContent = msg || '';
-    dessinerDemande();
+    dire(msg);
   }
-  function hideLogin() { const b = document.getElementById('webLogin'); if (b && !b.hidden) { b.hidden = true; fond(false); } DEM.jeton = null; }
+  function dire(msg) { const el = document.getElementById('wlErr'); if (el) el.textContent = msg || ''; }
+  function oublierDemande() { Object.assign(DEM, { jeton: null, email: '', date: '', message: '' }); }
+  function hideLogin() { const b = document.getElementById('webLogin'); if (b && !b.hidden) { b.hidden = true; b.dataset.ecran = ''; fond(false); } oublierDemande(); }
   // la page derrière la connexion ou une fenêtre n'est atteignable ni au clavier ni au lecteur d'écran
   function fond(inerte) { document.querySelectorAll('header.top, #main, #appVer').forEach(x => { x.inert = inerte; }); }
 
-  // ---------- jalon 4b : demande d'accès (compte Google absent de la liste) ----------
-  const DEM = { jeton: null, email: '', date: '', message: '', busy: false, err: '', ouvert: false };
-  W.dem = DEM;
-  const dateLongue = iso => { const d = new Date(iso); return isNaN(d) ? '' : d.toLocaleDateString('fr-FR', { day: 'numeric', month: 'long', year: 'numeric' }) + ' à ' + d.toLocaleTimeString('fr-FR', { hour: '2-digit', minute: '2-digit' }); };
-  function dessinerDemande() {
-    const el = document.getElementById('wlDemande'); if (!el) return;
-    if (!DEM.jeton && !DEM.date) { el.innerHTML = ''; return; }
-    if (DEM.date) { el.innerHTML = `<p class="log" id="wlDemOk" style="margin:0">Demande envoyée le ${esc(dateLongue(DEM.date))}. Tu recevras un e-mail quand l’accès sera ouvert.</p>`; return; }
-    const dis = DEM.busy ? ' disabled' : '';
-    el.innerHTML = `<div class="wldem"><p class="hint" style="margin:0">Tu peux demander l’accès aux administrateurs du projet (compte ${esc(DEM.email)}).</p>
-      <label class="pl"><span class="label">Message (facultatif)</span><textarea id="wlDemMsg" rows="2" maxlength="500" placeholder="Ex. : je suis la nouvelle accessoiriste"${dis}>${esc(DEM.message)}</textarea></label>
-      <button class="btn primary" type="button" id="wlDemSend"${dis}>${DEM.busy ? 'Envoi…' : 'Envoyer une demande d’accès'}</button>${DEM.err ? `<p class="err" id="wlDemErr" role="alert">${esc(DEM.err)}</p>` : ''}</div>`;
-  }
   async function envoyerDemande() {
     if (DEM.busy || !DEM.jeton) return;
-    DEM.busy = true; DEM.err = ''; dessinerDemande();
+    const bouton = document.getElementById('wlDemSend'), zone = document.getElementById('wlDemMsg');
+    const occupe = oui => { DEM.busy = bouton.disabled = zone.disabled = oui; bouton.textContent = oui ? 'Envoi…' : 'Demander l’accès'; };
+    occupe(true); dire('');
     try {
       const rep = await envoyerAuScript(JSON.stringify({ action: 'demanderAcces', idToken: DEM.jeton, message: DEM.message }), 60000);
       log('demanderAcces : ' + (rep.ok ? 'OK' : rep.code));
-      if (rep.ok || rep.demande) DEM.date = rep.demande || new Date().toISOString();
-      else DEM.err = rep.message || rep.code;
-    } catch (e) { DEM.err = e.message + ' Réessaie dans un instant.'; }
-    finally { DEM.busy = false; dessinerDemande(); }
+      occupe(false);
+      if (rep.ok || rep.demande) { DEM.date = rep.demande || new Date().toISOString(); showLogin(''); }
+      else if (rep.code === 'ACTION_INCONNUE') setJeton(DEM.jeton, 'accès ouvert entre-temps');   // cette adresse vient d'être ajoutée à la liste
+      else if (/^JETON_|^NON_CONNECTE$/.test(rep.code)) { oublierDemande(); showLogin('La connexion a expiré. Reconnecte-toi, puis demande l’accès.'); }
+      else { dire(rep.message || rep.code); bouton.focus(); }
+    } catch (e) { occupe(false); dire(e.message + ' Réessaie dans un instant.'); bouton.focus(); }
   }
-  document.addEventListener('input', e => { if (e.target.id === 'wlDemMsg') DEM.message = e.target.value; });
-  document.addEventListener('click', e => { if (e.target.closest('#wlDemSend')) envoyerDemande(); });
 
   // ---------- appels au script ----------
   // Version 18. Une panne est dite en français ; le détail technique reste dans le diagnostic. Une lecture sans réponse est redemandée
@@ -179,7 +191,7 @@
   const ECRITURES = new Set(['ajouterPersonne', 'modifierPersonne', 'retirerPersonne', 'accepterAcces', 'refuserAcces', 'proposer', 'proposerLot',
     'retirerProposition', 'commenterProposition', 'decider', 'deciderLot', 'annuler', 'poserQuestion', 'repondreQuestion', 'ficheDecor', 'remarque',
     'modifierInfos', 'mesEmails', 'deposerFds', 'deposerPdt', 'appliquerPdt', 'garderPdt', 'importer', 'envoyerTableau', 'importerTableau',
-    'annulerImport', 'rattacherFiche', 'rattacherQuestion', 'noterVersions', 'remplacerDepouillement', 'renumeroter']);
+    'annulerImport', 'rattacherFiche', 'rattacherQuestion', 'noterVersions', 'remplacerDepouillement', 'renumeroter', 'reprendreCouleurs']);
   const AVEC_FICHIER = new Set(['scenarioPdf', 'scenarioLu', 'fdsPdf', 'fdsLues', 'pdtPdf', 'pdtLus', 'ficheInterventionPdf', 'lireDrive', 'tableauImport', 'photo']);
   const ATTENTE_MAX = 390000;    // Google arrête une opération au bout de 6 minutes
   const enSuspens = new Map();   // écritures restées sans réponse : contenu → clé, reprise si la personne recommence à l'identique
@@ -251,11 +263,12 @@
   }
   function refusal(e) {
     if (e.code === 'NON_AUTORISE') {
+      // plusieurs lectures partent à la fois : le premier refus a tout effacé et gardé le jeton, les suivants ne changent plus l'écran
+      if (DEM.jeton && !W.jeton) return true;
       // personne retirée de la liste : la copie de l'appareil est effacée
-      // jalon 4b : le jeton est gardé à part, seulement pour envoyer une demande d'accès
-      W.refused = W.email; DEM.jeton = W.jeton; DEM.email = W.email; DEM.date = (e.rep && e.rep.demande) || ''; DEM.err = ''; DEM.ouvert = false;
+      W.refused = W.email; Object.assign(DEM, { jeton: W.jeton, email: (e.rep && e.rep.email) || W.email, date: (e.rep && e.rep.demande) || '' });
       dropJeton(); oublierTout();
-      showLogin((W.email || 'Cette adresse') + ' n’est pas dans la liste des personnes autorisées.');
+      showLogin('');
       return true;
     }
     if (e.code === 'JETON_EXPIRE' || e.code === 'JETON_INVALIDE' || e.code === 'NON_CONNECTE') {
@@ -298,6 +311,7 @@
     } finally {
       W.fetching = false;
       if (depassee) { if (W.ecritures > 0) W.relireApres = true; else refresh(true); }
+      const b = document.getElementById('webReloadBtn'); if (b) b.disabled = W.fetching;   // page Projet dessinée pendant la relecture : son bouton restait grisé
     }
   }
   const luLabel = () => W.payload && W.payload.lu ? new Date(W.payload.lu).toLocaleString('fr-FR', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' }) : '?';
@@ -921,6 +935,17 @@
     const premier = !enAttenteLibre; enAttenteLibre = f;
     if (premier) a.addEventListener('blur', () => setTimeout(() => { const g = enAttenteLibre; enAttenteLibre = null; if (g) quandLibre(g); }, 400), { once: true });
   }
+  // version 20 : l'écran peut se redessiner pendant que quelqu'un cherche un fichier. Le champ ouvert n'est alors plus dans la page : le fichier
+  // choisi passe à celui qui l'a remplacé, au lieu d'être perdu.
+  let champFichier = null;
+  document.addEventListener('click', e => {
+    if (e.target.type !== 'file') return;
+    champFichier = e.target;
+    champFichier.onchange = () => {
+      const ici = champFichier.isConnected ? null : document.getElementById(champFichier.id);
+      if (ici) { ici.files = champFichier.files; ici.dispatchEvent(new Event('change', { bubbles: true })); }
+    };
+  });
   // version 18 : la copie de l'appareil a-t-elle encore les mêmes colonnes que le Sheet ? (une colonne ajoutée ou déplacée entre-temps
   // décalerait le texte affiché) ; sinon rien n'est posé et tout est relu
   const memesTitres = titres => { const g = grille(), h = g ? ligneTete(g, seqColName()) : -1; return h >= 0 && titres.every((t, i) => cleCol(t) === cleCol((g[h] || [])[i])); };
@@ -1255,10 +1280,13 @@
     const pl = (n, t) => n + ' ' + t + (n > 1 ? 's' : ''), deja = g.n - g.actifs;
     const etat = g.etat === 'incomplet' ? '<span class="chip warn">incomplet</span>' : g.etat === 'en cours' ? '<span class="chip">en cours</span>' : !g.actifs && g.n ? '<span class="chip">annulé</span>'
       : g.etat === 'remplacé' ? '<span class="chip" title="Un autre tableau a pris la place de tout le dépouillement depuis">remplacé depuis</span>' : '';
-    const quoi = [esc(g.email), g.remplace ? `tout le dépouillement remplacé : ${pl(g.remplace.lignes, 'séquence')} (${g.remplace.avant} avant)` : pl(g.n, 'écriture'), (g.colonnes || []).length ? pl(g.colonnes.length, 'colonne') + ' créée' + (g.colonnes.length > 1 ? 's' : '') : '', deja && g.actifs ? deja + ' déjà annulée' + (deja > 1 ? 's' : '') : ''].filter(Boolean).join(' · ');
+    const M = g.remplace ? { fait: `tout le dépouillement remplacé : ${pl(g.remplace.lignes, 'séquence')} (${g.remplace.avant} avant)`, arret: 'Le remplacement s’est arrêté en route. Annule-le : le dépouillement revient comme avant.', annuler: 'Annuler le remplacement', confirmer: 'remettre l’état d’avant' }
+      : g.couleurs != null ? { fait: 'couleurs reprises : ' + pl(g.couleurs, 'case'), arret: 'La reprise des couleurs s’est arrêtée en route. Annule-la : les couleurs reviennent comme avant.', annuler: 'Annuler la reprise des couleurs', confirmer: 'remettre les couleurs d’avant' }
+      : { fait: pl(g.n, 'écriture'), arret: 'L’import s’est arrêté en route. Relance-le pour écrire le reste, ou annule ce qui a été écrit.', annuler: 'Annuler l’import', confirmer: 'annuler tout l’import' };
+    const quoi = [esc(g.email), M.fait, (g.colonnes || []).length ? pl(g.colonnes.length, 'colonne') + ' créée' + (g.colonnes.length > 1 ? 's' : '') : '', deja && g.actifs ? deja + ' déjà annulée' + (deja > 1 ? 's' : '') : ''].filter(Boolean).join(' · ');
     return `<div class="li jrow" data-imp="${esc(g.id)}"><span class="label">${esc(quand(g.date))}</span><span><b>${esc(g.fichier || 'Import ' + g.id)}</b> ${etat}<br><span class="hint">${quoi}${g.membre && g.membre !== g.email ? ' · tableau de ' + esc(g.membre) : ''}</span>
-        ${g.etat === 'incomplet' && g.actifs ? `<br><span class="hint">${g.remplace ? 'Le remplacement s’est arrêté en route. Annule-le : le dépouillement revient comme avant.' : 'L’import s’est arrêté en route. Relance-le pour écrire le reste, ou annule ce qui a été écrit.'}</span>` : ''}
-        ${confImport(g.id, 'webJImpForcer') || (g.actifs && g.etat !== 'en cours' && g.etat !== 'remplacé' ? `<span class="row"><button class="btn small" type="button" data-act="webJImport" data-imp="${esc(g.id)}"${PROP.impBusy ? ' disabled' : ''}>${PROP.impArmed === g.id ? (g.remplace ? 'Confirmer : remettre l’état d’avant' : 'Confirmer : annuler tout l’import') : g.remplace ? 'Annuler le remplacement' : 'Annuler l’import'}</button></span>` : '')}</span></div>`;
+        ${g.etat === 'incomplet' && g.actifs ? `<br><span class="hint">${M.arret}</span>` : ''}
+        ${confImport(g.id, 'webJImpForcer') || (g.actifs && g.etat !== 'en cours' && g.etat !== 'remplacé' ? `<span class="row"><button class="btn small" type="button" data-act="webJImport" data-imp="${esc(g.id)}"${PROP.impBusy ? ' disabled' : ''}>${PROP.impArmed === g.id ? 'Confirmer : ' + M.confirmer : M.annuler}</button></span>` : '')}</span></div>`;
   }
   W.journalHTML = function () {
     const head = `<div class="view-title"><h1>Historique</h1><span class="vtbtns">${W.peut('journal') ? rafraichir('webJList', PROP.jbusy) : ''}<a class="btn small" href="#projet">‹ Projet</a></span></div>`;
@@ -2654,7 +2682,8 @@
     const a = XL.analyse; let h = '';
     {
       const n = a.changements.filter((c, i) => XL.coches[i]).length;
-      const dec = a.decalees.length > 0, tout = estAdmin() ? `<button class="btn${dec ? ' primary' : ''}" type="button" data-act="webImpTelecharge" id="xlTout"${dis}>Remplacer tout le dépouillement</button>` : '';
+      const dec = a.decalees.length > 0, couleurs = impAvecCouleurs() ? `<button class="btn" type="button" data-act="webImpTelecharge" data-mode="couleurs" id="xlCouleurs"${dis}>Reprendre seulement les couleurs</button>` : '';
+      const tout = estAdmin() ? `<button class="btn${dec ? ' primary' : ''}" type="button" data-act="webImpTelecharge" id="xlTout"${dis}>Remplacer tout le dépouillement</button>${couleurs}` : '';
       const lig = (c, i) => {
         const cb = `<input type="checkbox" data-xlc="${i}"${XL.coches[i] ? ' checked' : ''}${dis} aria-label="Garder ce changement">`;
         if (c.type === 'cellule') return `<label class="xlch">${cb}<span><b>Séq. ${esc(c.seq)} · ${esc(c.colonne)}</b><span class="pcols"><span><span class="label">Téléchargée</span>${bloc(c.avant)}</span><span><span class="label">Importée</span>${bloc(c.texte, 'new')}</span></span></span></label>`;
@@ -2667,7 +2696,7 @@
         ${a.ignores.length ? `<details class="xlign"${a.ignores.length < 5 ? ' open' : ''}><summary class="hint">${a.ignores.length} élément${a.ignores.length > 1 ? 's' : ''} ignoré${a.ignores.length > 1 ? 's' : ''}</summary><ul>${a.ignores.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>` : ''}
         ${a.changements.length ? `<div class="xllist" id="xlList">${a.changements.slice(0, 400).map(lig).join('')}</div>${a.changements.length > 400 ? `<p class="hint">… et ${a.changements.length - 400} autres (tous envoyés s’ils restent cochés).</p>` : ''}
           <div class="row"><button class="btn${dec ? '' : ' primary'}" type="button" data-act="webXlSend" id="xlSend"${dis || (!n ? ' disabled' : '')}>${XL.busy ? 'Envoi…' : 'Envoyer ' + n + ' changement' + (n > 1 ? 's' : '') + ' en propositions'}</button>${tout}<button class="btn" type="button" data-act="webXlCancel"${dis}>Annuler</button></div>`
-          : `<p class="hint">Rien n’a changé par rapport à la version téléchargée.</p>${tout ? `<div class="row">${tout}</div>` : ''}`}</div>`;
+          : `<p class="hint">Aucun texte n’a changé par rapport à la version téléchargée.</p>${tout ? `<div class="row">${tout}</div>` : ''}`}</div>`;
     }
     return h;
   }
@@ -2683,7 +2712,8 @@
   const IMP = { etape: '', busy: false, err: '', ok: '', nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0, ep: 0,
     membre: '', soumission: '', corr: {}, creer: {}, origine: {}, memo: null, choix: {}, version: null, apercu: null, resultat: null, coupe: false, armed: false,
     mode: '', tout: null, choixTout: null, interrompu: '',     // version 19 : mode 'tout' = remplacer tout le dépouillement
-    telecharge: false };                                       // fichier téléchargé depuis l'app : ses titres sont ceux du dépouillement
+    telecharge: false,                                         // fichier téléchargé depuis l'app : ses titres sont ceux du dépouillement
+    fonds: {}, regles: false, couleurs: null };                // version 20 : couleurs du tableau ; mode 'couleurs' = elles seules
   W.imp = IMP;
   const TYPE_TABLEAU = 'tableau à importer';
   const NON_REPRISE = '(non reprise)';
@@ -2691,12 +2721,21 @@
   const pl = (n, un, des) => n.toLocaleString('fr-FR') + ' ' + (n > 1 ? des || un + 's' : un);
   const impReset = () => Object.assign(IMP, { etape: '', busy: false, err: '', ok: '', laisses: null, nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0, ep: 0,
     membre: '', soumission: '', corr: {}, creer: {}, origine: {}, choix: {}, version: null, apercu: null, resultat: null, coupe: false, armed: false,
-    mode: '', tout: null, choixTout: null, interrompu: '', telecharge: false });
+    mode: '', tout: null, choixTout: null, interrompu: '', telecharge: false, fonds: {}, regles: false, couleurs: null });
   // grille d'une feuille SheetJS : texte affiché, lignes et colonnes vides de la fin retirées
   function grilleFeuille(ws) {
     const g = window.XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '', blankrows: true }).map(r => r.map(x => String(x == null ? '' : x).replace(/\r/g, '')));
     while (g.length && !g[g.length - 1].some(x => x.trim())) g.pop();
     return g;
+  }
+  // classeur gardé avec ses fichiers : couleurs.js y lit les couleurs
+  const lireClasseur = octets => window.XLSX.read(octets, { type: 'array', bookFiles: true });
+  // couleurs de fond de l'onglet ouvert ; un fichier où elles ne se lisent pas s'importe quand même, sans elles
+  function impLireCouleurs() {
+    let lu = null;
+    try { lu = window.COULEURS.lire(IMP.wb, IMP.onglet, { lignes: IMP.grille.length, colonnes: Math.max(0, ...IMP.grille.map(r => r.length)) }); }
+    catch (e) { log('Couleurs illisibles dans ' + IMP.nom + ' : ' + e.message); }
+    IMP.fonds = lu ? lu.fonds : {}; IMP.regles = !!lu && lu.regles;
   }
   // première ligne non vide : simple point de départ, modifiable (l'outil ne devine pas la ligne des titres)
   const premiereLigne = g => { for (let r = 0; r < g.length; r++) if ((g[r] || []).some(x => ntx(x))) return r; return 0; };
@@ -2707,7 +2746,7 @@
     impChoisirOnglet(feuilles[0]);
   }
   function impChoisirOnglet(o) {
-    IMP.onglet = o; IMP.grille = grilleFeuille(IMP.wb.Sheets[o]); IMP.titres = premiereLigne(IMP.grille); IMP.apercu = null;
+    IMP.onglet = o; IMP.grille = grilleFeuille(IMP.wb.Sheets[o]); IMP.titres = premiereLigne(IMP.grille); IMP.apercu = null; impLireCouleurs();
     IMP.etape = 'colonnes'; impPreremplir();
   }
   // le tableau est de la personne qui l'importe, sauf si elle en choisit une autre : ses colonnes sont pré-remplies comme la dernière fois
@@ -2719,7 +2758,7 @@
     IMP.busy = true; IMP.nom = file.name; rerenderXl();
     try {
       await chargerSheetJs();
-      const wb = window.XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
+      const wb = lireClasseur(new Uint8Array(await file.arrayBuffer()));
       IMP.telecharge = !!wb.Sheets.APP_ORIGINE; impMoi();
       if (!IMP.telecharge || estAdmin()) impOuvrirClasseur(wb, file.name, 'fichier');
       if (IMP.telecharge) {
@@ -2739,12 +2778,12 @@
     try {
       const rep = await call('lireDrive', { lien, onglet: onglet || '' }); impMoi();
       if (rep.type === 'sheet') {
-        Object.assign(IMP, { wb: null, nom: rep.nom, type: 'sheet', onglets: rep.onglets || [], onglet: rep.onglet, grille: rep.grille || [], apercu: null, corr: {}, etape: 'colonnes' });
+        Object.assign(IMP, { wb: null, nom: rep.nom, type: 'sheet', onglets: rep.onglets || [], onglet: rep.onglet, grille: rep.grille || [], fonds: rep.fonds || {}, apercu: null, corr: {}, etape: 'colonnes' });
         IMP.titres = premiereLigne(IMP.grille); impPreremplir();
       } else {
         await chargerSheetJs();
         const bin = atob(rep.base64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
-        impOuvrirClasseur(window.XLSX.read(u, { type: 'array' }), rep.nom, 'fichier');
+        impOuvrirClasseur(lireClasseur(u), rep.nom, 'fichier');
       }
     } catch (e) { if (!refusal(e)) IMP.err = e.code === 'ACTION_INCONNUE' ? 'Le script Google n’est pas encore à jour (version 14).' : e.message; }
     finally { IMP.busy = false; rerenderXl(); }
@@ -2803,7 +2842,10 @@
     const largeur = Math.max(0, ...F.slice(IMP.titres).map(r => (r || []).length));
     let sansTitre = 0;
     for (let i = 0; i < largeur; i++) if (!nomCol((F[IMP.titres] || [])[i])) sansTitre += F.slice(IMP.titres + 1).filter(r => ntx((r || [])[i])).length;
-    return { h: D.h, seqDep, fSeq, liens, neuves: liens.filter(l => l.d.neuve).map(l => l.d), notes: sansTitre ? [pl(sansTitre, 'texte') + ' dans des colonnes sans titre du tableau : pas lu' + (sansTitre > 1 ? 's' : '') + '. Donne-leur un titre dans le fichier pour les importer.'] : [],
+    // colonnes dont la couleur suit : celles que le tableau remplit, les numéros et, pour sa couleur seulement, la DATE TOURNAGE
+    const date = D.cols.find(c => c.tournage), fDate = date && T.find(t => t.cle === date.cle);
+    const couleurs = liens.concat({ f: fSeq, d: seqDep }, fDate ? { f: fDate, d: date } : []);
+    return { h: D.h, seqDep, fSeq, liens, couleurs, neuves: liens.filter(l => l.d.neuve).map(l => l.d), notes: sansTitre ? [pl(sansTitre, 'texte') + ' dans des colonnes sans titre du tableau : pas lu' + (sansTitre > 1 ? 's' : '') + '. Donne-leur un titre dans le fichier pour les importer.'] : [],
       absentes: D.cols.filter(c => !c.seq && !c.tournage && !liens.some(l => l.d === c)).map(c => c.nom), nonReprises: T.filter(t => t !== fSeq && !IMP.corr[t.i] && !IMP.creer[t.i]).map(t => t.nom) };
   }
   // aperçu : chaque ligne du tableau (clé : numéro de séquence) comparée au dépouillement tel qu'il est maintenant. Version 18 : les
@@ -2919,7 +2961,7 @@
     if (IMP.busy || !IMP.grille) return;
     IMP.busy = true; IMP.err = ''; rerenderXl();
     try {
-      const rep = await enchainer(() => call('envoyerTableau', { fichier: IMP.nom, onglet: IMP.onglets.length > 1 ? IMP.onglet : '', titres: IMP.titres, grille: IMP.grille }));
+      const rep = await enchainer(() => call('envoyerTableau', { fichier: IMP.nom, onglet: IMP.onglets.length > 1 ? IMP.onglet : '', titres: IMP.titres, grille: IMP.grille, fonds: IMP.fonds }));
       if (setWho(rep)) publish();
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
       const nom = IMP.nom; impReset(); IMP.etape = 'envoye'; IMP.ok = 'Tableau « ' + nom + ' » envoyé : un administrateur va relier ses colonnes au dépouillement, vérifier l’aperçu puis l’importer.';
@@ -2949,6 +2991,7 @@
       const n = st.laisses.length, sansEffet = dejaFaits ? ' · ' + pl(dejaFaits, 'écriture n’avait rien changé', 'écritures n’avaient rien changé') : '';
       if (ou !== 'journal') { IMP.resultat = null; if (IMP.interrompu) IMP.tout = null; else IMP.etape = ''; IMP.interrompu = ''; }
       if (rep.remplace) dire('Remplacement annulé : le dépouillement est revenu comme avant.');
+      else if (rep.couleurs != null) dire('Reprise des couleurs annulée : ' + pl(rep.couleurs, 'case a repris sa couleur', 'cases ont repris leur couleur') + ' d’avant.');
       else dire('Import ' + id + (rep.restees ? ' annulé en partie : ' : ' annulé : ') + pl(defaits, 'écriture défaite', 'écritures défaites') + sansEffet + (n ? ' · ' + pl(n, 'laissée') + ' en place :' : '.'));
       refresh(true);
     } catch (e) {
@@ -2969,7 +3012,7 @@
     IMP.busy = true; IMP.soumission = id; location.hash = '#excel'; rerenderXl();
     try {
       const rep = await call('tableauImport', { id });
-      Object.assign(IMP, { nom: rep.fichier, type: 'tableau', wb: null, onglets: rep.onglet ? [rep.onglet] : [], onglet: rep.onglet || '', grille: rep.grille, titres: rep.titres || 0, membre: rep.membre, soumission: rep.id, etape: 'colonnes' });
+      Object.assign(IMP, { nom: rep.fichier, type: 'tableau', wb: null, onglets: rep.onglet ? [rep.onglet] : [], onglet: rep.onglet || '', grille: rep.grille, fonds: rep.fonds || {}, titres: rep.titres || 0, membre: rep.membre, soumission: rep.id, etape: 'colonnes' });
       IMP.memo = Object.assign({}, IMP.memo || {}, { [String(rep.membre).toLowerCase()]: rep.correspondance || {} });
       impPreremplir();
     } catch (e) { if (!refusal(e)) { IMP.err = e.message; IMP.soumission = ''; } }
@@ -2980,7 +3023,11 @@
   // ---------- version 19 : remplacer tout le dépouillement ----------
   // Le tableau prend la place du dépouillement (calcul : src/remplacer.js ; écriture et retour en arrière : le script). L'aperçu montre
   // d'abord ce qui se perdrait : séquences disparues, textes écrits dans l'app ou dans le Sheet que le tableau n'a pas, cases qu'il vide.
-  const choixVides = () => ({ garder: {}, tableau: {}, absents: true, vides: false });   // rangés par séquence : ils restent si l'aperçu est relancé
+  const choixVides = () => ({ garder: {}, tableau: {}, absents: true, vides: false, couleurs: true });   // rangés par séquence : ils restent si l'aperçu est relancé
+  // couleurs de la ligne r du tableau, dans l'ordre des colonnes C ('' : aucune) ; ce que le script reçoit avec elles : les colonnes et leurs titres
+  const impFonds = (C, r) => C.map(l => IMP.fonds[r + ':' + l.f.i] || '');
+  const impColonnesCouleur = C => ({ colonnes: C.map(l => l.d.nom), titres: impFonds(C, IMP.titres) });
+  const impAvecCouleurs = () => Object.keys(IMP.fonds).length > 0 && !W.scriptVieux;
   // les lignes du dépouillement et celles du tableau, sur les mêmes colonnes : celles que le tableau remplit
   function impLignes(L) {
     const g = grille(), F = IMP.grille || [], d = dep(), mode = modeEp(params(), d), iDe = r => (d.roles[r] ? colIdx(d.roles[r]) : -1);
@@ -2994,7 +3041,7 @@
     }
     for (let r = IMP.titres + 1; r < F.length; r++) {
       const row = F[r] || [], seq = decaler(ntx(row[L.fSeq.i]), IMP.ep), textes = L.liens.map(l => ntx(row[l.f.i]));
-      if (seq || textes.some(Boolean)) B.push(ligne(0, seq, textes, x => textes[rang(x)]));
+      if (seq || textes.some(Boolean)) B.push(Object.assign(ligne(0, seq, textes, x => textes[rang(x)]), { fonds: impFonds(L.couleurs, r) }));
     }
     return { A, B };
   }
@@ -3017,7 +3064,7 @@
   const cleCase = x => IMP.tout.plan.A[x.i].cle + '|' + cleCol(IMP.tout.liens[x.c].d.nom), toutPris = x => !!IMP.choixTout.tableau[cleCase(x)];
   function toutChoix() {
     const p = IMP.tout.plan, c = IMP.choixTout;
-    return { absents: c.absents, vides: c.vides, garder: new Set(p.retirees.filter(toutGarde).map(x => x.i)),
+    return { absents: c.absents, vides: c.vides, couleurs: c.couleurs && impAvecCouleurs(), garder: new Set(p.retirees.filter(toutGarde).map(x => x.i)),
       tableau: new Set(p.cases.filter(x => x.genre === 'main' && toutPris(x)).map(x => p.A[x.i].ligne + ':' + x.c)) };
   }
   // séquences aujourd'hui, et après
@@ -3048,8 +3095,8 @@
     if (!IMP.armed) { IMP.armed = true; return rerenderXl(); }
     Object.assign(IMP, { busy: true, err: '', armed: false }); rerenderXl();
     try {
-      const rep = await enchainer(() => call('remplacerDepouillement', Object.assign(impDemande(T), { empreinte: T.empreinte, version: versionTapee(IMP.version),
-        colonnes: T.liens.map(l => l.d.nom), lignes: window.REMPLACER.composer(T.plan, toutChoix()) })));
+      const choix = toutChoix(), rep = await enchainer(() => call('remplacerDepouillement', Object.assign(impDemande(T), { empreinte: T.empreinte, version: versionTapee(IMP.version),
+        colonnes: T.liens.map(l => l.d.nom), lignes: window.REMPLACER.composer(T.plan, choix) }, choix.couleurs ? { couleurs: impColonnesCouleur(T.couleurs) } : {})));
       if (W.payload && rep.attente) W.payload.attente = rep.attente;
       Object.assign(IMP, { memo: null, resultat: Object.assign(rep, { le: Date.now() }), etape: 'fait' }); PROP.liste = null; PROP.journal = null;
       renderMsg(); refresh(true);
@@ -3060,6 +3107,48 @@
         if (e.code === 'CONFLIT') IMP.tout = null;                                       // le dépouillement a changé : l'aperçu est à relancer
         if (e.code === 'IMPORT_COUPE') { IMP.interrompu = e.rep.import; PROP.journal = null; refresh(true); }
       }
+    } finally { IMP.busy = false; rerenderXl(); impMontrer(); }
+  }
+
+  // ---------- version 20 : reprendre seulement les couleurs ----------
+  // Le tableau est relié au dépouillement comme pour un remplacement (une séquence renumérotée est retrouvée), mais seules les couleurs de fond
+  // sont écrites. Le tableau fait foi : une case qui n'y a pas de couleur perd la sienne.
+  function impPlanCouleurs() {
+    const L = impLiens(); if (L.err) return L;
+    L.couleurs = L.couleurs.filter(l => !l.d.neuve);     // une colonne que le dépouillement n'a pas n'est pas créée pour sa couleur
+    L.nonReprises = titresFichier().filter(t => !L.couleurs.some(l => l.f.i === t.i)).map(t => t.nom);
+    const { A, B } = impLignes(L), de = window.REMPLACER.preparer(A, B).de, ici = W.payload.dep.fonds, n = { prend: 0, change: 0, perd: 0 }, lignes = [];
+    const compter = (r, l, apres) => { const avant = ici[r + ':' + l.d.i] || ''; if (avant !== apres) n[!avant ? 'prend' : apres ? 'change' : 'perd']++; };
+    impFonds(L.couleurs, IMP.titres).forEach((x, c) => { if (x) compter(L.h, L.couleurs[c], x); });     // un titre sans couleur garde la sienne
+    B.forEach((b, j) => {
+      const a = A[de[j]]; if (!a) return;
+      b.fonds.forEach((x, c) => compter(a.ligne - 1, L.couleurs[c], x)); lignes.push({ ligne: a.ligne, fonds: b.fonds });
+    });
+    return Object.assign(L, { n, lignes, inconnues: B.filter((b, j) => de[j] < 0), gardees: A.filter((a, i) => !de.includes(i)), empreinte: W.payload.dep.empreinte });
+  }
+  // l'aperçu part d'un dépouillement tout juste relu
+  async function impVoirCouleurs() {
+    if (IMP.busy || !IMP.grille) return;
+    Object.assign(IMP, { mode: 'couleurs', etape: 'apercu', couleurs: null, tout: null, busy: true, err: '', armed: false, interrompu: '' }); rerenderXl();
+    try { await relire(); const K = impPlanCouleurs(); if (K.err) throw panne('INVALIDE', K.err); IMP.couleurs = K; }
+    catch (e) { if (!refusal(e)) IMP.err = e.message; }
+    finally { IMP.busy = false; rerenderXl(); }
+  }
+  async function impReprendreCouleurs() {
+    if (IMP.busy || !IMP.couleurs) return;
+    Object.assign(IMP, { busy: true, err: '' }); rerenderXl();
+    try {
+      let rep = null;
+      for (let essai = 1; !rep; essai++) {
+        const K = impPlanCouleurs(); if (K.err) throw panne('INVALIDE', K.err);
+        try { rep = await enchainer(() => call('reprendreCouleurs', Object.assign(impDemande(K), { empreinte: K.empreinte, couleurs: impColonnesCouleur(K.couleurs), lignes: K.lignes }))); }
+        catch (e) { if (e.code !== 'CONFLIT' || essai > 2) throw e; await relire(); }     // quelqu'un vient d'écrire : aucun choix à refaire, l'app relie de nouveau
+      }
+      Object.assign(IMP, { memo: null, resultat: Object.assign(rep, { le: Date.now() }), etape: 'fait' }); PROP.journal = null;
+      renderMsg(); refresh(true);
+      toast('✓ <b>Couleurs reprises</b> · ' + pl(rep.couleurs, 'case'));
+    } catch (e) {
+      if (!refusal(e)) { IMP.err = e.message; if (e.code === 'IMPORT_COUPE') { IMP.interrompu = e.rep.import; PROP.journal = null; refresh(true); } }
     } finally { IMP.busy = false; rerenderXl(); impMontrer(); }
   }
 
@@ -3079,8 +3168,8 @@
         ${admin && !IMP.soumission ? `<label class="pl"><span class="label">Tableau de${IMP.telecharge ? '' : ' (correspondance mémorisée pour ce membre)'}</span><input id="impMembre" list="impMembres" value="${esc(IMP.membre)}" autocomplete="off"${dis}><datalist id="impMembres">${(PERS.liste || []).map(p => `<option value="${esc(p.email)}">${esc(p.nom || '')}</option>`).join('')}</datalist></label>` : ''}</div>
       <p class="hint" style="margin:6px 0 0">${n} ligne${n > 1 ? 's' : ''} sous les titres · ${T.length} colonne${T.length > 1 ? 's' : ''} avec un titre.</p>`;
     if (!admin) {
-      h += `<div class="impraw">${tableBrute(F, IMP.titres)}</div>
-        <p class="hint">Le tableau part tel quel : un administrateur relie ses colonnes à celles du dépouillement, regarde l’aperçu, puis choisit ce qui est écrit. Rien n’est écrit avant.</p>
+      h += `<div class="impraw">${tableBrute(F, IMP.titres)}</div>${impRegles()}
+        <p class="hint">Le tableau part tel quel, avec ses couleurs : un administrateur relie ses colonnes à celles du dépouillement, regarde l’aperçu, puis choisit ce qui est écrit. Rien n’est écrit avant.</p>
         <div class="row"><button class="btn primary" type="button" data-act="webImpEnvoyer" id="impEnvoyer"${dis || (n < 1 ? ' disabled' : '')}>${IMP.busy ? 'Envoi…' : 'Envoyer à un administrateur'}</button><button class="btn" type="button" data-act="webImpReset"${dis}>Annuler</button></div></div>`;
       return h;
     }
@@ -3103,13 +3192,18 @@
   }
   function tableBrute(F, h) {
     const larg = Math.min(12, (F[h] || []).length);
-    const ligne = (r, th) => `<tr>${Array.from({ length: larg }, (_, i) => `<${th ? 'th' : 'td'}>${esc(cellCourte((r || [])[i]))}</${th ? 'th' : 'td'}>`).join('')}</tr>`;
-    return `<table class="impraw"><thead>${ligne(F[h], true)}</thead><tbody>${F.slice(h + 1, h + 6).map(r => ligne(r)).join('')}</tbody></table>${F.length - h - 1 > 5 ? `<p class="hint">… ${F.length - h - 6} autres lignes.</p>` : ''}`;
+    const ligne = (n, b) => `<tr>${Array.from({ length: larg }, (_, i) => `<${b}${W.app.cellStyle(IMP.fonds[n + ':' + i])}>${esc(cellCourte((F[n] || [])[i]))}</${b}>`).join('')}</tr>`;
+    return `<table class="impraw"><thead>${ligne(h, 'th')}</thead><tbody>${F.slice(h + 1, h + 6).map((r, k) => ligne(h + 1 + k, 'td')).join('')}</tbody></table>${F.length - h - 1 > 5 ? `<p class="hint">… ${F.length - h - 6} autres lignes.</p>` : ''}`;
   }
   function impModesHTML(dis) {
-    const un = (v, titre, dit) => `<label class="impmode${IMP.mode === v ? ' on' : ''}"><input type="radio" name="impmode" value="${v}"${IMP.mode === v ? ' checked' : ''}${dis}><span><b>${titre}</b><span class="hint">${dit}</span></span></label>`;
-    return `<fieldset class="impmodes" id="impModes"><legend class="label">Que faire de ce tableau ?</legend>${un('', 'Comparer case par case', 'Tu choisis, case par case, ce qui est écrit.')}${un('tout', 'Remplacer tout le dépouillement', 'Le tableau prend sa place. L’état d’avant est gardé et revient en un clic.')}</fieldset>`;
+    const un = (v, titre, dit, non) => `<label class="impmode${IMP.mode === v ? ' on' : ''}${non ? ' off' : ''}"><input type="radio" name="impmode" value="${v}"${IMP.mode === v ? ' checked' : ''}${dis || (non ? ' disabled' : '')}><span><b>${titre}</b><span class="hint">${non || dit}</span></span></label>`;
+    return `<fieldset class="impmodes" id="impModes"><legend class="label">Que faire de ce tableau ?</legend>${un('', 'Comparer case par case', 'Tu choisis, case par case, ce qui est écrit.' + (impAvecCouleurs() ? ' Les couleurs se reprennent ensuite.' : ''))}${un('tout', 'Remplacer tout le dépouillement', 'Le tableau prend sa place. L’état d’avant est gardé et revient en un clic.')}${un('couleurs', 'Reprendre seulement les couleurs', 'Aucun texte ne change. Les couleurs d’avant reviennent en un clic.', impSansCouleurs())}</fieldset>`;
   }
+  // pourquoi les couleurs ne peuvent pas être reprises ; '' si elles le peuvent
+  const impSansCouleurs = () => W.scriptVieux ? 'Publie d’abord le nouveau script Google (Projet, À vérifier).' : Object.keys(IMP.fonds).length ? ''
+    : 'Aucune couleur de fond lue dans ce tableau.' + (/\.(xls|ods|csv)$/i.test(IMP.nom) ? ' Elles se lisent dans un fichier .xlsx ou un Google Sheet.' : '');
+  const impRegles = () => !IMP.regles ? '' : '<p class="ecartbox" id="impRegles" role="note">Dans ce tableau, des couleurs viennent d’une règle (mise en forme conditionnelle). Elles ne sont pas reprises : seules les couleurs posées sur les cases le sont.</p>';
+  const nomLigne = l => (l.seq ? 'Séq. ' + esc(l.seq) : 'Ligne sans numéro') + (l.nom ? ' · ' + esc(l.nom) : '');
   const MAX_LISTE = 400;
   const repli = (id, titre, L, dire) => (!L.length ? '' : `<details id="${id}"><summary>${titre}</summary><ul class="xlign">${L.slice(0, MAX_LISTE).map(dire).join('')}${L.length > MAX_LISTE ? `<li>… et ${(L.length - MAX_LISTE).toLocaleString('fr-FR')} autres</li>` : ''}</ul></details>`);
   const ouEcrit = x => (x.ou === 'app' ? 'écrit dans l’app par ' + esc(x.qui) + (x.date ? ', le ' + esc(quand(x.date)) : '') : 'changé directement dans le Sheet');
@@ -3127,11 +3221,11 @@
     if (IMP.interrompu) return tete + `<div class="row"><button class="btn primary" type="button" data-act="webImpUndo" data-imp="${esc(IMP.interrompu)}" id="impUndo"${dis}>Remettre le dépouillement comme avant</button></div></div>`;
     if (!T) return tete + (IMP.busy ? '<p class="hint" role="status">Lecture du dépouillement, et de ce qui y a été écrit à la main…</p>' : '') + bas(IMP.busy ? '' : '<button class="btn primary" type="button" data-act="webImpRelance" id="impRelance">Relancer l’aperçu</button>');
     const p = T.plan, c = IMP.choixTout, genre = g => p.cases.filter(x => x.genre === g), main = genre('main'), vides = genre('vide'), change = genre('change'), libres = p.retirees.filter(x => x.libre);
-    const nomDe = l => (l.seq ? 'Séq. ' + esc(l.seq) : 'Ligne sans numéro') + (l.nom ? ' · ' + esc(l.nom) : ''), colDe = x => esc(T.liens[x.c].d.nom);
+    const colDe = x => esc(T.liens[x.c].d.nom);
     const tous = (quoi, oui, non) => `<div class="row"><button class="btn small" type="button" data-act="webImpTous" data-quoi="${quoi}" data-v="1"${dis}>${oui}</button><button class="btn small" type="button" data-act="webImpTous" data-quoi="${quoi}" data-v=""${dis}>${non}</button></div>`;
     const retiree = x => {
       const l = p.A[x.i], Q = l.num ? questions().filter(q => P.normId(q.seq) === l.num).length : 0, E = T.ajoutees.has(l.ligne) ? [] : T.dits.get(l.ligne) || [];
-      return `<div class="impli" data-impr="${esc(l.cle)}"><b>${nomDe(l)}</b>${l.texte || !l.seq ? `<span>${esc(court(l.texte || l.textes.filter(Boolean).join(' · ')))}</span>` : ''}
+      return `<div class="impli" data-impr="${esc(l.cle)}"><b>${nomLigne(l)}</b>${l.texte || !l.seq ? `<span>${esc(court(l.texte || l.textes.filter(Boolean).join(' · ')))}</span>` : ''}
         ${Q ? `<span class="hint">${pl(Q, 'question')} : ${Q > 1 ? 'elles resteront' : 'elle restera'} dans l’onglet Questions, sans séquence</span>` : ''}
         ${E.length ? `<ul class="xlign">${E.map(y => `<li>${esc(y.colonne)} : ${esc(court(y.texte))} (${ouEcrit(y)})</li>`).join('')}</ul>` : ''}
         ${x.libre ? `<label class="impch"><input type="checkbox" data-impgarde="${esc(l.cle)}"${toutGarde(x) ? ' checked' : ''}${dis}><span>Garder${T.ajoutees.has(l.ligne) ? ' (ajoutée dans l’app)' : ''}</span></label>` : '<span class="hint">Son numéro est pris par une autre séquence du tableau : elle ne peut pas être gardée.</span>'}</div>`;
@@ -3158,19 +3252,35 @@
       ${vides.length ? `<section class="impgrp" id="impVidees"><h4>Cases vides dans le tableau · ${vides.length}</h4><p class="hint">Elles ont un texte aujourd’hui. Le tableau les vide.</p>
         <label class="impch"><input type="checkbox" id="impVides"${c.vides ? ' checked' : ''}${dis}><span>Garder ${vides.length > 1 ? 'ces textes' : 'ce texte'}</span></label>${repli('impVidesL', 'Voir ' + (vides.length > 1 ? 'les ' + vides.length + ' textes' : 'le texte'), vides, x => `<li>Séq. ${esc(p.B[x.j].seq)} · ${colDe(x)} : ${esc(court(x.avant))}</li>`)}</section>` : ''}
       ${p.nouvelles.length || p.renumerotees.length || change.length ? `<section class="impgrp" id="impReste">
-        ${repli('impNouv', pl(p.nouvelles.length, 'nouvelle séquence', 'nouvelles séquences'), p.nouvelles, j => `<li>${nomDe(p.B[j])}</li>`)}
+        ${repli('impNouv', pl(p.nouvelles.length, 'nouvelle séquence', 'nouvelles séquences'), p.nouvelles, j => `<li>${nomLigne(p.B[j])}</li>`)}
         ${repli('impRenum', pl(p.renumerotees.length, 'séquence change', 'séquences changent') + ' de numéro (questions, propositions et couleurs suivent)', p.renumerotees, ([i, j]) => `<li>${esc(p.A[i].seq || 'sans numéro')} → ${esc(p.B[j].seq || 'sans numéro')}${p.B[j].nom ? ' · ' + esc(p.B[j].nom) : ''}</li>`)}
         ${repli('impChange', pl(change.length, 'case change', 'cases changent') + ' de texte', change, x => `<li>Séq. ${esc(p.B[x.j].seq)} · ${colDe(x)} : <span class="jdiff">${x.avant ? `<del>${esc(court(x.avant))}</del> ` : ''}<ins>${esc(court(x.apres))}</ins></span></li>`)}</section>` : ''}
       ${T.neuves.length ? `<p class="ecartbox" role="note"><b>${T.neuves.length > 1 ? 'Colonnes créées' : 'Colonne créée'} à la fin du dépouillement :</b> ${T.neuves.map(d => esc(d.nom)).join(', ')}</p>` : ''}
       ${T.absentes.length ? `<p class="ecartbox" id="impAbsentes" role="note"><b>Colonnes du dépouillement absentes du tableau :</b> ${T.absentes.map(esc).join(', ')}. Leurs textes restent, chacun avec sa séquence.</p>` : ''}
       ${T.nonReprises.length ? `<p class="ecartbox" id="impNonRep" role="note"><b>Colonnes du tableau non reprises :</b> ${T.nonReprises.map(esc).join(', ')}</p>` : ''}
       ${notes.length ? `<ul class="xlign">${notes.map(t => `<li>${esc(t)}</li>`).join('')}</ul>` : ''}
+      <section class="impgrp" id="impCouleurs"><h4>Couleurs des cases</h4>${impAvecCouleurs() ? `<label class="impch"><input type="checkbox" id="impAvecCouleurs"${c.couleurs ? ' checked' : ''}${dis}><span>Reprendre les couleurs du tableau</span></label><p class="hint">Sans cocher, chaque séquence garde ses couleurs d’aujourd’hui.</p>${impRegles()}` : `<p class="hint">${impSansCouleurs()} Chaque séquence garde ses couleurs d’aujourd’hui.</p>`}</section>
       <div class="impgrid"><label class="pl"><span class="label">Version du dépouillement</span><input id="impVersion" value="${esc(IMP.version || '')}" placeholder="3.1" autocomplete="off" maxlength="20" aria-describedby="impVersionAide"${dis}><span class="hint" id="impVersionAide">Affichée en haut de l’app. Vide, elle sera à préciser (« V? »).</span></label></div>`
       + bas(`<button class="btn primary" type="button" data-act="webImpRemplacer" id="impRemplacer"${dis}>${IMP.busy ? 'Remplacement… (une minute environ)' : toutBouton()}</button>`);
+  }
+  function impCouleursHTML(dis) {
+    const K = IMP.couleurs, tete = `<div class="impstep" id="impApercuBox"><h3>Aperçu · ${esc(IMP.nom)}</h3>${impModesHTML(dis)}`;
+    const bas = go => `<div class="row">${go}<button class="btn" type="button" data-act="webImpRetour"${dis}>‹ Colonnes</button><button class="btn" type="button" data-act="webImpReset"${dis}>Annuler</button></div></div>`;
+    if (IMP.interrompu) return tete + `<div class="row"><button class="btn primary" type="button" data-act="webImpUndo" data-imp="${esc(IMP.interrompu)}" id="impUndo"${dis}>Remettre les couleurs d’avant</button></div></div>`;
+    if (!K) return tete + (IMP.busy ? '<p class="hint" role="status">Lecture du dépouillement…</p>' : '') + bas(IMP.busy ? '' : '<button class="btn primary" type="button" data-act="webImpCouleurs">Relancer l’aperçu</button>');
+    const { prend, change, perd } = K.n, s = (n, un, des) => `<b>${pl(n, 'case')}</b> ${n > 1 ? des : un}`;
+    const bilan = [prend && s(prend, 'prend une couleur', 'prennent une couleur'), change && s(change, 'change de couleur', 'changent de couleur'), perd && s(perd, 'perd sa couleur : le tableau n’en a pas à cet endroit', 'perdent leur couleur : le tableau n’en a pas à ces endroits')].filter(Boolean);
+    return tete + `<ul class="impsum" id="impCompte">${bilan.concat(bilan.length ? [] : 'Rien à changer : les couleurs sont déjà celles du tableau.', pl(K.lignes.length, 'séquence reliée', 'séquences reliées') + ' au dépouillement').map(t => `<li>${t}</li>`).join('')}</ul>
+      <div class="impraw">${tableBrute(IMP.grille, IMP.titres)}</div>
+      ${repli('impInconnues', pl(K.inconnues.length, 'ligne du tableau n’est pas', 'lignes du tableau ne sont pas') + ' dans le dépouillement : couleurs non reprises', K.inconnues, l => `<li>${nomLigne(l)}</li>`)}
+      ${repli('impGardees', pl(K.gardees.length, 'ligne du dépouillement n’est pas dans le tableau : elle garde sa couleur', 'lignes du dépouillement ne sont pas dans le tableau : elles gardent leur couleur'), K.gardees, l => `<li>${nomLigne(l)}</li>`)}
+      ${K.nonReprises.length ? `<p class="ecartbox" id="impNonRep" role="note"><b>Colonnes du tableau non reprises :</b> ${K.nonReprises.map(esc).join(', ')}</p>` : ''}${impRegles()}`
+      + bas(`<button class="btn primary" type="button" data-act="webImpColorer" id="impColorer"${dis || (bilan.length ? '' : ' disabled')}>${IMP.busy ? 'Écriture des couleurs…' : 'Reprendre les couleurs'}</button>`);
   }
   const impDecaleesHTML = L => (!L.length ? '' : `<div class="ecartbox" id="impDecalees" role="note"><b>${L.length > 1 ? L.length + ' séquences ont changé' : 'Une séquence a changé'} de numéro dans ce tableau</b> (${esc(L.slice(0, 6).join(', '))}${L.length > 6 ? '…' : ''}). Comparer case par case mettrait leurs textes sur d’autres séquences : choisis plutôt « Remplacer tout le dépouillement ».</div>`);
   function impApercuHTML(dis) {
     if (IMP.mode === 'tout') return impToutHTML(dis);
+    if (IMP.mode === 'couleurs') return impCouleursHTML(dis);
     const a = IMP.apercu, C = a.changements;
     const nCel = C.filter(c => c.type === 'cellule' && !c.neuve).length, nAj = C.filter(c => c.type === 'ajout').length, go = impBouton();
     const L = C.map((c, i) => [c, i]).filter(([c]) => !c.neuve);   // les textes d'une colonne à créer sont regroupés sous son titre
@@ -3196,16 +3306,18 @@
   }
   function impResultatHTML() {
     const r = IMP.resultat, dis = PROP.impBusy || IMP.busy ? ' disabled' : '', cols = r.colonnes || [];
+    if (r.fait === 'couleurs') return `<div class="impstep" id="impRes"><p class="log">Couleurs du tableau reprises : ${pl(r.couleurs, 'case a', 'cases ont')} changé de couleur, aucun texte n’a changé. Les couleurs d’avant sont gardées dans l’Historique.</p>
+      <div class="row"><a class="btn primary" href="#sequences">Voir le dépouillement</a><button class="btn" type="button" data-act="webImpUndo" data-imp="${esc(r.import)}" id="impUndo"${dis}>${IMP.armed ? 'Confirmer : remettre les couleurs d’avant' : 'Annuler la reprise des couleurs'}</button><button class="btn" type="button" data-act="webImpReset"${dis}>Importer un autre tableau</button></div></div>`;
     if (r.fait === 'remplace') {
       const compte = [r.nouvelles ? pl(r.nouvelles, 'nouvelle') : '', r.retirees ? pl(r.retirees, 'retirée') : '', r.renumerotees ? pl(r.renumerotees, 'a changé', 'ont changé') + ' de numéro' : ''].filter(Boolean).join(', ');
-      return `<div class="impstep" id="impRes"><p class="log">Dépouillement remplacé : ${pl(r.lignes, 'séquence')} (${r.avant.toLocaleString('fr-FR')} avant)${compte ? '. ' + compte : ''}. L’état d’avant est gardé dans l’Historique.</p>${impNumerosApres(r)}
+      return `<div class="impstep" id="impRes"><p class="log">Dépouillement remplacé : ${pl(r.lignes, 'séquence')} (${r.avant.toLocaleString('fr-FR')} avant)${compte ? '. ' + compte : ''}. ${r.couleurs == null ? '' : 'Les couleurs sont celles du tableau. '}L’état d’avant est gardé dans l’Historique.</p>${impNumerosApres(r)}
         ${r.conflits && r.conflits.length ? `<div class="ecartbox" role="note">${listeDite(r.conflits)}</div>` : ''}${confImport(r.import, 'webImpForcer')}
         <div class="row"><a class="btn primary" href="#sequences">Voir le dépouillement</a>${PROP.impConf ? '' : `<button class="btn" type="button" data-act="webImpUndo" data-imp="${esc(r.import)}" id="impUndo"${dis}>${IMP.armed ? 'Confirmer : remettre l’état d’avant' : 'Annuler le remplacement'}</button>`}<button class="btn" type="button" data-act="webImpReset"${dis}>Importer un autre tableau</button></div></div>`;
     }
     const dont = [r.ajoutees ? pl(r.ajoutees, 'séquence ajoutée', 'séquences ajoutées') : '', cols.length ? pl(cols.length, 'colonne créée', 'colonnes créées') + ' (' + cols.map(c => '« ' + c + ' »').join(', ') + ')' : ''].filter(Boolean).join(' et ');
     return `<div class="impstep" id="impRes"><p class="log">Import ${esc(r.import || '')} : ${pl(r.ecrits, 'écriture')} dans le dépouillement${dont ? ', dont ' + esc(dont) : ''}. Chaque écriture est notée dans l’Historique.</p>${impNumerosApres(r)}
       ${r.conflits && r.conflits.length ? `<div class="ecartbox" role="note"><b>${r.restees ? 'Pas encore écrit' : 'Non écrit'}</b>${listeDite(r.conflits)}</div>` : ''}
-      <div class="row">${r.restees ? `<button class="btn primary" type="button" data-act="webImpReste"${dis}>Importer le reste</button>` : ''}${r.ecrits ? `<button class="btn" type="button" data-act="webImpUndo" data-imp="${esc(r.import)}" id="impUndo"${dis}>${IMP.armed ? 'Confirmer : annuler tout l’import' : 'Annuler cet import'}</button>` : ''}<button class="btn" type="button" data-act="webImpReset"${dis}>Importer un autre tableau</button></div></div>`;
+      <div class="row">${r.restees ? `<button class="btn primary" type="button" data-act="webImpReste"${dis}>Importer le reste</button>` : ''}${r.ecrits ? `<button class="btn" type="button" data-act="webImpUndo" data-imp="${esc(r.import)}" id="impUndo"${dis}>${IMP.armed ? 'Confirmer : annuler tout l’import' : 'Annuler cet import'}</button>` : ''}${impAvecCouleurs() && !r.restees ? `<button class="btn" type="button" data-act="webImpCouleurs" id="impAussiCouleurs"${dis}>Reprendre aussi les couleurs du tableau</button>` : ''}<button class="btn" type="button" data-act="webImpReset"${dis}>Importer un autre tableau</button></div></div>`;
   }
   W.excelHTML = function () {
     const head = `<div class="view-title"><h1>Excel</h1><span class="vtbtns"><a class="btn small" href="#sequences">‹ Dépouillement</a></span></div>`;
@@ -3244,10 +3356,11 @@
       const dit = t.parentElement.querySelector('.impori'); if (dit && col) dit.textContent = impOrigine(col);
     }
     else if (t.dataset && t.dataset.impch != null) { IMP.choix[+t.dataset.impch] = t.value; majImpGo(); }
-    else if (t.name === 'impmode') { if (t.value) impTout(); else impApercu(); }
+    else if (t.name === 'impmode') { if (t.value === 'tout') impTout(); else if (t.value) impVoirCouleurs(); else impApercu(); }
     else if (IMP.tout && t.dataset && t.dataset.impgarde != null) { IMP.choixTout.garder[t.dataset.impgarde] = t.checked; majTout(); }
     else if (IMP.tout && t.dataset && t.dataset.impmain != null) { IMP.choixTout.tableau[t.dataset.impmain] = !!t.value; majTout(); }
     else if (t.id === 'impAbsents' || t.id === 'impVides') { IMP.choixTout[t.id === 'impVides' ? 'vides' : 'absents'] = t.checked; majTout(); }
+    else if (t.id === 'impAvecCouleurs') { IMP.choixTout.couleurs = t.checked; majTout(); }
   });
   // un choix a changé : la confirmation demandée avant ne vaut plus
   function majTout() {
@@ -3264,10 +3377,12 @@
     const a = b.dataset.act;
     if (a === 'webImpDrive') impDrive();
     else if (a === 'webImpReset') { impReset(); rerenderXl(); }
-    else if (a === 'webImpApercu') { if (IMP.mode === 'tout') impTout(); else impApercu(); impMontrer(); }
-    else if (a === 'webImpRetour') { Object.assign(IMP, { etape: 'colonnes', apercu: null, tout: null, armed: false, err: '' }); rerenderXl(); }
+    else if (a === 'webImpApercu') { if (IMP.mode === 'tout') impTout(); else if (IMP.mode) impVoirCouleurs(); else impApercu(); impMontrer(); }
+    else if (a === 'webImpRetour') { Object.assign(IMP, { etape: 'colonnes', apercu: null, tout: null, couleurs: null, armed: false, err: '' }); rerenderXl(); }
+    else if (a === 'webImpCouleurs') { impVoirCouleurs(); impMontrer(); }
+    else if (a === 'webImpColorer') impReprendreCouleurs();
     else if (a === 'webImpRelance') impTout();
-    else if (a === 'webImpTelecharge') { XL.analyse = null; IMP.etape = 'colonnes'; impTout(); impMontrer(); }
+    else if (a === 'webImpTelecharge') { XL.analyse = null; IMP.etape = 'colonnes'; if (b.dataset.mode) impVoirCouleurs(); else impTout(); impMontrer(); }
     else if (a === 'webImpRemplacer') impRemplacer();
     else if (a === 'webImpTous' && IMP.tout) {
       const p = IMP.tout.plan, oui = !!b.dataset.v; IMP.armed = false;

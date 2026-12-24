@@ -1,5 +1,5 @@
 {
- "n": 19,
+ "n": 21,
  "date": "2026-12-24",
- "note": "Remplacer tout le dépouillement à l’import, numéros de séquence décalés signalés et corrigés, fiches décor en cartes, écart corrigé d’un clic, numéros de version à taper"
+ "note": "La connexion et la demande d’accès sont séparées en trois écrans, une seule action par écran"
 }
