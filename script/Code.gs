@@ -2857,7 +2857,8 @@ function tableauImport_(base, corps) {
 }
 /**
  * Import par un administrateur (son propre fichier, ou le tableau d'un contributeur : soumission = id de la proposition).
- * corps : {fichier, membre, soumission, seqColonne, correspondance: [{fichier, colonne}], colonnesCreees: [titres à créer],
+ * corps : {fichier, membre, soumission, seqColonne, correspondance: [{fichier, colonne}] (sans elle, celle du membre reste comme avant :
+ *   le tableau a été téléchargé depuis l'app), colonnesCreees: [titres à créer],
  *   version (du dépouillement après cet import, facultatif),
  *   changements: [{type: 'cellule', seq, colonne, avant, texte}, {type: 'ajout', seq, apres, valeurs: {colonne: texte}}]}
  * Chaque cellule est réécrite seulement si elle contient toujours le texte vu dans l'aperçu (sinon : conflit, rien n'est écrit pour elle).
@@ -2878,7 +2879,7 @@ function importerTableau_(base, corps) {
     var soum = tableauAttendu_(corps.soumission); if (soum && soum.refus) return soum.refus;
     var d = lignesDep_(sc); if (d.refus) return d.refus;
     var g = d.g, h = d.h;
-    memoriserCorrespondance_(base, membre, corps.correspondance || []);
+    if (corps.correspondance) memoriserCorrespondance_(base, membre, corps.correspondance);
     plan = preparerImport_(g, h, d.iSeq, sc, corps);
     id = idImport_();
     var total = plan.colonnes.length + plan.ajouts.length + plan.cases.length, soumId = soum ? soum.p.id : '';
@@ -3414,7 +3415,7 @@ function remplacerDepouillement_(base, corps) {
     var soum = tableauAttendu_(corps.soumission); if (soum && soum.refus) return soum.refus;
     var d = lignesDep_(sc); if (d.refus) return d.refus;
     if (empreinteDep_(d.v) !== norm_(corps.empreinte)) return refus_('CONFLIT', 'Le dépouillement a changé depuis l’aperçu : rien n’a été remplacé. Relance l’aperçu.');
-    memoriserCorrespondance_(base, membre, corps.correspondance || []);
+    if (corps.correspondance) memoriserCorrespondance_(base, membre, corps.correspondance);
     plan = preparerRemplacement_(d, sc, corps); if (plan.refus) return plan.refus;
     dn = { membre: membre, fichier: fichier, etat: 'en cours', avant: plan.avant, lignes: plan.apres, nouvelles: plan.nouvelles, retirees: plan.retirees,
       colonnes: plan.colonnes.map(function (c) { return c.nom; }), paires: plan.paires };

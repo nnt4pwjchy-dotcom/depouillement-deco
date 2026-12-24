@@ -14,7 +14,7 @@
 .nuerr { display: block; margin-top: 2px; color: var(--alert); font-size: 15px; font-weight: 600; }
 /* onglet Tournage : ce que le PDT écrit sous un numéro à vérifier */
 .tj .cd .chip { margin: 0 6px; }
-.ecartbox a.btn { text-decoration: none; }
+.ecartbox a.btn, #impRes a.btn { text-decoration: none; }
 
 @media (min-width: 761px) {
   .pretour + .vtfixe { margin-top: 0; padding-top: 8px; }   /* le lien de retour reste entier */

@@ -75,11 +75,14 @@ async def revenir(pg):
 
 def pdf(nom, fixture): return {'name': nom, 'mimeType': 'application/pdf', 'buffer': (FIX / fixture).read_bytes()}
 
-def xlsx(nom, lignes):
-    wb = openpyxl.Workbook(); f = io.BytesIO()
-    for l in lignes: wb.active.append([None if x == '' else x for x in l])
-    wb.save(f)
+def classeur(nom, wb):
+    f = io.BytesIO(); wb.save(f)
     return {'name': nom, 'mimeType': 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet', 'buffer': f.getvalue()}
+
+def xlsx(nom, lignes):
+    wb = openpyxl.Workbook()
+    for l in lignes: wb.active.append([None if x == '' else x for x in l])
+    return classeur(nom, wb)
 
 
 # ---------- plan de travail et onglet Tournage ----------
@@ -448,6 +451,42 @@ async def remplacer_par_episode(g):
     check('remplacé : l’épisode absent n’a pas bougé, les autres sont ceux du tableau', n == '1 2 3 4 4 B 201 202 203 204 205 302 307 311 BIS' and await g.google("JSON.stringify(M.onglets.DEPOUILLEMENT.txt().slice(1, 6))") == un, n)
     check('remplacé : le tableau envoyé n’attend plus', await g.google("M.onglets.SOUMISSIONS.objets().every(s => s.STATUT !== 'en attente')"), await g.google("M.onglets.SOUMISSIONS.objets().map(s => s.STATUT)"))
 
+async def excel_telecharge(g):
+    """le fichier téléchargé depuis l'app puis modifié : comparé à la version téléchargée, ou mis à la place de tout le dépouillement"""
+    # un autre tableau de la même personne a été importé avant, avec ses colonnes à lui
+    await g.google("""M.appel('admin@test.fr', 'importerTableau', { fichier: 'Autre.xlsx', membre: 'admin@test.fr', seqColonne: 'SEQUENCE', changements: [],
+      correspondance: [{ fichier: 'N°', colonne: 'SEQUENCE' }, { fichier: 'MEUBLAGE', colonne: '' }] })""")
+    avant = await g.google(ETAT); p = await g.ouvrir(ADMIN); await aller(p, 'excel')
+    async with p.expect_download() as d: await p.click('#xlDown')
+    wb = openpyxl.load_workbook(io.BytesIO((await (await d.value).path()).read_bytes())); ws = wb['DEPOUILLEMENT']; col = {' '.join(str(c.value).split()): c.column for c in ws[1]}
+    await p.set_input_files('#xlFile', classeur('Dépouillement.xlsx', wb)); t = await lire(p, '.xlres')
+    check('Excel téléchargé, sans changement : l’app le dit, et peut le mettre à la place de tout', 'rien n’a changé' in t and await p.locator('#xlTout').count() == 1 and await p.locator('#impDecalees').count() == 0, t)
+    for l in range(2, ws.max_row + 1):
+        c = ws.cell(l, col['SEQUENCE'])
+        if c.value == '202': ligne = l
+        if c.value in ('202', '203', '204'): c.value = str(int(c.value) + 1)
+        if c.value == '4 B': ws.cell(l, col['MEUBLAGE']).value = 'Deux chaises.'
+    ws.insert_rows(ligne); ws.cell(ligne, col['SEQUENCE']).value = '202'; ws.cell(ligne, col['DECOR']).value = 'CAFE'
+    f = classeur('Dépouillement modifié.xlsx', wb)
+    c = await g.ouvrir(CONTRIB); await aller(c, 'excel'); await c.set_input_files('#xlFile', f); await c.wait_for_selector('#xlSend')
+    check('Excel téléchargé puis modifié : un contributeur envoie ses changements, comme avant', await c.locator('#xlTout').count() == 0)
+    await p.set_input_files('#xlFile', f); t = await lire(p, '#impDecalees')
+    check('Excel téléchargé puis renuméroté : les numéros décalés sont annoncés', '3 séquences ont changé de numéro' in t and '202 → 203, 203 → 204, 204 → 205' in t, t)
+    await p.click('#xlTout'); await p.wait_for_selector('#impRemplacer'); t = await lire(p, '#impApercuBox')
+    check('Excel téléchargé : l’aperçu du remplacement, rien d’écrit', '14 séquences après le remplacement, 13 aujourd’hui' in t and '1 nouvelle, 3 changent de numéro, 1 case différente' in t and await g.google(ETAT) == avant, t)
+    await p.click('#impRemplacer'); await p.click('#impRemplacer'); await p.wait_for_selector('#impRes')
+    n, t = await g.google(NUMEROS), await g.google("M.seq('4 B').MEUBLAGE + ' ' + M.seq('204').ACTION")
+    check('Excel téléchargé : il remplace tout, toutes ses colonnes comprises', n == '1 2 3 4 4 B 201 202 203 204 205 301 302 307 311 BIS' and t.startswith('Deux chaises.') and t != 'Deux chaises. ', (n, t))
+    # les colonnes de l'autre tableau n'ont pas bougé : elles sont pré-remplies la fois suivante, même avec les titres sur la première ligne
+    await p.click('[data-act=webImpReset]'); await p.set_input_files('#xlFile', xlsx('Autre.xlsx', [['N°', 'DECOR', 'MEUBLAGE', 'SFX'], ['202', 'BAR', 'Banc.', 'Fumée']])); await p.wait_for_selector('#impMap')
+    ok = True
+    try: await p.wait_for_function("() => [...document.querySelectorAll('[data-impcol]')].map(s => s.value).join() === 'SEQUENCE,DECOR,,'")
+    except Delai: ok = False
+    check('import : les colonnes reliées la dernière fois sont reprises', ok, await p.evaluate("[...document.querySelectorAll('[data-impcol]')].map(s => s.value)"))
+    await p.click('#impApercu'); await p.locator('#impApercuBox input[value=remplacer]').check(); await p.click('#impGo'); await p.wait_for_selector('#impRes')
+    memo = await g.google("M.onglets.CORRESPONDANCES.objets().map(c => c['COLONNE DU FICHIER'] + ' > ' + c['COLONNE DU DEPOUILLEMENT']).join(', ')")
+    check('import : une colonne absente du dépouillement et laissée de côté n’est pas gardée comme un choix', memo == 'N° > SEQUENCE, DECOR > DECOR, MEUBLAGE > (non reprise)', memo)
+
 
 # ---------- numéros décalés entre le dépouillement et le scénario ----------
 # le même tableau, avec cinq numéros en avance sur ceux du scénario
@@ -742,7 +781,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
+            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])

@@ -1487,7 +1487,7 @@ async def main():
         await notoast(pg); await pg.click('#impGo'); ok = await wait_text(pg, '#impRes', r'(?i)2 écritures')
         check('v14 · import écrit : case remplacée, séquence ajoutée à la place de son numéro (après 203 A), case vide sans effet', ok and cel('202', 'ACCESSOIRES') == 'Thermos bleu.' and S.ligne('203 Z') == S.ligne('203 A') + 1 and cel('203', 'DECOR') == dec203 and cel('203 Z', 'ACCESSOIRES') == 'Lampe.', (cel('202', 'ACCESSOIRES'), S.ligne('203 Z'), S.ligne('203 A')))
         imp1 = S.imports[-1]
-        check('v14 · import : correspondance mémorisée pour le membre (admin par défaut)', S.corr.get('admin@test.fr', {}).get('N° SEQ') == 'SEQUENCE' and S.corr['admin@test.fr'].get('COMMENTAIRE PERSO') == '(non reprise)', S.corr)
+        check('v14 · import : correspondance mémorisée pour le membre (admin par défaut), sans la colonne que le dépouillement n’a pas (v19)', S.corr.get('admin@test.fr') == {'N° SEQ': 'SEQUENCE', 'ACCESSOIRES': 'ACCESSOIRES', 'DECOR': 'DECOR'}, S.corr)
         check('v14 · import : chaque écriture notée au journal avec le numéro de l’import', len([e for e in S.jrnl if e.get('import')]) == 2)
         await pg.click('#impUndo'); await pg.wait_for_timeout(100)
         check('v14 · Annuler cet import : demande confirmation', 'confirmer' in (await pg.inner_text('#impUndo')).lower() and S.ligne('203 Z') > 0)

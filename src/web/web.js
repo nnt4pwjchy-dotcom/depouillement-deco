@@ -2625,6 +2625,7 @@
       }
       const a = comparer(origine, F);
       if (a.err) throw new Error(a.err);
+      const L = estAdmin() ? impLiens() : { err: true }, T = L.err ? null : impLignes(L); a.decalees = T ? impDecalees(T.A, T.B) : [];
       XL.analyse = a; a.changements.forEach((c, i) => { XL.coches[i] = true; });
     } catch (e) { XL.err = 'Fichier illisible : ' + e.message; }
     finally { XL.busy = false; rerenderXl(); }
@@ -2653,6 +2654,7 @@
     const a = XL.analyse; let h = '';
     {
       const n = a.changements.filter((c, i) => XL.coches[i]).length;
+      const dec = a.decalees.length > 0, tout = estAdmin() ? `<button class="btn${dec ? ' primary' : ''}" type="button" data-act="webImpTelecharge" id="xlTout"${dis}>Remplacer tout le dépouillement</button>` : '';
       const lig = (c, i) => {
         const cb = `<input type="checkbox" data-xlc="${i}"${XL.coches[i] ? ' checked' : ''}${dis} aria-label="Garder ce changement">`;
         if (c.type === 'cellule') return `<label class="xlch">${cb}<span><b>Séq. ${esc(c.seq)} · ${esc(c.colonne)}</b><span class="pcols"><span><span class="label">Téléchargée</span>${bloc(c.avant)}</span><span><span class="label">Importée</span>${bloc(c.texte, 'new')}</span></span></span></label>`;
@@ -2661,10 +2663,11 @@
       };
       h += `<div class="xlres"><h3>${esc(XL.fichier)} · ${a.changements.length} changement${a.changements.length > 1 ? 's' : ''}</h3>
         ${a.sansOrigine ? '<p class="log err" style="margin:0 0 8px">Ce fichier ne vient pas de l’app (ou sa feuille cachée APP_ORIGINE a été supprimée) : il est comparé au dépouillement tel qu’il est maintenant. Vérifie chaque ligne.</p>' : `<p class="hint" style="margin:0 0 8px">Comparé à la version téléchargée le ${esc(quand(a.telecharge))}.</p>`}
+        ${impDecaleesHTML(a.decalees)}
         ${a.ignores.length ? `<details class="xlign"${a.ignores.length < 5 ? ' open' : ''}><summary class="hint">${a.ignores.length} élément${a.ignores.length > 1 ? 's' : ''} ignoré${a.ignores.length > 1 ? 's' : ''}</summary><ul>${a.ignores.map(t => `<li>${esc(t)}</li>`).join('')}</ul></details>` : ''}
         ${a.changements.length ? `<div class="xllist" id="xlList">${a.changements.slice(0, 400).map(lig).join('')}</div>${a.changements.length > 400 ? `<p class="hint">… et ${a.changements.length - 400} autres (tous envoyés s’ils restent cochés).</p>` : ''}
-          <div class="row"><button class="btn primary" type="button" data-act="webXlSend" id="xlSend"${dis || (!n ? ' disabled' : '')}>${XL.busy ? 'Envoi…' : 'Envoyer ' + n + ' changement' + (n > 1 ? 's' : '') + ' en propositions'}</button><button class="btn" type="button" data-act="webXlCancel"${dis}>Annuler</button></div>`
-          : '<p class="hint">Rien n’a changé par rapport à la version téléchargée.</p>'}</div>`;
+          <div class="row"><button class="btn${dec ? '' : ' primary'}" type="button" data-act="webXlSend" id="xlSend"${dis || (!n ? ' disabled' : '')}>${XL.busy ? 'Envoi…' : 'Envoyer ' + n + ' changement' + (n > 1 ? 's' : '') + ' en propositions'}</button>${tout}<button class="btn" type="button" data-act="webXlCancel"${dis}>Annuler</button></div>`
+          : `<p class="hint">Rien n’a changé par rapport à la version téléchargée.</p>${tout ? `<div class="row">${tout}</div>` : ''}`}</div>`;
     }
     return h;
   }
@@ -2679,7 +2682,8 @@
   // =====================================================================================
   const IMP = { etape: '', busy: false, err: '', ok: '', nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0, ep: 0,
     membre: '', soumission: '', corr: {}, creer: {}, origine: {}, memo: null, choix: {}, version: null, apercu: null, resultat: null, coupe: false, armed: false,
-    mode: '', tout: null, choixTout: null, interrompu: '' };   // version 19 : mode 'tout' = remplacer tout le dépouillement
+    mode: '', tout: null, choixTout: null, interrompu: '',     // version 19 : mode 'tout' = remplacer tout le dépouillement
+    telecharge: false };                                       // fichier téléchargé depuis l'app : ses titres sont ceux du dépouillement
   W.imp = IMP;
   const TYPE_TABLEAU = 'tableau à importer';
   const NON_REPRISE = '(non reprise)';
@@ -2687,7 +2691,7 @@
   const pl = (n, un, des) => n.toLocaleString('fr-FR') + ' ' + (n > 1 ? des || un + 's' : un);
   const impReset = () => Object.assign(IMP, { etape: '', busy: false, err: '', ok: '', laisses: null, nom: '', type: '', wb: null, onglets: [], onglet: '', lien: '', grille: null, titres: 0, ep: 0,
     membre: '', soumission: '', corr: {}, creer: {}, origine: {}, choix: {}, version: null, apercu: null, resultat: null, coupe: false, armed: false,
-    mode: '', tout: null, choixTout: null, interrompu: '' });
+    mode: '', tout: null, choixTout: null, interrompu: '', telecharge: false });
   // grille d'une feuille SheetJS : texte affiché, lignes et colonnes vides de la fin retirées
   function grilleFeuille(ws) {
     const g = window.XLSX.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '', blankrows: true }).map(r => r.map(x => String(x == null ? '' : x).replace(/\r/g, '')));
@@ -2706,16 +2710,22 @@
     IMP.onglet = o; IMP.grille = grilleFeuille(IMP.wb.Sheets[o]); IMP.titres = premiereLigne(IMP.grille); IMP.apercu = null;
     IMP.etape = 'colonnes'; impPreremplir();
   }
-  // fichier choisi sur l'ordinateur : un fichier téléchargé depuis l'app (feuille APP_ORIGINE) suit le réimport habituel
+  // le tableau est de la personne qui l'importe, sauf si elle en choisit une autre : ses colonnes sont pré-remplies comme la dernière fois
+  const impMoi = () => { if (estAdmin() && !IMP.membre) IMP.membre = W.email; };
+  // fichier choisi sur l'ordinateur ; téléchargé depuis l'app (feuille APP_ORIGINE), il est comparé à la version téléchargée (lireExcel), et
+  // un administrateur peut lui faire prendre la place de tout le dépouillement : il est déjà ouvert pour ça (webImpTelecharge)
   async function impFichier(file) {
     impReset(); XL.analyse = null; XL.err = ''; XL.ok = '';
     IMP.busy = true; IMP.nom = file.name; rerenderXl();
     try {
       await chargerSheetJs();
       const wb = window.XLSX.read(new Uint8Array(await file.arrayBuffer()), { type: 'array' });
-      if (wb.Sheets.APP_ORIGINE) { IMP.busy = false; IMP.nom = ''; return lireExcel(file, wb); }
-      impOuvrirClasseur(wb, file.name, 'fichier');
-      if (estAdmin() && !IMP.membre) IMP.membre = W.email;
+      IMP.telecharge = !!wb.Sheets.APP_ORIGINE; impMoi();
+      if (!IMP.telecharge || estAdmin()) impOuvrirClasseur(wb, file.name, 'fichier');
+      if (IMP.telecharge) {
+        const h = ligneTete(IMP.grille || [], seqColName()); if (h > 0) { IMP.titres = h; impPreremplir(); }
+        IMP.busy = false; IMP.etape = ''; return lireExcel(file, wb);
+      }
     } catch (e) { IMP.err = 'Fichier illisible : ' + e.message; IMP.etape = ''; }
     finally { IMP.busy = false; rerenderXl(); }
   }
@@ -2727,7 +2737,7 @@
     if (!onglet) { impReset(); Object.assign(IMP, garde); }
     IMP.busy = true; IMP.err = ''; rerenderXl();
     try {
-      const rep = await call('lireDrive', { lien, onglet: onglet || '' });
+      const rep = await call('lireDrive', { lien, onglet: onglet || '' }); impMoi();
       if (rep.type === 'sheet') {
         Object.assign(IMP, { wb: null, nom: rep.nom, type: 'sheet', onglets: rep.onglets || [], onglet: rep.onglet, grille: rep.grille || [], apercu: null, corr: {}, etape: 'colonnes' });
         IMP.titres = premiereLigne(IMP.grille); impPreremplir();
@@ -2736,7 +2746,6 @@
         const bin = atob(rep.base64), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
         impOuvrirClasseur(window.XLSX.read(u, { type: 'array' }), rep.nom, 'fichier');
       }
-      if (estAdmin() && !IMP.membre) IMP.membre = W.email;
     } catch (e) { if (!refusal(e)) IMP.err = e.code === 'ACTION_INCONNUE' ? 'Le script Google n’est pas encore à jour (version 14).' : e.message; }
     finally { IMP.busy = false; rerenderXl(); }
   }
@@ -2758,7 +2767,7 @@
   // correspondance pré-remplie : celle mémorisée pour ce membre, sinon le même titre exactement ; tout reste modifiable
   function impPreremplir() {
     if (!estAdmin()) return;
-    const memo = ((IMP.memo || {})[String(IMP.membre || '').trim().toLowerCase()]) || {};
+    const memo = !IMP.telecharge && (IMP.memo || {})[String(IMP.membre || '').trim().toLowerCase()] || {};
     const dc = colonnesDep().cols;
     IMP.corr = {}; IMP.creer = {}; IMP.origine = {};
     titresFichier().forEach(t => {
@@ -2847,13 +2856,13 @@
     if (autrement.length) notes.push((autrement.length > 1 ? 'Numéros écrits' : 'Numéro écrit') + ' autrement dans le tableau, reconnu' + (autrement.length > 1 ? 's' : '') + ' : ' + autrement.join(', ') + '.');
     return { changements, notes, identiques, vides, absentes: L0.absentes, nonReprises: L0.nonReprises, neuves: L0.neuves, seqFichier: fSeq.nom, liens: liens.length };
   }
+  // version 19 : séquences que le tableau écrit sous un autre numéro ; comparées case par case, leurs textes iraient à d'autres
+  const impDecalees = (A, B) => window.REMPLACER.preparer(A, B).renumerotees.map(([i, j]) => A[i].seq + ' → ' + B[j].seq);
   function impApercu(choixAvant) {
     const a = impCalculer();
     if (a.err) { IMP.err = a.err; return rerenderXl(); }
     IMP.err = ''; IMP.apercu = a; IMP.choix = {}; IMP.coupe = false; IMP.mode = '';
-    // version 19 : séquences que le tableau écrit sous un autre numéro ; comparées case par case, leurs textes iraient à d'autres
-    const { A, B } = impLignes(impLiens()); a.decalees = window.REMPLACER.preparer(A, B).renumerotees.map(([i, j]) => A[i].seq + ' → ' + B[j].seq);
-    a.numeros = W.decalesDe(B);
+    const { A, B } = impLignes(impLiens()); a.decalees = impDecalees(A, B); a.numeros = W.decalesDe(B);
     if (IMP.version == null) IMP.version = versionDuNom(IMP.nom);   // écrite dans le nom du fichier, sinon laissée à remplir
     // jamais d'écrasement sans choix ; une colonne à créer est vide, ses textes n'écrasent rien
     a.changements.forEach((c, i) => { IMP.choix[i] = choixAvant && choixAvant[cleChange(c)] || (c.type === 'ajout' ? 'ajouter' : c.neuve ? 'remplacer' : 'garder'); });
@@ -2870,9 +2879,14 @@
     const a = IMP.apercu, C = a.changements.filter(impChoisi), r = C.filter(c => c.type === 'cellule' && !c.neuve).length, n = C.filter(c => c.type === 'ajout').length;
     return { vide: !C.length && !a.neuves.length, texte: `Importer : ${pl(r, 'remplacement')}, ${pl(n, 'ajout')}${a.neuves.length ? ', ' + pl(a.neuves.length, 'colonne créée', 'colonnes créées') : ''}` };
   }
+  // les choix de colonnes gardés pour ce membre ; laisser de côté une colonne que le dépouillement n'a pas n'en est pas un
+  const impGardes = () => {
+    const D = colonnesDep().cols;
+    return titresFichier().filter(t => IMP.creer[t.i] || IMP.corr[t.i] || D.some(c => c.cle === t.cle)).map(t => ({ fichier: t.nom, colonne: IMP.creer[t.i] ? t.nom : IMP.corr[t.i] || '' }));
+  };
   // d'où vient le tableau et où vont ses colonnes : ce que le script reçoit pour tout import
   const impDemande = a => ({ fichier: IMP.nom + (IMP.onglet && IMP.onglets.length > 1 ? ' › ' + IMP.onglet : ''), membre: IMP.membre, soumission: IMP.soumission, seqColonne: seqColName(),
-    correspondance: titresFichier().map(t => ({ fichier: t.nom, colonne: IMP.creer[t.i] ? t.nom : IMP.corr[t.i] || '' })), colonnesCreees: a.neuves.map(c => c.brut) });
+    correspondance: IMP.telecharge ? null : impGardes(), colonnesCreees: a.neuves.map(c => c.brut) });
   async function impImporter() {
     const a = IMP.apercu; if (!a || IMP.busy) return;
     const changements = a.changements.filter(impChoisi).map(c => c.type === 'ajout' ? { type: 'ajout', seq: c.seq, valeurs: c.valeurs } : { type: 'cellule', seq: c.seq, colonne: c.colonne, avant: c.avant, texte: c.texte });
@@ -3062,7 +3076,7 @@
     let h = `<div class="impstep"><h3>${esc(IMP.nom)}${IMP.soumission ? ' <span class="chip warn">envoyé par ' + esc(IMP.membre) + '</span>' : ''}</h3>
       <div class="impgrid">${IMP.onglets.length > 1 ? `<label class="pl"><span class="label">Onglet</span><select id="impOnglet"${dis}>${IMP.onglets.map(o => `<option${o === IMP.onglet ? ' selected' : ''}>${esc(o)}</option>`).join('')}</select></label>` : ''}
         <label class="pl"><span class="label">Ligne des titres</span><select id="impTitres"${dis || (IMP.soumission ? ' disabled' : '')}>${F.slice(0, 15).map((r, i) => `<option value="${i}"${i === IMP.titres ? ' selected' : ''}>Ligne ${i + 1} : ${esc((r || []).filter(x => ntx(x)).slice(0, 4).map(cellCourte).join(' · ') || '(vide)')}</option>`).join('')}</select></label>
-        ${admin && !IMP.soumission ? `<label class="pl"><span class="label">Tableau de (correspondance mémorisée pour ce membre)</span><input id="impMembre" list="impMembres" value="${esc(IMP.membre)}" autocomplete="off"${dis}><datalist id="impMembres">${(PERS.liste || []).map(p => `<option value="${esc(p.email)}">${esc(p.nom || '')}</option>`).join('')}</datalist></label>` : ''}</div>
+        ${admin && !IMP.soumission ? `<label class="pl"><span class="label">Tableau de${IMP.telecharge ? '' : ' (correspondance mémorisée pour ce membre)'}</span><input id="impMembre" list="impMembres" value="${esc(IMP.membre)}" autocomplete="off"${dis}><datalist id="impMembres">${(PERS.liste || []).map(p => `<option value="${esc(p.email)}">${esc(p.nom || '')}</option>`).join('')}</datalist></label>` : ''}</div>
       <p class="hint" style="margin:6px 0 0">${n} ligne${n > 1 ? 's' : ''} sous les titres · ${T.length} colonne${T.length > 1 ? 's' : ''} avec un titre.</p>`;
     if (!admin) {
       h += `<div class="impraw">${tableBrute(F, IMP.titres)}</div>
@@ -3082,7 +3096,7 @@
         <td><select data-impcol="${t.i}" aria-label="Colonne du dépouillement pour ${esc(t.nom)}"${dis}><option value=""${v || IMP.creer[t.i] ? '' : ' selected'}>${NON_REPRISE}</option>${creer ? `<option value="" data-creer${IMP.creer[t.i] ? ' selected' : ''}>Créer cette colonne</option>` : ''}${D.map(c => `<option value="${esc(c.nom)}"${c.nom === v ? ' selected' : ''}>${esc(c.nom)}${c.seq ? ' (numéro de séquence)' : ''}</option>`).join('')}</select><span class="hint impori">${esc(impOrigine(t))}</span></td></tr>`;
     }).join('');
     h += `<h3 style="margin-top:14px">Colonnes : tableau → dépouillement</h3>
-      <p class="hint" style="margin:0 0 6px">Relie chaque colonne du tableau à une colonne du dépouillement, crée-la, ou laisse « ${NON_REPRISE} ». La colonne des numéros va sur « ${esc(seqNom || seqColName())} ». ${IMP.membre ? 'Ces choix sont gardés pour les prochains tableaux de ' + esc(IMP.membre) + '.' : ''}</p>
+      <p class="hint" style="margin:0 0 6px">Relie chaque colonne du tableau à une colonne du dépouillement, crée-la, ou laisse « ${NON_REPRISE} ». La colonne des numéros va sur « ${esc(seqNom || seqColName())} ». ${IMP.membre && !IMP.telecharge ? 'Ces choix sont gardés pour les prochains tableaux de ' + esc(IMP.membre) + '.' : ''}</p>
       ${epHTML ? `<div class="impgrid">${epHTML}</div><p class="hint" style="margin:4px 0 8px">Si le tableau d’un épisode repart à 1, choisis son épisode : ses numéros 1 à 99 sont reliés aux séquences de cet épisode (règle des centaines). Les numéros déjà en centaines ne changent pas.</p>` : ''}
       <div class="tablewrap"><table class="impmap" id="impMap"><thead><tr><th>Colonne du tableau</th><th>Colonne du dépouillement</th></tr></thead><tbody>${rows}</tbody></table></div>
       <div class="row"><button class="btn primary" type="button" data-act="webImpApercu" id="impApercu"${dis}>Voir l’aperçu</button><button class="btn" type="button" data-act="webImpReset"${dis}>Annuler</button></div></div>`;
@@ -3155,6 +3169,7 @@
       <div class="impgrid"><label class="pl"><span class="label">Version du dépouillement</span><input id="impVersion" value="${esc(IMP.version || '')}" placeholder="3.1" autocomplete="off" maxlength="20" aria-describedby="impVersionAide"${dis}><span class="hint" id="impVersionAide">Affichée en haut de l’app. Vide, elle sera à préciser (« V? »).</span></label></div>`
       + bas(`<button class="btn primary" type="button" data-act="webImpRemplacer" id="impRemplacer"${dis}>${IMP.busy ? 'Remplacement… (une minute environ)' : toutBouton()}</button>`);
   }
+  const impDecaleesHTML = L => (!L.length ? '' : `<div class="ecartbox" id="impDecalees" role="note"><b>${L.length > 1 ? L.length + ' séquences ont changé' : 'Une séquence a changé'} de numéro dans ce tableau</b> (${esc(L.slice(0, 6).join(', '))}${L.length > 6 ? '…' : ''}). Comparer case par case mettrait leurs textes sur d’autres séquences : choisis plutôt « Remplacer tout le dépouillement ».</div>`);
   function impApercuHTML(dis) {
     if (IMP.mode === 'tout') return impToutHTML(dis);
     const a = IMP.apercu, C = a.changements;
@@ -3165,7 +3180,7 @@
       ? `<div class="impli" data-impi="${i}"><b>Séq. ${esc(c.seq)} · ${esc(c.colonne)}</b><span class="pcols"><span><span class="label">Dans le dépouillement</span>${bloc(c.avant)}</span><span><span class="label">Dans le tableau</span>${bloc(c.texte, 'new')}</span></span><span class="impchs">${radio(i, 'garder', 'Garder l’actuel')}${radio(i, 'remplacer', 'Remplacer')}</span></div>`
       : `<div class="impli" data-impi="${i}"><b>Séq. ${esc(c.seq)} · nouvelle séquence</b> <span class="hint">${esc(c.place)}</span>${bloc(Object.keys(c.valeurs).map(k => k + ' : ' + c.valeurs[k]).join('\n'), 'new')}<span class="impchs">${radio(i, 'ajouter', 'Ajouter')}${radio(i, 'ignorer', 'Ignorer')}</span></div>`;
     return `<div class="impstep" id="impApercuBox"><h3>Aperçu · ${esc(IMP.nom)}</h3>${impModesHTML(dis)}
-      ${a.decalees.length ? `<div class="ecartbox" id="impDecalees" role="note"><b>${a.decalees.length > 1 ? a.decalees.length + ' séquences ont changé' : 'Une séquence a changé'} de numéro dans ce tableau</b> (${esc(a.decalees.slice(0, 6).join(', '))}${a.decalees.length > 6 ? '…' : ''}). Comparer case par case mettrait leurs textes sur d’autres séquences : choisis plutôt « Remplacer tout le dépouillement ».</div>` : ''}
+      ${impDecaleesHTML(a.decalees)}
       ${impNumeros(a.numeros)}
       <p class="hint" style="margin:0">Comparé au dépouillement tel qu’il est maintenant (clé : ${esc(a.seqFichier)} → numéro de séquence${IMP.ep ? ', ép. ' + IMP.ep + ' : 1 = ' + IMP.ep + '01' : ''}) · ${pl(a.liens, 'colonne reprise', 'colonnes reprises')}${IMP.membre ? ' · tableau de ' + esc(IMP.membre) : ''}.</p>
       <ul class="impsum"><li><b>${nCel}</b> case${nCel > 1 ? 's' : ''} différente${nCel > 1 ? 's' : ''} (séquences déjà présentes)</li><li><b>${nAj}</b> séquence${nAj > 1 ? 's' : ''} absente${nAj > 1 ? 's' : ''} du dépouillement</li>
@@ -3204,7 +3219,7 @@
       <div class="row"><button class="btn primary" type="button" data-act="webXlDown" id="xlDown">Télécharger (.xlsx)</button></div></section>`;
     if (!peutImp) return h + '</div>';
     h += `<section class="panel webpanel" id="xlImp"><h2>Importer un tableau</h2>
-      <p class="hint" style="margin:0">Un tableau Excel ou Google Sheets, depuis l’ordinateur ou Drive. ${estAdmin() ? 'Tu relies ses colonnes à celles du dépouillement, tu vois l’aperçu, puis tu choisis ce qui est écrit : rien n’est écrasé sans ton choix, et l’import s’annule en un clic.' : 'Il part tel quel à un administrateur, qui relie les colonnes et choisit ce qui est écrit.'} Un fichier téléchargé ici puis modifié est comparé à la version téléchargée (réimport habituel).</p>
+      <p class="hint" style="margin:0">Un tableau Excel ou Google Sheets, depuis l’ordinateur ou Drive. ${estAdmin() ? 'Tu relies ses colonnes à celles du dépouillement, tu vois l’aperçu, puis tu choisis ce qui est écrit : rien n’est écrasé sans ton choix, et l’import s’annule en un clic.' : 'Il part tel quel à un administrateur, qui relie les colonnes et choisit ce qui est écrit.'} Un fichier téléchargé ici puis modifié est comparé à la version téléchargée${estAdmin() ? ', ou remplace tout le dépouillement si tu le choisis' : ''}.</p>
       ${IMP.etape === 'colonnes' || IMP.etape === 'apercu' ? '' : impSourceHTML(dis)}
       ${IMP.busy && !IMP.grille ? '<p class="hint">Lecture du tableau…</p>' : ''}
       ${IMP.err ? `<p class="log err" id="impErr" style="margin:10px 0 0">${esc(IMP.err)}</p>` : ''}
@@ -3253,6 +3268,7 @@
     else if (a === 'webImpApercu') { if (IMP.mode === 'tout') impTout(); else impApercu(); impMontrer(); }
     else if (a === 'webImpRetour') { Object.assign(IMP, { etape: 'colonnes', apercu: null, tout: null, armed: false, err: '' }); rerenderXl(); }
     else if (a === 'webImpRelance') impTout();
+    else if (a === 'webImpTelecharge') { XL.analyse = null; IMP.etape = 'colonnes'; impTout(); impMontrer(); }
     else if (a === 'webImpRemplacer') impRemplacer();
     else if (a === 'webImpTous' && IMP.tout) {
       const p = IMP.tout.plan, oui = !!b.dataset.v; IMP.armed = false;
@@ -3317,7 +3333,7 @@
     else if (a === 'webEmCancel') { EM.form = null; rerender(); }
     else if (a === 'webXlDown') telechargerExcel();
     else if (a === 'webXlSend') envoyerExcel();
-    else if (a === 'webXlCancel') { XL.analyse = null; XL.err = ''; rerenderXl(); }
+    else if (a === 'webXlCancel') { XL.analyse = null; XL.err = ''; impReset(); rerenderXl(); }
     else if (a === 'webFicheInt') ouvrirFiche(b.dataset.id);
   }, true);
 
