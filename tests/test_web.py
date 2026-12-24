@@ -567,7 +567,7 @@ async def wait_text(pg, sel, pat, timeout=15000):
 NORM = [(r'Calculés sur (la version (publiée|enregistrée)|le Sheet|le dépouillement)', 'Calculés'), (r'\n+', '\n')]
 async def view_text(pg, base, h):
     await pg.goto(base + '#' + h); await pg.wait_for_timeout(250)
-    t = await pg.evaluate("""() => { const m = document.querySelector('#main').cloneNode(true);
+    t = await pg.evaluate("""() => { const m = document.querySelector('#main').cloneNode(true); m.querySelectorAll('.mnum').forEach(x => x.remove());   // version 24 (écart voulu) : numéro rappelé sous les onglets, au téléphone
       m.querySelectorAll('.addr,.bfoot,.dfiche,.dinfo,.fields,.meta,.maplinks,.recent,.propbtn,.propzone,.qblock,.tabpen,#xlLien,.xlbtn,.needqcol,.ecbtn,.sr,h2.fsep').forEach(x => x.remove()); return m.innerText; }""")
     for a, b in NORM: t = re.sub(a, b, t)
     return t.strip()
@@ -674,12 +674,15 @@ async def main():
                 # version 18 (écart voulu) : les dates de tournage sont écrites « lun. 1er mars »
                 t = re.sub(r'([a-zéû]{3})\. (\d\d)/(\d\d)(?:/\d+)?', lambda m: f"{m.group(1)}. {'1er' if m.group(2) == '01' else int(m.group(2))} {MOIS[int(m.group(3)) - 1]}", t)
             t = re.sub(r'Légende.*?apparaît', '', t)
+            t = re.sub(r'LégendeINT · JOUR.*?effets présents dans le décor', '', t)   # version 24 (écart voulu) : légende des numéros
             # version 17 (écarts voulus) : bouton « Écrans et animations », pas de « Affichage : compact », retour « ‹ Projet » dans Chiffres
             t = re.sub(r'(?m)^\s*Affichage : \w+\s*$', '', re.sub(r'Filtres(Affichage : \w+)?', '', t)).replace('Écrans et animations', '')
             # version 19 (écarts voulus) : plus de vue « Décors et sous-décors » ni de « Tout déplier »
             t = re.sub(r'Décors et sous-décors(?=Par épisode)|Tout déplier', '', t)
             # version 22 (écart voulu) : « Par lieu » s'appelle « Par lieu scénario »
             t = t.replace('Par lieu scénario', 'Par lieu')
+            # version 24 (écart voulu) : épisodes d'un décor écrits « ép. 1, 2 » au lieu de cases
+            t = re.sub(r'(?<!\w)ép\. (\d+(?:, \d+)*)|(?<=décors)ép\. (\d+(?:, \d+)*)|(?<=décor)ép\. (\d+(?:, \d+)*)', lambda m: re.sub(r'\D', '', m.group(0)), t)
             return '\n'.join(l.strip() for l in t.split('\n') if l.strip() and 'Tous les lieux' not in l)
         for k in list(web):
             if k != 'sub': web[k] = ret4(web[k])
@@ -732,8 +735,9 @@ async def main():
         await pg.goto(base + '#' + hashes['2']); await pg.wait_for_timeout(250)
         check('jalon 4b · page séquence : ni durée ni personnages « (estimé) »', 'estimé' not in await pg.inner_text('.sband') and 'Personnages' not in await pg.inner_text('#main'))
         # couleurs du Sheet
-        col = await pg.evaluate("getComputedStyle(document.querySelector('.sband .seqnum')).backgroundColor")
-        check('couleurs : numéro de séquence à la couleur de la cellule DECOR du Sheet', col == 'rgb(244, 204, 204)', col)
+        # version 24 (écart voulu) : partout, la couleur d'un numéro dit INT/EXT et JOUR/NUIT, jamais la couleur de la case DECOR
+        col = await pg.evaluate("(() => { const n = document.querySelector('.sband .seqnum'), l = document.createElement('a'); l.className = 'seqlink ' + n.classList[2]; document.querySelector('#main').append(l); const c = [getComputedStyle(n).backgroundColor, getComputedStyle(l).backgroundColor]; l.remove(); return c; })()")
+        check('v24 · couleurs : numéro de séquence à la couleur INT/EXT et JOUR/NUIT, comme dans Décors', col[0] == col[1] != 'rgb(244, 204, 204)', col)
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
         if await pg.get_attribute('#fEcr', 'aria-pressed') == 'true': await pg.click('#fEcr'); await pg.wait_for_timeout(200)   # filtre laissé par #ecrans
         yel = await pg.evaluate("""() => { const tr = document.querySelector('tr[data-h="%s"]'); return [...tr.querySelectorAll('td')].some(td => getComputedStyle(td).backgroundColor === 'rgb(255, 255, 0)' && td.textContent.includes('Thermos')); }""" % hashes['202'])

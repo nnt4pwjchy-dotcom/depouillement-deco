@@ -280,12 +280,13 @@ function tournageDecor(seqs) {
 }
 
 // ---------- onglet Tournage : vues « Par jour » et « Par décor » ----------
-// numéro de séquence, dans la couleur du décor ; en pointillés s'il n'est pas dans le dépouillement
+// numéro de séquence, dans la couleur INT/EXT et JOUR/NUIT comme partout dans l'app (version 24) ; en pointillés s'il n'est pas dans le dépouillement.
+// La couleur du décor reste au bord des lignes de « Par décor ».
 function pilule(x) {
   if (!x.s) return `<span class="pil unk" title="Pas dans le dépouillement">${esc(x.ecrit)}<span class="sr"> (pas dans le dépouillement)</span></span>`;
-  const c = x.s.colors && roles().decor ? x.s.colors[roles().decor] : null;
-  return `<a class="pil" href="#${x.s.hash}"${cellStyle(c)}><span class="sr">Séquence </span>${esc(x.approx ? x.ecrit + ' ≈' + x.s.label : x.s.label)}${doute(x.s, x)}</a>`;
+  return `<a class="pil ${x.s.cls}" href="#${x.s.hash}"><span class="sr">Séquence </span>${esc(x.approx ? x.ecrit + ' ≈' + x.s.label : x.s.label)}${doute(x.s, x)}</a>`;
 }
+const legendeNumeros = () => `<div class="dlegend"><span class="lt">Numéros</span>${[['sq-ij', 'INT · JOUR'], ['sq-in', 'INT · NUIT'], ['sq-ej', 'EXT · JOUR'], ['sq-en', 'EXT · NUIT']].map(([k, l]) => `<span><i class="fx ${k}"></i>${l}</span>`).join('')}</div>`;
 const lienDecor = s => (s.decor ? `<a class="tdec" href="#${decorHash({ name: s.decor, ville: s.ville })}">${esc(s.decor)}</a>` : '<span class="tdec vide">Décor non renseigné</span>');
 const villeHTML = (ville, pdt) => (ville ? `<b>${esc(ville)}</b>` : pdt ? '<span class="vide">Ville absente du PDT</span>' : '');
 // lignes d'un jour : une par décor et par ville, dans l'ordre du plan ; à part (doute), les séquences dont la date est à vérifier, avec le décor du PDT
@@ -368,7 +369,7 @@ function viewTournage() {
     return `<li>${h ? `<a href="#${h}">${quand}</a>` : quand} : ${sansDoublon(G.map(g => (g.s ? lienDecor(g.s) : esc(g.decor || g.items[0].ecrit)) + (g.doute ? ' (à vérifier)' : ''))).join(', ')}</li>`;
   }).join('')}</ul></details>` : '';
   const rien = !jours.length && T.pdt && S.ep !== '' ? '<div class="empty"><h2>Aucun jour pour cet épisode</h2><p>Le PDT et les FDS ne citent aucune de ses séquences.</p></div>' : '';
-  return teteTournage('tournage', sans.length) + (T.pdt || jours.length ? '' : attenteFds()) + aucunPdt(T) + passes + (suite.length ? tableauJours(T, suite) : '') + rien + sansDatesHTML(T, sans);
+  return teteTournage('tournage', sans.length) + (T.pdt || jours.length ? '' : attenteFds()) + aucunPdt(T) + passes + (suite.length ? tableauJours(T, suite) : '') + rien + sansDatesHTML(T, sans) + (jours.length || sans.length ? legendeNumeros() : '');
 }
 function viewTournageDecor() {
   const T = tournage(), auj = todayISO(), sans = sansDates(T);
@@ -393,7 +394,7 @@ function viewTournageDecor() {
   const tete = ['Décor', 'Lieu'].concat(T.pdt ? 'Ville de tournage' : [], 'Premier jour', 'Autres jours', 'Séquences');
   return teteTournage('tournage-decor', sans.length) + (T.pdt || D.length ? '' : attenteFds()) + aucunPdt(T)
     + (suite.length ? `<div class="tablewrap tjw"><table class="tj td" role="table" aria-label="Décors à tourner"><thead role="rowgroup"><tr role="row">${tete.map(t => `<th scope="col" role="columnheader">${t}</th>`).join('')}</tr></thead><tbody role="rowgroup">${lignes}</tbody></table></div>` : '')
-    + (passes.length ? `<details class="tpasses"${suite.length ? '' : ' open'}><summary>${pluriel(passes.length, 'décor')} déjà tourné${passes.length > 1 ? 's' : ''}</summary><ul>${passes.map(x => `<li><a href="#${decorHash(x.d)}">${esc(x.d.name)}</a> : ${x.isos.map(i => esc(jourCourt(i)) + (x.dates[i].doute ? ' (à vérifier)' : '')).join(', ')}</li>`).join('')}</ul></details>` : '');
+    + (passes.length ? `<details class="tpasses"${suite.length ? '' : ' open'}><summary>${pluriel(passes.length, 'décor')} déjà tourné${passes.length > 1 ? 's' : ''}</summary><ul>${passes.map(x => `<li><a href="#${decorHash(x.d)}">${esc(x.d.name)}</a> : ${x.isos.map(i => esc(jourCourt(i)) + (x.dates[i].doute ? ' (à vérifier)' : '')).join(', ')}</li>`).join('')}</ul></details>` : '') + (D.length ? legendeNumeros() : '');
 }
 
 // ---------- onglet Tournage : vue « FDS » ----------

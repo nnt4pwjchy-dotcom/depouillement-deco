@@ -171,7 +171,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version v23', r.ok === true && /^v23/.test(r.version));
+test('doGet répond avec la version v24', r.ok === true && /^v24/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -642,7 +642,7 @@ r = post({ action: 'poserQuestion', idToken: 'lect', seq: '204', question: 'Le d
 test('question : sans destinataire refusée', !r.ok && r.code === 'INVALIDE');
 r = post({ action: 'poserQuestion', idToken: 'lect', seq: '204', question: 'Le dossier doit-il être lisible ?', pour: ['MES', 'déco'] });
 const Q1 = r.id;
-test('question : posée par un contributeur, sans validation, onglet QUESTIONS créé', r.ok && r.fait === 'posee' && SHEETS.QUESTIONS && SHEETS.QUESTIONS.length === 2 && SHEETS.QUESTIONS[0].join() === 'ID,SEQUENCE,QUESTION,POUR,POSEE PAR,POSEE LE,REPONSE,REPONDU PAR,REPONDU LE,EMAIL');
+test('question : posée par un contributeur, sans validation, onglet QUESTIONS créé', r.ok && r.fait === 'posee' && SHEETS.QUESTIONS && SHEETS.QUESTIONS.length === 2 && SHEETS.QUESTIONS[0].join() === 'ID,SEQUENCE,QUESTION,POUR,POSEE PAR,POSEE LE,REPONSE,REPONDU PAR,REPONDU LE,EMAIL,COLONNE');
 test('question : ligne complète (séquence, texte, pour, posée par)', (q => q[0] === Q1 && q[1] === '204' && q[2] === 'Le dossier doit-il être lisible ?' && q[3] === 'MES, DÉCO' && q[4] === 'Lecteur Fictif' && q[5] && !q[6])(SHEETS.QUESTIONS[1].map(affiche)));
 test('question : notée dans JOURNAL', (j => j.ACTION === 'question posée' && j.ONGLET === 'QUESTIONS' && j.SEQUENCE === '204')(jrn()[jrn().length - 1]));
 r = post({ action: 'projet', idToken: 'lect' });

@@ -602,3 +602,35 @@ table.dep td.first { min-width: 92px; }
   .vtfixe ~ .filters { flex-wrap: nowrap; }
   .vtfixe ~ .filters .sel { min-width: 0; }
 }
+
+/* ---------- version 24 : audit d'ergonomie ---------- */
+/* couleur d'un numéro de séquence : INT/EXT et JOUR/NUIT partout ; les cases du tableau gardent les couleurs du Sheet */
+.pil[class*="sq-"], .seqchip[class*="sq-"], .sband .seqnum[class*="sq-"], .strip[class*="sq-"] .seqnum { background: var(--s); border-color: var(--s-b); color: var(--fg); }
+/* recherche : page du décor en premier */
+.rdecors { margin: 0 0 14px; background: var(--surface); border: 1px solid var(--line); border-left: 5px solid var(--ink); border-radius: var(--r); }
+.rdecor { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 56px; padding: 8px 14px; color: var(--fg); text-decoration: none; }
+.rdecors > .rdecor + .rdecor, .rdecors details, .rdecors details .rdecor { border-top: 1px solid var(--line); }
+.rdecor b { display: block; font-family: var(--f-cond); font-size: 20px; letter-spacing: .03em; text-transform: uppercase; line-height: 1.1; }
+.rdecor > span:last-child { color: var(--ink); font-size: 22px; font-weight: 700; }
+.rdecor:hover b { color: var(--ink); }
+.rdecors summary { cursor: pointer; display: flex; align-items: center; min-height: 44px; padding: 0 14px; color: var(--ink); }
+.mnum { display: none; }
+@media (max-width: 760px) {
+  .rdecors { margin-inline: -16px; border-width: 1px 0 1px 5px; border-radius: 0; }
+  /* Décors : « ＋ Note » à côté du titre, « Filtres » à côté du champ, pour voir la liste plus tôt */
+  .vtserre { align-items: center; row-gap: 2px; }
+  .vtserre .hint { order: 3; flex: 1 1 100%; }
+  .fdecors .dvues { flex: 1 1 100%; }
+  .fdecors .decq { flex: 1 1 0; min-width: 0; }
+  .fdecors > .btn { flex: none; min-height: 44px; }
+  .fdecors > .btn.on { border-color: var(--ink); color: var(--ink); background: var(--ink-soft); }
+  /* séquence : numéro et décor sous les onglets, une fois le bandeau passé. Posé par-dessus la page : rien ne bouge quand il apparaît */
+  .mtabs.passe .mnum { display: block; position: absolute; inset: 100% 0 auto; margin-top: 1px; padding: 7px 16px; background: var(--surface); border-bottom: 1px solid var(--line); box-shadow: 0 3px 6px rgb(0 0 0 / .08);
+    font-family: var(--f-cond); font-weight: 700; font-size: 17px; letter-spacing: .03em; line-height: 1.2; text-transform: uppercase; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  dd[data-champ] { cursor: pointer; }
+  dd[data-champ]:active { background: var(--ink-soft); }
+  .view-title .vtbtns #qNouvelle { min-height: 44px; }
+  .pjvers { margin: 0 -16px; padding: 10px 16px; background: var(--surface); border-bottom: 1px solid var(--line); font-size: 14px; color: var(--muted); }
+  .pjvers b { color: var(--fg); }
+  .pjvers span { white-space: nowrap; }
+}

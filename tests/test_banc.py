@@ -1138,6 +1138,128 @@ async def reperage_telephone(g):
     await aller(a, await a.evaluate("() => { location.hash = 'decors'; return ''; }") or 'decors'); h = await a.evaluate("() => document.querySelector('a[href*=atelier-mecanique]').getAttribute('href')"); await aller(a, h); check('rattachée : l’encadré est sur le nouveau décor', 'repeindre le mur du fond' in await lire(a, '.finten'))
 
 
+# ---------- version 24 : un texte tapé n'est jamais perdu en silence ----------
+def champ_mod(p, nom): return p.locator(f'#webModal [aria-label="{nom}"]')
+
+async def ouvrir_mod(p, seq): await aller(p, 'seq-' + seq); await p.locator('[data-act=webModOn]:visible').first.click(); await p.wait_for_selector('#modSend')
+
+async def rouvrir(g, p, email, tuer=None):
+    """l'app est fermée, puis rouverte sur le même appareil"""
+    ctx = p.context; await p.close()
+    if tuer: await g.google(tuer)
+    q = await ctx.new_page(); q.set_default_timeout(8000); q.on('pageerror', lambda e: g.erreurs.append(str(e))); await q.goto(g.url)
+    if not await q.evaluate('!!window.__web.jeton'): await g.connecter(q, email)
+    await g.entrer(q); return q
+
+async def envoi_repris(g):
+    """défaut 1 : app fermée avant que le texte soit parti"""
+    p = await g.ouvrir(ADMIN, TEL)
+    await g.google("pannes.push({ action: 'proposerLot', quoi: 'avant', fois: -1 })")
+    await ouvrir_mod(p, '201'); await champ_mod(p, 'NOTES').fill('PREMIER'); await p.click('#modSend')
+    await ouvrir_mod(p, '202'); await champ_mod(p, 'NOTES').fill('SECOND'); await p.click('#modSend')   # en file, derrière le premier
+    await p.wait_for_timeout(500)
+    copie = await p.evaluate("""() => new Promise(f => { const r = indexedDB.open('depouillement-deco-web', 1); r.onsuccess = () => { const q = r.result.transaction('kv').objectStore('kv').get('projet'); q.onsuccess = () => f(JSON.stringify(q.result.dep.valeurs)); }; })""")
+    check('texte affiché mais pas encore écrit : absent de la copie de l’appareil', 'PREMIER' not in copie and 'SECOND' not in copie and 'SECOND' in await p.inner_text('#main'))
+    check('… et rien dans le Sheet', await g.google("M.seq('201').NOTES !== 'PREMIER' && M.seq('202').NOTES !== 'SECOND'"))
+    q = await rouvrir(g, p, ADMIN, 'pannes.length = 0; 0')
+    check('app rouverte : les deux textes repartent et sont écrits', await g.google_devient("M.seq('201').NOTES === 'PREMIER' && M.seq('202').NOTES === 'SECOND'"))
+    await aller(q, 'seq-202'); check('… et affichés', await attendre(q, '#main', 'SECOND'))
+    check('… une seule fois dans l’Historique', await g.google("M.onglets.JOURNAL.objets().filter(l => l.APRES === 'PREMIER' || l.APRES === 'SECOND').length") == 2)
+    check('… plus rien en attente sur l’appareil', await q.evaluate("Object.keys(localStorage).filter(k => /envoi:|saisies:/.test(k)).length") == 0)
+
+    # réponse perdue, puis app fermée : le script l'avait écrit, il ne l'écrit pas deux fois
+    await g.google("pannes.push({ action: 'poserQuestion', quoi: 'apres', fois: -1 })")
+    await aller(q, 'seq-203'); await q.click('#qPoser'); await q.fill('#qmTexte', 'Quelle couleur ?'); await q.check('#qmMes'); await q.click('#qmSend'); await g.google_devient("M.onglets.QUESTIONS")
+    q = await rouvrir(g, q, ADMIN, 'pannes.length = 0; 0'); await q.wait_for_timeout(600)
+    check('question déjà écrite, réponse perdue : pas posée deux fois', await g.google("M.onglets.QUESTIONS.objets().length") == 1 and await q.locator('#webModal').is_hidden())
+
+    # case changée par quelqu'un d'autre entre-temps : rien d'écrasé, le texte revient dans la fenêtre
+    await g.google("pannes.push({ action: 'proposerLot', quoi: 'avant', fois: -1 })")
+    await ouvrir_mod(q, '204'); await champ_mod(q, 'NOTES').fill('LE MIEN'); await q.click('#modSend'); await q.wait_for_timeout(200)
+    q = await rouvrir(g, q, ADMIN, "pannes.length = 0; M.appel('admin@test.fr', 'proposer', { type: 'cellule', seqColonne: 'SEQUENCE', seq: '204', colonne: 'NOTES', avant: M.seq('204').NOTES, texte: 'CELUI D’UN AUTRE' }).ok")
+    ok = await attendre(q, '#webModal', 'a changé dans le dépouillement')
+    check('case changée entre-temps : rien d’écrasé, le texte est rendu', ok and await champ_mod(q, 'NOTES').input_value() == 'LE MIEN' and await g.google("M.seq('204').NOTES") == 'CELUI D’UN AUTRE')
+    await q.click('.wmx'); await q.click('[data-act=webFenAbandon]')
+
+    # trop vieux (le script a oublié la clé) : rien ne part tout seul
+    await g.google("pannes.push({ action: 'proposerLot', quoi: 'avant', fois: -1 })")
+    await ouvrir_mod(q, '201'); await champ_mod(q, 'NOTES').fill('VIEUX'); await q.click('#modSend'); await q.wait_for_timeout(200)
+    await q.evaluate("() => { for (const k of Object.keys(localStorage)) if (/envoi:/.test(k)) { const e = JSON.parse(localStorage[k]); e.le -= 7 * 3600 * 1000; localStorage[k] = JSON.stringify(e); } }")
+    q = await rouvrir(g, q, ADMIN, 'pannes.length = 0; 0')
+    check('envoi de plus de 5 h 30 : remontré, pas renvoyé tout seul', await attendre(q, '#webModal', 'peut-être pas écrit') and await champ_mod(q, 'NOTES').input_value() == 'VIEUX' and await g.google("M.seq('201').NOTES") == 'PREMIER')
+    await q.click('#modSend'); check('… et la personne peut l’envoyer', await g.google_devient("M.seq('201').NOTES === 'VIEUX'"))
+
+    # un autre compte sur le même appareil n'envoie pas le texte du premier
+    await g.google("pannes.push({ action: 'proposerLot', quoi: 'avant', fois: -1 })")
+    await ouvrir_mod(q, '202'); await champ_mod(q, 'NOTES').fill('À ADA'); await q.click('#modSend'); await q.wait_for_timeout(200)
+    ctx = q.context; await q.close(); await g.google('pannes.length = 0; 0'); q = await ctx.new_page(); q.set_default_timeout(8000)
+    await q.add_init_script("localStorage.removeItem('dep-web:jeton')"); await q.goto(g.url); await g.connecter(q, CONTRIB); await g.entrer(q); await q.wait_for_timeout(600)
+    check('autre compte sur le même appareil : le texte du premier ne part pas', await g.google("M.seq('202').NOTES") == 'SECOND' and await q.locator('#webModal').is_hidden())
+
+async def fenetre_occupee(g):
+    """défaut 2 : un envoi refusé ne ferme plus la fenêtre où l'on écrit"""
+    p = await g.ouvrir(ADMIN)
+    await g.google("M.appel('admin@test.fr', 'proposer', { type: 'cellule', seqColonne: 'SEQUENCE', seq: '201', colonne: 'NOTES', avant: M.seq('201').NOTES, texte: 'Écrit par un autre' }); pannes.push({ action: 'proposerLot', attente: 1500, fois: 1 })")
+    await ouvrir_mod(p, '201'); await champ_mod(p, 'NOTES').fill('PREMIER'); await p.click('#modSend')
+    await ouvrir_mod(p, '202'); await champ_mod(p, 'NOTES').fill('EN COURS')
+    ok = await attendre(p, '#webToast', 'Pas enregistré.*201'); await p.wait_for_timeout(600)
+    check('envoi refusé pendant une autre saisie : dit, la saisie reste en place', ok and '202' in await p.inner_text('#wmTitre') and await champ_mod(p, 'NOTES').input_value() == 'EN COURS', await lire(p, '#wmTitre'))
+    await p.click('#modSend')
+    check('fenêtre envoyée : le texte refusé se rouvre ensuite', await attendre(p, '#wmTitre', '201') and await champ_mod(p, 'NOTES').input_value() == 'PREMIER' and 'écrit par un autre' in await lire(p, '#webModal'))
+    check('… et l’autre est écrit', await g.google_devient("M.seq('202').NOTES === 'EN COURS'"))
+    await p.click('#modSend'); check('… le texte refusé peut être envoyé à son tour', await g.google_devient("M.seq('201').NOTES === 'PREMIER'"))
+    # même chose pendant une question, en contributeur, réseau coupé
+    c = await g.ouvrir(CONTRIB, TEL); await g.google("pannes.push({ action: 'proposerLot', quoi: 'avant', fois: 4 })")
+    await ouvrir_mod(c, '203'); await champ_mod(c, 'NOTES').fill('PROPOSITION'); await c.click('#modSend')
+    await c.click('#qPoser'); await c.fill('#qmTexte', 'Une question longue')
+    ok = await attendre(c, '#webToast', 'Pas enregistré.*203', 20000)
+    check('contributeur : question en cours gardée', ok and await c.input_value('#qmTexte') == 'Une question longue')
+    await c.click('.wmx'); await c.click('[data-act=webFenAbandon]'); check('contributeur : proposition rendue ensuite', await attendre(c, '#wmTitre', '203') and await champ_mod(c, 'NOTES').input_value() == 'PROPOSITION')
+
+async def saisie_rechargee(g):
+    """défaut 3 : page rechargée pendant une saisie"""
+    p = await g.ouvrir(ADMIN, TEL); await ouvrir_mod(p, '202'); await champ_mod(p, 'NOTES').fill('SAISIE EN COURS')
+    p = await rouvrir(g, p, ADMIN)
+    ok = await attendre(p, '#webModal', 'Texte retrouvé'); check('« Modifier » rechargé : la fenêtre revient avec le texte, rien n’est écrit', ok and await champ_mod(p, 'NOTES').input_value() == 'SAISIE EN COURS' and await g.google("M.seq('202').NOTES !== 'SAISIE EN COURS'")); await vue(p, 'tel-texte-retrouve')
+    await p.click('.wmx'); await p.click('[data-act=webFenAbandon]'); p = await rouvrir(g, p, ADMIN); await p.wait_for_timeout(500)
+    check('abandonnée : elle ne revient plus', await p.locator('#webModal').is_hidden())
+    await aller(p, 'questions'); await p.click('#qNouvelle'); await p.fill('#qmSeq', '203'); await p.fill('#qmTexte', 'Quel papier peint ?'); await p.check('#qmDeco')
+    p = await rouvrir(g, p, ADMIN); await p.wait_for_selector('#qmTexte')
+    check('question rechargée : séquence, texte et destinataire gardés', [await p.input_value('#qmSeq'), await p.input_value('#qmTexte'), await p.is_checked('#qmDeco')] == ['203', 'Quel papier peint ?', True])
+    await p.click('#qmSend'); check('… elle part normalement', await g.google_devient("M.onglets.QUESTIONS && M.onglets.QUESTIONS.objets().length === 1"))
+    await p.wait_for_function("document.getElementById('webModal').hidden"); await ouvrir_mod(p, '204'); await champ_mod(p, 'NOTES').fill('ORPHELIN')
+    p = await rouvrir(g, p, ADMIN, "const D = M.onglets.DEPOUILLEMENT; D.v.splice(M.seq('204')._ligne - 1, 1); 0")
+    check('séquence supprimée entre-temps : le texte est montré, à copier', await attendre(p, '#webModal', 'n’est plus dans le dépouillement') and await p.input_value('#webModal textarea') == 'ORPHELIN', await p.inner_text('#webModal'))
+
+
+# ---------- version 24 : audit d'ergonomie ----------
+async def audit_telephone(g):
+    await g.google(DOSSIERS_EQUIPE); p = await g.ouvrir(ADMIN, TEL)
+    await aller(p, 'decors'); haut = await p.evaluate("Math.round(document.querySelector('.drow2').getBoundingClientRect().top)"); check('téléphone, Décors : premier décor dans la moitié haute', haut < 430, haut)
+    check('épisodes d’un décor : du texte, plus des cases', await p.locator('.drow2').first.evaluate("e => /ép\\. \\d/.test(e.textContent)"), await p.locator('.drow2').first.inner_text())
+    await p.click('[data-act=decMode][data-val=ep]'); await p.wait_for_timeout(200)
+    v = await p.evaluate("""() => { const A = window.__web.app.seqs(), vus = [...document.querySelectorAll('#main .drow2 .seqlink')].map(a => a.getAttribute('href')); return [vus.length, new Set(vus).size, A.length]; }""")
+    check('« Par épisode » : chaque séquence une seule fois, sous son épisode', v[0] == v[1] <= v[2], v)
+    await aller(p, 'projet'); check('Projet, téléphone : versions du scénario et du PDT', re.search('scénario v2', await lire(p, '#main')), (await lire(p, '#main'))[:300])
+    await p.click('#driveBtn'); ouvert = await p.locator('#driveMenu').is_visible(); await p.evaluate("() => history.back()"); await p.wait_for_timeout(300)
+    check('menu Drive ouvert, « retour » : il se ferme, la page reste', ouvert and await p.locator('#driveMenu').count() == 0 and await p.evaluate('location.hash') == '#projet', await p.evaluate('location.hash'))
+    await p.fill('#q', 'garage'); await p.wait_for_timeout(600); check('Recherche : la page du décor en premier', await p.locator('#main a[href^="#decor-"]').count() > 0, await lire(p, '#main')); await p.fill('#q', ''); await p.wait_for_timeout(600)
+    await aller(p, 'seq-202'); await p.evaluate("scrollTo(0, document.body.scrollHeight)"); await p.wait_for_timeout(300); check('page séquence défilée : numéro et décor rappelés', await p.locator('.mnum').is_visible() and '202' in await p.inner_text('.mnum'))
+    await p.locator('dd[data-champ]').last.click(); await p.wait_for_selector('#modSend'); await p.wait_for_timeout(100); a = await p.evaluate("[document.activeElement.dataset.mod, [...document.querySelectorAll('dd[data-champ]')].pop().dataset.champ]"); check('appuyer sur un texte ouvre « Modifier » sur ce champ', a[0] == a[1], a); await p.click('.wmx')
+    await aller(p, 'questions'); await p.click('#qNouvelle'); await p.fill('#qmSeq', '99999'); await p.fill('#qmTexte', 'X'); await p.check('#qmMes'); await p.click('#qmSend'); check('question : numéro inconnu refusé, rien d’envoyé', await attendre(p, '#qmErr', 'pas dans le dépouillement') and await g.google("!M.onglets.QUESTIONS || M.onglets.QUESTIONS.objets().length === 0"))
+    await p.fill('#qmSeq', '202'); check('… le décor de la séquence tapée est affiché', len((await p.inner_text('#qmSeqNom')).strip()) > 3); await p.click('#qmSend'); check('question posée depuis l’onglet Questions', await g.google_devient("M.onglets.QUESTIONS && M.onglets.QUESTIONS.objets()[0].SEQUENCE === '202'"))
+
+async def reponse_colonne(g):
+    """questions écrites dans une colonne du dépouillement : répondre, valider, annuler"""
+    c = await g.ouvrir(CONTRIB, TEL); await aller(c, 'questions'); b = c.locator('.qcol [data-act=webQRep]').first; ref = await b.evaluate("b => [b.dataset.sid, b.dataset.col]"); avant = await g.google("JSON.stringify(M.onglets.DEPOUILLEMENT.txt())")
+    await b.click(); await c.fill('#qmTexte', 'Un modèle à clapet'); await c.click('#qmSend'); await c.wait_for_function("document.getElementById('webModal').hidden")
+    check('contributeur : réponse en attente, dite sur la question', await attendre(c, '#qList', 'réponse en attente de validation'))
+    a = await g.ouvrir(ADMIN); await aller(a, 'propositions'); t = await lire(a, '#main'); check('demande en attente : le prénom, pas l’adresse', 'cleo' in t and 'contrib@test.fr' not in t and 'clapet' in t, t[:500])
+    await a.locator('[data-act=webPropOui], [data-act=webPropValider], button:has-text("Valider")').first.click()
+    ok = await g.google_devient("M.onglets.QUESTIONS && M.onglets.QUESTIONS.objets().some(l => l.REPONSE === 'Un modèle à clapet' && l.COLONNE)"); check('validée : réponse dans l’onglet QUESTIONS, tableau inchangé', ok and await g.google("JSON.stringify(M.onglets.DEPOUILLEMENT.txt())") == avant)
+    await aller(a, 'questions'); await a.click('[data-act=webQF][data-val=repondues]'); check('répondue : affichée avec les autres', await attendre(a, '#qList', 'clapet'), await lire(a, '#main'))
+
+
 # ---------- déconnexion ----------
 COPIE = """async () => { let t = JSON.stringify(localStorage);
   for (const b of await indexedDB.databases()) { const db = await new Promise(f => { const r = indexedDB.open(b.name); r.onsuccess = () => f(r.result); });
@@ -1152,13 +1274,18 @@ async def deconnexion(g):
     check('déconnexion : la copie du projet quitte l’appareil et l’écran', 'Thermos' in avant and 'Thermos' not in apres and 'GARAGE' not in apres and 'garage' not in (await p.inner_text('body')).lower(), (len(avant), apres[:300]))
 
 
+ESSAIS = (plan_de_travail, episode_un, ecarts, versions, fiche_decor, villes_tournage, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, dossiers_equipe, notes_reperage, reperage_telephone, envoi_repris, fenetre_occupee, saisie_rechargee, audit_telephone, reponse_colonne, deconnexion)
+
 async def main():
+    # sans argument : tout ; « 1/2 » : une moitié (run_tests.py lance les deux ensemble) ; sinon des noms d'essais
+    part = re.fullmatch(r'(\d)/(\d)', sys.argv[1]) if len(sys.argv) > 1 else None
+    choisis = [e for i, e in enumerate(ESSAIS) if i % int(part[2]) == int(part[1]) - 1] if part else [e for e in ESSAIS if len(sys.argv) < 2 or e.__name__ in sys.argv]
     with tempfile.TemporaryDirectory() as dossier:
         subprocess.run([sys.executable, str(ROOT / 'build' / 'build_web.py'), dossier], check=True, capture_output=True)
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, villes_tournage, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, dossiers_equipe, notes_reperage, reperage_telephone, deconnexion):
+            for essai in choisis:
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])

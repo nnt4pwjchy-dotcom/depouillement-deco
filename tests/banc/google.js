@@ -5,7 +5,8 @@
 const fs = require('fs'), path = require('path'), vm = require('vm'), crypto = require('crypto');
 
 const CLIENT = 'test-client.apps.googleusercontent.com';
-const SOURCE = path.join(__dirname, '..', '..', 'script', 'Code.gs');
+// BANC_SCRIPT : un autre Code.gs, pour essayer l'app avec un script plus ancien
+const SOURCE = process.env.BANC_SCRIPT || path.join(__dirname, '..', '..', 'script', 'Code.gs');
 const code = fs.readFileSync(SOURCE, 'utf8').replace(/var CLIENT_ID = '[^']*';/, "var CLIENT_ID = '" + CLIENT + "';");
 const script = new vm.Script(code, { filename: 'Code.gs' });
 const p2 = n => String(n).padStart(2, '0');

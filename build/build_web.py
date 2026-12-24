@@ -31,7 +31,7 @@ rep("'Pas encore de scénario importé pour l’'", "'Pas encore de PDF dans le 
 rep("'<span class=\"hint\">À remplir depuis la page équipe.</span>'", "'<span class=\"hint\">À remplir dans l’onglet DECORS du dépouillement.</span>'")
 # jalon 2 : écran Personnes (#personnes, administrateurs ; rangé sous Projet / Plus)
 rep("'fds', 'projet', 'plus'].includes(h) ? h : 'recherche');", "'fds', 'projet', 'plus', 'personnes', 'propositions', 'journal', 'excel'].includes(h) ? h : 'sequences');")
-rep("function go(v) {", "// app web : accès de src/web/web.js à la vue affichée, au rendu et aux séquences\nwindow.__web.app = { view: () => S.view, render: () => render(), seqs: () => S.all || [], seqsEp: () => S.seqs || [], loadFDS: () => loadFDS(), seq: () => (S.view === 'seq' && S.byId ? S.byId[S.seqHash] || null : null), cellStyle: hex => cellStyle(hex) };\nfunction go(v) {")
+rep("function go(v) {", "// app web : accès de src/web/web.js à la vue affichée, au rendu et aux séquences\nwindow.__web.app = { view: () => S.view, render: () => render(), seqs: () => S.all || [], seqsEp: () => S.seqs || [], montre: a => !!S.snap && S.snap === snapCache[a], loadFDS: () => loadFDS(), seq: () => (S.view === 'seq' && S.byId ? S.byId[S.seqHash] || null : null), cellStyle: hex => cellStyle(hex) };\nfunction go(v) {")
 rep("  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }", "  if (S.view === 'projet') { m.innerHTML = viewProjet(); return; }\n  if (S.view === 'personnes') { m.innerHTML = window.__web.personnesHTML(); return; }\n  if (S.view === 'propositions') { m.innerHTML = window.__web.propositionsHTML(); return; }\n  if (S.view === 'journal') { m.innerHTML = window.__web.journalHTML(); return; }\n  if (S.view === 'excel') { m.innerHTML = window.__web.excelHTML(); return; }")
 # jalon 4 : un seul bouton « Modifier » (carré bleu) qui rend tous les champs permis modifiables d'un coup ;
 # en mode Modifier, tous les champs sont listés (y compris ceux du bandeau et les vides) ; bloc Questions sous le dépouillement
@@ -294,6 +294,25 @@ rep("else if (act === 'clearDec') {", "else if (act === 'clearDec') { S.decVille
 rep("else if (act === 'clearFilters') { S.ecrOn = false;", "else if (act === 'clearFilters') { S.ecrOn = false; S.villeTour = '';")
 for a in ["else if (act === 'mcell') { S.ecrOn = false;", "else if (act === 'tourNone') { e.preventDefault(); S.ecrOn = false;"]: rep(a, a + " S.regionFilter = S.villeFilter = S.villeTour = '';")
 rep("else if (act === 'decor') { S.ecrOn = false;", "else if (act === 'decor') { S.ecrOn = false; S.villeTour = '';")
+
+# ---------- version 24 : audit d'ergonomie ----------
+# couleur d'un numéro de séquence : INT/EXT et JOUR/NUIT partout (celle de la case DECOR servait dans les bandeaux, Tournage et les FDS)
+rep("<span class=\"seqnum num\"${cellStyle(dcol)}>${esc(s.label)}</span><span class=\"slug\">", "<span class=\"seqnum num\">${esc(s.label)}</span><span class=\"slug\">")
+rep("<span class=\"seqnum num\"${cellStyle(dcol)}>${esc(s.label)}</span>\n", "<span class=\"seqnum num ${s.cls}\">${esc(s.label)}</span>\n")
+rep("  const dcol = s.colors && S.snap && S.snap.dep ? s.colors[roles().decor] : null;\n", "")
+rep("  const dcol = s.colors && S.snap && S.snap.dep ? s.colors[r.decor] : null;\n", "")
+rep("  const c = it.s.colors && roles().decor ? it.s.colors[roles().decor] : null;\n  return `<span class=\"seqchip\"${cellStyle(c)} title=", "  return `<span class=\"seqchip ${it.s.cls}\" title=")
+# épisodes d'un décor : du texte (les petites cases ressemblaient à des boutons) ; rien dans la liste d'un seul épisode (decors.js : decorEpList)
+rep("  const eps = multiEp() && S.ep === '' ? [...new Set(d.seqs", "  const eps = multiEp() && S.ep === '' && !d.unEp ? [...new Set(d.seqs")
+rep("<span class=\"deps\"><span class=\"sr\">Épisodes </span>${eps.map(e => `<i>${e || '?'}</i>`).join('')}</span>", "<span class=\"deps\">ép. ${eps.map(e => e || '?').join(', ')}</span>")
+rep("${eps ? `<span><i class=\"epb\">2</i>épisodes où le décor apparaît</span>` : ''}</div>`;", "</div>`;")
+rep("  const eps = multiEp() && S.ep === '';\n  return `<div class=\"dlegend\">", "  return `<div class=\"dlegend\">")
+rep_bloc("// téléphone, mode « Par épisode » :", "function viewQuestions() {", "")
+# recherche : la page du décor avant les séquences
+rep("  // répartition par personnage (suivi d'objet)\n", "  out += decorsTrouves(ts);\n  // répartition par personnage (suivi d'objet)\n")
+# page séquence : numéro et décor gardés en haut du téléphone ; un texte s'y modifie en appuyant dessus (web.js)
+rep("  const tabs = `<div class=\"mtabs smonly\">", "  const tabs = `<div class=\"mtabs smonly\"><span class=\"mnum\" aria-hidden=\"true\">${esc([s.label, s.decor].filter(Boolean).join(' · '))}</span>")
+rep("cellBtn(s, c)}</dt><dd class=\"${/question/i.test(c.name) ? 'q' : ''}\">", "cellBtn(s, c)}</dt><dd class=\"${/question/i.test(c.name) ? 'q' : ''}\"${window.__web.champMod(s, c)}>")
 
 # tailles de texte : la règle « 12 px » du téléphone laisse la place à celles de web.css (12,5 px au moins, aides à 13,5)
 rep('''  /* texte : 12 px minimum */

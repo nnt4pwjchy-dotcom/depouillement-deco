@@ -56,7 +56,7 @@
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'v23-1';
+var VERSION = 'v24-1';
 var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL', soum: 'SOUMISSIONS',
   questions: 'QUESTIONS', remarques: 'REMARQUES', demandes: 'DEMANDES', pdt: 'PDT', reperages: 'REPERAGES', intentions: 'INTENTIONS' };
 // version 14 (décision du 20/12/2026) : plus que deux rôles. Une ligne « lecteur » restée dans UTILISATEURS = rôle illisible, sans accès.
@@ -1012,10 +1012,10 @@ function supprimerSequence_(base, g, h, iSeq, n, contenu, seq, idSoum, propose) 
 function propositionDe_(s, i) {
   var a = s.aff[i], x = s.idx, d = s.val[i][x.DATE], dd = s.val[i][x['DECIDE LE']];
   var donnees = donnees_(a[x.DONNEES]);
-  return { n: i + 1, id: norm_(a[x.ID]), date: d instanceof Date ? d.toISOString() : norm_(a[x.DATE]), email: norm_(a[x.EMAIL]).toLowerCase(),
+  return { n: i + 1, id: norm_(a[x.ID]), date: d instanceof Date ? d.toISOString() : norm_(a[x.DATE]), email: norm_(a[x.EMAIL]).toLowerCase(), nom: nomDe_(norm_(a[x.EMAIL]).toLowerCase()),
     type: norm_(a[x.TYPE]) || 'cellule', seq: norm_(a[x.SEQUENCE]), ligne: Number(a[x.LIGNE]) || 0, colonne: norm_(a[x.COLONNE]),
     avant: norm_(a[x['TEXTE ACTUEL']]), texte: norm_(a[x['NOUVEAU TEXTE']]), motif: norm_(a[x.MOTIF]), statut: norm_(a[x.STATUT]),
-    decidePar: norm_(a[x['DECIDE PAR']]), decideLe: dd instanceof Date ? dd.toISOString() : norm_(a[x['DECIDE LE']]),
+    decidePar: norm_(a[x['DECIDE PAR']]), decideParNom: nomDe_(norm_(a[x['DECIDE PAR']]).toLowerCase()), decideLe: dd instanceof Date ? dd.toISOString() : norm_(a[x['DECIDE LE']]),
     ecrit: norm_(a[x['TEXTE ECRIT']]), commentaires: norm_(a[x.COMMENTAIRES]), donnees: donnees };
 }
 /**
@@ -1028,7 +1028,7 @@ function enAttente_(base) {
     if (norm_(s.aff[i][s.idx.STATUT]) !== STATUTS.attente) continue;
     var p = propositionDe_(s, i);
     if (moi && p.email !== moi) continue;
-    out.push({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email, question: p.donnees.question || '' });
+    out.push({ id: p.id, type: p.type, seq: p.seq, colonne: p.colonne, email: p.email, nom: p.nom, question: p.donnees.question || '', surColonne: p.donnees.colonne || null });
   }
   return out;
 }
@@ -1053,11 +1053,12 @@ function etatActuel_(p) {
   var sc = p.donnees.seqColonne;
   if (p.type === TYPE_TABLEAU) return;   // version 14 : comparé au dépouillement au moment de « Préparer l'import »
   if (p.type === 'réponse à une question') {
-    var q = trouverQuestion_(p.donnees.question);
-    if (!q) { p.conflit = 'La question n’est plus dans l’onglet QUESTIONS.'; return; }
-    p.actuel = norm_(q.a[q.t.idx.REPONSE]);
-    p.question = norm_(q.a[q.t.idx.QUESTION]);
+    var q = questionDe_(p), qc = p.donnees.colonne;
+    if (!q && !qc) { p.conflit = 'La question n’est plus dans l’onglet QUESTIONS.'; return; }
+    p.actuel = q ? norm_(q.a[q.t.idx.REPONSE]) : '';
+    p.question = qc ? qc.texte : norm_(q.a[q.t.idx.QUESTION]);
     if (p.actuel !== p.avant) p.conflit = 'La réponse a changé depuis la proposition.';
+    else if (qc) { var chg = questionColonneChangee_(sc, p.seq, p.ligne, qc); if (chg) p.conflit = chg; }
     return;
   }
   if (p.type === 'cellule') {
@@ -1166,21 +1167,24 @@ function deciderDedans_(base, corps, lot) {
   try { return deciderLigne_(base, corps, t, p, decide); } finally { MEMO_.importEnCours = ''; }
 }
 function deciderReponse_(base, corps, t, p, decide) {
-  var q = trouverQuestion_(p.donnees.question);
-  if (!q) return refus_('CONFLIT', 'La question n’est plus dans l’onglet QUESTIONS. Rien n’a été écrit.');
-  var actuel = norm_(q.a[q.t.idx.REPONSE]);
+  var q = questionDe_(p), qc = p.donnees.colonne;
+  if (!q && !qc) return refus_('CONFLIT', 'La question n’est plus dans l’onglet QUESTIONS. Rien n’a été écrit.');
+  var actuel = q ? norm_(q.a[q.t.idx.REPONSE]) : '', change = qc && !corps.force ? questionColonneChangee_(p.donnees.seqColonne, p.seq, p.ligne, qc) : '';
+  if (change) return refus_('CONFLIT', change + ' Rien n’a été écrit.', { avant: p.avant });
   if (actuel !== p.avant && !corps.force) return refus_('CONFLIT', 'La réponse a changé depuis la proposition. Rien n’a été écrit.', { actuel: actuel, avant: p.avant });
   var ecrit = corps.texte != null ? texteSaisi_(corps.texte) : p.texte;
   if (!norm_(ecrit) || ecrit.length > MAX_TEXTE) return refus_('INVALIDE', 'Réponse vide ou trop longue.');
   var statut = norm_(ecrit) !== p.texte ? STATUTS.corrigee : STATUTS.validee;
+  if (qc) q = questionColonneEcrite_(p.seq, qc);
+  var qid = norm_(q.a[q.t.idx.ID]);
   ecrireJournal_({ EMAIL: base.email, ACTION: statut === STATUTS.corrigee ? 'réponse validée avec correction' : 'réponse validée', ONGLET: ONGLETS.questions, LIGNE: q.i + 1,
-    COLONNE: 'REPONSE', AVANT: actuel, APRES: ecrit, SOUMISSION: p.id, 'TEXTE PROPOSE': p.texte, SEQUENCE: p.seq, DONNEES: JSON.stringify({ question: p.donnees.question }) });
+    COLONNE: 'REPONSE', AVANT: actuel, APRES: ecrit, SOUMISSION: p.id, 'TEXTE PROPOSE': p.texte, SEQUENCE: p.seq, DONNEES: JSON.stringify({ question: qid }) });
   ecrireReponse_(q, ecrit, nomDe_(p.email));
   majProposition_(t.s, t.i, extend_({ STATUT: statut, 'TEXTE ECRIT': ecrit }, decide));
   SpreadsheetApp.flush();
   evenement_({ type: 'reponse', auteur: p.email, cible: posePar_(q), seq: p.seq, question: norm_(q.a[q.t.idx.QUESTION]), apres: ecrit });
   evenement_({ type: 'validee', auteur: base.email, cible: p.email, seq: p.seq, colonne: 'réponse à une question', avant: actuel, apres: ecrit, auteurProp: p.email });
-  return { ok: true, fait: 'validee', statut: statut, question: p.donnees.question };
+  return { ok: true, fait: 'validee', statut: statut, question: qid };
 }
 function deciderCellule_(base, corps, t, p, lot, decide) {
   var c = cellule_(p.donnees.seqColonne, p.seq, p.ligne, p.colonne);
@@ -1320,7 +1324,7 @@ function entree_(j, k, annulees) {
 function lireJournal_(corps) {
   var j = table_(ONGLETS.journal, JOURNAL_COLS), annulees = annulations_(j), out = [];
   var debut = Number(corps && corps.avantLigne) || 0, k = (debut > 1 ? Math.min(debut - 1, j.aff.length) : j.aff.length) - 1;
-  for (; k >= 1 && out.length < PAGE_JOURNAL; k--) { var e = entree_(j, k, annulees); if (e) out.push(e); if (e && changeNumeros_(e)) delete e.donnees; }
+  for (; k >= 1 && out.length < PAGE_JOURNAL; k--) { var e = entree_(j, k, annulees); if (!e) continue; e.nom = nomDe_(String(e.email || '').toLowerCase()); if (e.annulePar) e.annuleParNom = nomDe_(String(e.annulePar).toLowerCase()); out.push(e); if (changeNumeros_(e)) delete e.donnees; }
   return { journal: out, plusAncien: k >= 1, imports: importsDuJournal_(j, annulees) };
 }
 /** Toutes les écritures faites depuis une date (récap), les plus récentes d'abord. */
@@ -1611,9 +1615,12 @@ function annulerQuestion_(base, e, force) {
   }
   var actuel = norm_(q.a[x.REPONSE]);
   if (actuel !== e.apres && !force) return refus_('CONFLIT', 'La réponse a encore changé depuis. Rien n’a été annulé.', { actuel: actuel });
-  var f = q.t.f;
-  f.getRange(q.i + 1, x.REPONSE + 1).setValue(brut_(e.avant));
-  if (!norm_(e.avant)) { f.getRange(q.i + 1, x['REPONDU PAR'] + 1).setValue(''); f.getRange(q.i + 1, x['REPONDU LE'] + 1).setValue(''); }
+  var f = q.t.f, retiree = !norm_(e.avant) && norm_(q.a[x.COLONNE]);   // première réponse à une question d'une colonne : sa ligne n'existait pas
+  if (retiree) f.deleteRow(q.i + 1);
+  else {
+    f.getRange(q.i + 1, x.REPONSE + 1).setValue(brut_(e.avant));
+    if (!norm_(e.avant)) { f.getRange(q.i + 1, x['REPONDU PAR'] + 1).setValue(''); f.getRange(q.i + 1, x['REPONDU LE'] + 1).setValue(''); }
+  }
   delete MEMO_['t:' + q.t.nom];
   ecrireJournal_({ EMAIL: base.email, ACTION: 'annulation', ONGLET: ONGLETS.questions, LIGNE: q.i + 1, COLONNE: 'REPONSE', AVANT: actuel, APRES: e.avant,
                    SOUMISSION: marque_(e), SEQUENCE: e.seq, DONNEES: JSON.stringify({ question: norm_(q.a[x.ID]) }) });
@@ -1633,7 +1640,7 @@ function nomDe_(email) {
 /* ---------- questions : une ligne par question dans l'onglet QUESTIONS ---------- */
 
 // EMAIL (jalon 4b) : adresse de la personne qui a posé la question, pour lui envoyer « on a répondu à ta question »
-var QUESTIONS_COLS = ['ID', 'SEQUENCE', 'QUESTION', 'POUR', 'POSEE PAR', 'POSEE LE', 'REPONSE', 'REPONDU PAR', 'REPONDU LE', 'EMAIL'];
+var QUESTIONS_COLS = ['ID', 'SEQUENCE', 'QUESTION', 'POUR', 'POSEE PAR', 'POSEE LE', 'REPONSE', 'REPONDU PAR', 'REPONDU LE', 'EMAIL', 'COLONNE'];
 function posePar_(q) { return q && q.t.idx.EMAIL != null ? norm_(q.a[q.t.idx.EMAIL]).toLowerCase() : ''; }
 var POUR_VALEURS = ['MES', 'DECO'];
 function questionsListe_() {
@@ -1645,6 +1652,33 @@ function trouverQuestion_(id) {
   for (var i = 1; i < t.aff.length; i++) if (norm_(t.aff[i][t.idx.ID]) === String(id || '')) return { t: t, i: i, a: t.aff[i] };
   return null;
 }
+/**
+ * Version 24 : question écrite dans une colonne QUESTIONS du dépouillement (c : {nom, texte}). Sa réponse a une ligne de l'onglet QUESTIONS, avec le
+ * nom de la colonne dans COLONNE ; la case du dépouillement ne change pas. Si le texte de la case change, c'est une autre question.
+ */
+function questionColonne_(seq, c) {
+  var t = table_(ONGLETS.questions, QUESTIONS_COLS), x = t.idx;
+  for (var i = 1; i < t.aff.length; i++) {
+    var a = t.aff[i];
+    if (norm_(a[x.COLONNE]) && plier_(a[x.COLONNE]) === plier_(c.nom) && cleSeq_(a[x.SEQUENCE]) === cleSeq_(seq) && norm_(a[x.QUESTION]) === norm_(c.texte)) return { t: t, i: i, a: a };
+  }
+  return null;
+}
+/** La même, avec sa ligne créée si c'est sa première réponse. */
+function questionColonneEcrite_(seq, c) {
+  var q = questionColonne_(seq, c), pour = ' ' + plier_(c.nom).replace(/[^A-Z]+/g, ' ') + ' ';
+  if (q) return q;
+  var id = idQuestion_();
+  ajouterLigne_(table_(ONGLETS.questions, QUESTIONS_COLS), { ID: id, SEQUENCE: seq, QUESTION: c.texte, POUR: / MES /.test(pour) ? 'MES' : / DECO /.test(pour) ? 'DÉCO' : '', COLONNE: c.nom });
+  return trouverQuestion_(id);
+}
+/** Ce qui empêche de répondre à une question d'une colonne : case introuvable, ou texte changé. '' si tout va bien. */
+function questionColonneChangee_(seqColonne, seq, ligne, c) {
+  var cel = cellule_(seqColonne, seq, ligne, c.nom);
+  return cel.err || (cel.actuel !== norm_(c.texte) ? 'La question a changé dans le dépouillement.' : '');
+}
+function questionDe_(p) { return p.donnees.colonne ? questionColonne_(p.seq, p.donnees.colonne) : trouverQuestion_(p.donnees.question); }
+function idQuestion_() { return 'Q' + Utilities.formatDate(new Date(), fuseau_(), 'yyMMddHHmmss') + hasard_(2); }
 /** Poser une question : tout le monde, sans validation. corps : {seq, question, pour: ['MES', 'DECO']} */
 function poserQuestion_(base, corps) {
   var q = texteSaisi_(corps.question);
@@ -1659,7 +1693,7 @@ function poserQuestion_(base, corps) {
     var reste = resteEnvoi_(base), deja = reste.deja;
     if (reste.refus) return reste.refus;
     var t = table_(ONGLETS.questions, QUESTIONS_COLS);
-    var id = 'Q' + Utilities.formatDate(new Date(), fuseau_(), 'yyMMddHHmmss') + hasard_(2);
+    var id = idQuestion_();
     var pourTxt = pour.map(function (x) { return x === 'DECO' ? 'DÉCO' : x; }).join(', ');
     var n = ajouterLigne_(t, { ID: id, SEQUENCE: seq, QUESTION: q, POUR: pourTxt, 'POSEE PAR': nomDe_(base.email), 'POSEE LE': dateCourte_(new Date()), EMAIL: base.email });
     ecrireJournal_({ EMAIL: base.email, ACTION: 'question posée', ONGLET: ONGLETS.questions, LIGNE: n, COLONNE: 'QUESTION', AVANT: '', APRES: q, SEQUENCE: seq,
@@ -1672,7 +1706,8 @@ function poserQuestion_(base, corps) {
 }
 /**
  * Répondre : un administrateur écrit tout de suite ; un contributeur envoie une proposition (validée par un admin).
- * corps : {id, reponse, avant (réponse vue par la personne)}. Réponse changée entre-temps : conflit, rien n'est écrit.
+ * corps : {id, reponse, avant (réponse vue par la personne)} ; pour une question d'une colonne du dépouillement (version 24), à la place de id :
+ * {seq, seqColonne, ligne, colonne: {nom, texte}}. Réponse changée entre-temps : conflit, rien n'est écrit.
  */
 function repondreQuestion_(base, corps) {
   var rep = texteSaisi_(corps.reponse);
@@ -1680,27 +1715,34 @@ function repondreQuestion_(base, corps) {
   if (rep.length > MAX_TEXTE) return refus_('INVALIDE', 'Réponse trop longue.');
   var verrou = verrou_(20000);
   try {
-    var q = trouverQuestion_(corps.id);
-    if (!q) return refus_('INTROUVABLE', 'Question introuvable dans l’onglet QUESTIONS.');
-    var x = q.t.idx, actuel = norm_(q.a[x.REPONSE]), seq = norm_(q.a[x.SEQUENCE]);
+    var c = corps.colonne ? { nom: norm_(corps.colonne.nom), texte: norm_(corps.colonne.texte) } : null;
+    if (c) {
+      if (!/QUESTION/.test(plier_(c.nom)) || !c.texte) return refus_('INVALIDE', 'Cette colonne n’est pas une colonne de questions.');
+      var change = questionColonneChangee_(corps.seqColonne, norm_(corps.seq), corps.ligne, c);
+      if (change) return refus_('QUESTION_CHANGEE', change + ' Rien n’a été écrit. Rafraîchis (page Projet), puis relis la question.');
+    }
+    var q = c ? questionColonne_(norm_(corps.seq), c) : trouverQuestion_(corps.id);
+    if (!q && !c) return refus_('INTROUVABLE', 'Question introuvable dans l’onglet QUESTIONS.');
+    var x = table_(ONGLETS.questions, QUESTIONS_COLS).idx, actuel = q ? norm_(q.a[x.REPONSE]) : '', seq = q ? norm_(q.a[x.SEQUENCE]) : norm_(corps.seq), texte = c ? c.texte : norm_(q.a[x.QUESTION]);
     if (actuel !== norm_(corps.avant)) return refus_('CONFLIT', 'Quelqu’un a répondu entre-temps. Lis sa réponse avant d’envoyer la tienne.', { actuel: actuel });
     if (base.role === 'administrateur') {
+      if (c) q = questionColonneEcrite_(seq, c);
       ecrireReponse_(q, rep, nomDe_(base.email));
       ecrireJournal_({ EMAIL: base.email, ACTION: 'réponse à une question', ONGLET: ONGLETS.questions, LIGNE: q.i + 1, COLONNE: 'REPONSE', AVANT: actuel, APRES: rep, SEQUENCE: seq,
                        DONNEES: JSON.stringify({ question: norm_(q.a[x.ID]) }) });
       SpreadsheetApp.flush();
-      evenement_({ type: 'reponse', auteur: base.email, cible: posePar_(q), seq: seq, decor: decorDeSeq_(seq), question: norm_(q.a[x.QUESTION]), apres: rep });
+      evenement_({ type: 'reponse', auteur: base.email, cible: posePar_(q), seq: seq, decor: decorDeSeq_(seq), question: texte, apres: rep });
       return extend_(base, extend_({ fait: 'ecrit' }, questionsListe_()));
     }
     var reste = resteEnvoi_(base), deja = reste.deja;
     if (reste.refus) return reste.refus;
     var s = table_(ONGLETS.soum, SOUM_COLS), id = nouvelId_(s);
-    ajouterLigne_(s, { ID: id, DATE: new Date(), EMAIL: base.email, TYPE: 'réponse à une question', SEQUENCE: seq, LIGNE: q.i + 1,
-      COLONNE: 'Question : ' + norm_(q.a[x.QUESTION]).slice(0, 200), 'TEXTE ACTUEL': actuel, 'NOUVEAU TEXTE': rep, STATUT: STATUTS.attente,
-      DONNEES: JSON.stringify({ question: norm_(q.a[x.ID]) }) });
+    ajouterLigne_(s, { ID: id, DATE: new Date(), EMAIL: base.email, TYPE: 'réponse à une question', SEQUENCE: seq, LIGNE: c ? Number(corps.ligne) || '' : q.i + 1,
+      COLONNE: 'Question : ' + texte.slice(0, 200), 'TEXTE ACTUEL': actuel, 'NOUVEAU TEXTE': rep, STATUT: STATUTS.attente,
+      DONNEES: JSON.stringify(c ? { colonne: c, seqColonne: norm_(corps.seqColonne) } : { question: norm_(q.a[x.ID]) }) });
     SpreadsheetApp.flush();
     compterEnvoi_(base, deja);
-    evenement_({ type: 'propReponse', auteur: base.email, seq: seq, decor: decorDeSeq_(seq), question: norm_(q.a[x.QUESTION]), apres: rep });
+    evenement_({ type: 'propReponse', auteur: base.email, seq: seq, decor: decorDeSeq_(seq), question: texte, apres: rep });
     return extend_(base, extend_({ fait: 'propose', id: id, attente: enAttente_(base) }, questionsListe_()));
   } finally { verrou.releaseLock(); }
 }
@@ -2934,6 +2976,7 @@ function importerTableau_(base, corps) {
     var d = lignesDep_(sc); if (d.refus) return d.refus;
     var g = d.g, h = d.h;
     if (corps.correspondance) memoriserCorrespondance_(base, membre, corps.correspondance);
+    var reperes = reperesDep_(g, h, d.iSeq), bouge = false;
     plan = preparerImport_(g, h, d.iSeq, sc, corps);
     id = idImport_();
     var total = plan.colonnes.length + plan.ajouts.length + plan.cases.length, soumId = soum ? soum.p.id : '';
@@ -2950,30 +2993,33 @@ function importerTableau_(base, corps) {
           ecrits += creees.length;
         }
         // séquences ajoutées : de haut en bas, chaque suite de lignes insérée en une fois ; notées par paquets
-        for (var i = 0; i < plan.blocs.length && Date.now() - debut < TEMPS_IMPORT_MS;) {
+        for (var i = 0; !bouge && i < plan.blocs.length && Date.now() - debut < TEMPS_IMPORT_MS;) {
           var paquet = [], lignes = [];
           do { paquet.push(plan.blocs[i]); lignes = lignes.concat(plan.blocs[i].lignes); i++; } while (i < plan.blocs.length && lignes.length + plan.blocs[i].lignes.length <= PAQUET_LIGNES);
           noterJournal_(lignes.map(function (m) {
             return commun({ ACTION: 'séquence ajoutée', LIGNE: m.ligne, COLONNE: '(ligne entière)', APRES: resumeLigne_(m.vals), SEQUENCE: m.seq, DONNEES: JSON.stringify({ valeurs: m.vals }) });
           }));
           SpreadsheetApp.flush();
+          if (depBouge_(g.f, reperes)) { bouge = true; retirerJournal_(lignes.length); break; }
           paquet.forEach(function (b) {
             g.f.insertRowsAfter(b.debut - 1, b.lignes.length);
             var plage = g.f.getRange(b.debut, 1, b.lignes.length, plan.largeur);
             plage.setValues(b.lignes.map(function (m) { return m.row.map(brut_); }));
             plage.setBackground(null);       // pas de couleur devinée : l'administrateur colore les lignes dans le dépouillement
+            Array.prototype.splice.apply(reperes.seqs, [b.debut - 1, 0].concat(b.lignes.map(function (m) { return m.seq; })));
           });
           SpreadsheetApp.flush();
           ajoutees += lignes.length;
         }
         ecrits += ajoutees;
         // cases : leurs numéros de ligne ne sont justes que si toutes les séquences ont été ajoutées
-        for (var q = 0; ajoutees === plan.ajouts.length && q < plan.cases.length && Date.now() - debut < TEMPS_IMPORT_MS; q += PAQUET_CASES) {
+        for (var q = 0; !bouge && ajoutees === plan.ajouts.length && q < plan.cases.length && Date.now() - debut < TEMPS_IMPORT_MS; q += PAQUET_CASES) {
           var cases = plan.cases.slice(q, q + PAQUET_CASES);
           noterJournal_(cases.map(function (x) {
             return commun({ ACTION: 'import', LIGNE: x.n, COLONNE: x.col, AVANT: x.avant, APRES: x.texte, SEQUENCE: x.seq, DONNEES: JSON.stringify({ membre: membre, fichier: fichier }) });
           }));
           SpreadsheetApp.flush();
+          if (depBouge_(g.f, reperes)) { bouge = true; retirerJournal_(cases.length); break; }
           ecrireCases_(g.f, cases);
           SpreadsheetApp.flush();
           ecrits += cases.length;
@@ -2990,7 +3036,9 @@ function importerTableau_(base, corps) {
         tj.f.getRange(ligneImport, tj.idx.DONNEES + 1).setValue(brut_(JSON.stringify(etat)));
       }
     }
-    if (restees) plan.conflits.push(restees + ' écriture' + (restees > 1 ? 's' : '') + ' pas faite' + (restees > 1 ? 's' : '') + ' : import trop long pour Google (6 min). Relance l’aperçu et importe le reste.');
+    if (restees && bouge) plan.conflits.push('Le dépouillement a été modifié dans Google Sheets pendant l’import (ligne ou colonne ajoutée, supprimée ou déplacée). L’import s’est arrêté pour ne pas écrire sur la mauvaise séquence : '
+      + restees + ' écriture' + (restees > 1 ? 's' : '') + ' pas faite' + (restees > 1 ? 's' : '') + '. Relance l’aperçu et importe le reste.');
+    else if (restees) plan.conflits.push(restees + ' écriture' + (restees > 1 ? 's' : '') + ' pas faite' + (restees > 1 ? 's' : '') + ' : import trop long pour Google (6 min). Relance l’aperçu et importe le reste.');
     if (corps.version != null) versionDepouillement_(base, corps.version, total ? id : '');
     if (soum && !restees) majProposition_(soum.s, soum.i, { STATUT: ecrits || importDeja_(soumId) ? STATUTS.validee : STATUTS.refusee, 'DECIDE PAR': base.email, 'DECIDE LE': new Date(),
       'TEXTE ECRIT': ecrits + ' écriture' + (ecrits > 1 ? 's' : '') + (total ? ' · import ' + id : '') });
@@ -3117,6 +3165,24 @@ function ecrireParametre_(nom, valeur) {
   for (var i = 1; i < v.length && !n; i++) if (plier_(v[i][0]) === plier_(nom)) n = i + 1;
   if (n) f.getRange(n, 2).setValue(brut_(valeur)); else f.appendRow([brut_(nom), brut_(valeur)]);
   delete MEMO_.params;
+}
+/**
+ * Version 24 : le verrou du script n'arrête pas quelqu'un qui travaille directement dans le Sheet. Les titres et les numéros de séquence sont
+ * donc relus juste avant chaque paquet d'un import : une ligne insérée, supprimée ou triée à la main décalerait sinon tous les textes.
+ */
+function reperesDep_(g, h, iSeq) { return { h: h, iSeq: iSeq, titres: g.v[h].map(plier_), seqs: g.v.map(function (l) { return norm_(l[iSeq]); }) }; }
+function depBouge_(f, x) {
+  if (f.getLastRow() < x.seqs.length && x.seqs.slice(f.getLastRow()).some(Boolean)) return true;
+  var n = Math.min(x.seqs.length, f.getMaxRows());
+  if (f.getMaxColumns() < x.titres.length) return true;
+  var titres = f.getRange(x.h + 1, 1, 1, x.titres.length).getDisplayValues()[0], seqs = f.getRange(1, x.iSeq + 1, n, 1).getDisplayValues();
+  return titres.some(function (t, i) { return plier_(t) !== x.titres[i]; }) || seqs.some(function (l, i) { return norm_(l[0]) !== x.seqs[i]; });
+}
+/** Les n dernières lignes du JOURNAL, notées pour un paquet qui n'a finalement pas été écrit (le verrou est tenu : personne n'a noté après). */
+function retirerJournal_(n) {
+  var f = tete_(ONGLETS.journal, JOURNAL_COLS).f, d = f.getLastRow();
+  f.getRange(d - n + 1, 1, n, f.getLastColumn()).clearContent();
+  delete MEMO_['t:' + ONGLETS.journal];
 }
 /** Temps laissé à un import ou à son annulation avant de s'arrêter proprement (Google coupe à 6 minutes). */
 var TEMPS_IMPORT_MS = 270000;
@@ -4324,7 +4390,7 @@ function reglerDossiers_(base, corps) {
 function reglages_() {
   var c = consultation_(), f = dossierPhotos_();
   return { projet: !!parametre_('DOSSIER PROJET'), photos: f ? { nom: f.nom, url: f.url } : null,
-    consultation: c ? { url: c.url, perdu: !!c.perdu, ecrit: c.ecrit || '', lecteurs: (c.lecteurs || []).length, refus: c.refus || [], editeurs: c.editeurs || 0, erreur: c.erreur || '',
+    consultation: c ? { url: c.url, perdu: !!c.perdu, ecrit: c.ecrit || '', lecteurs: (c.lecteurs || []).length, refus: c.refus || [], editeurs: c.editeurs || 0, erreur: c.erreur || '', prochain: c.prochain ? new Date(c.prochain).toISOString() : '',
       auto: PropertiesService.getScriptProperties().getProperty('ALERTES_DIFFEREES') === '1' } : null };
 }
 
@@ -4334,7 +4400,7 @@ function reglages_() {
  * Un second Google Sheet, qui ne contient que le dépouillement et ses couleurs : ni adresses, ni propositions, ni historique. Il est créé dans
  * « Mon Drive » du propriétaire, jamais dans le dossier de l'équipe : un fichier hérite des droits de son dossier, et l'équipe pourrait l'y
  * modifier. Il est partagé en lecture avec les personnes de UTILISATEURS, une par une ; le dossier de l'équipe n'en reçoit qu'un raccourci.
- * Propriété du script CONSULTATION : {id, url, source (date du dépouillement recopié), empreinte, ecrit, lecteurs, refus, editeurs, raccourci, perdu, erreur}.
+ * Propriété du script CONSULTATION : {id, url, source (date du dépouillement recopié), empreinte, ecrit, lecteurs, refus, editeurs, raccourci, perdu, erreur, echecs, prochain (date du prochain essai après un échec)}.
  */
 var MISE_EN_FORME = ['Backgrounds', 'FontColors', 'FontWeights', 'FontSizes', 'VerticalAlignments', 'Wraps'];
 function consultation_() { var c = donnees_(PropertiesService.getScriptProperties().getProperty('CONSULTATION')); return c.id ? c : null; }
@@ -4363,23 +4429,29 @@ function consultationPour_() { var c = consultation_(); return c && !c.perdu ? {
  * Remet le tableau de consultation à jour si le dépouillement a changé (toutes les 5 minutes, avec les alertes ; force : tout de suite).
  * Pendant un import, rien n'est recopié : ce sera fait au passage suivant.
  */
+var ESSAI_CONSULTATION_MS = 1800000, ESSAI_CONSULTATION_MAX = 21600000;
 function recopierConsultation_(force) {
-  var c = consultation_(), f;
-  if (!c || (c.perdu && !force)) return;
+  var c = consultation_(), f, maintenant = Date.now();
+  if (!c || (c.perdu && !force) || (!force && c.prochain > maintenant)) return;
   var source = DriveApp.getFileById(SpreadsheetApp.getActiveSpreadsheet().getId()).getLastUpdated().getTime();
   if (!force && source === c.source) return;
   try { f = DriveApp.getFileById(c.id); if (f.isTrashed()) f = null; } catch (e) { f = null; }
-  c.perdu = !f; c.erreur = '';
-  if (!f) { garderConsultation_(c); return; }
+  c.perdu = !f;
+  if (!f) { c.erreur = ''; garderConsultation_(c); return; }
   var v = LockService.getScriptLock();
   if (!v.tryLock(force ? 20000 : 1000)) { if (force) throw erreur_('OCCUPE', 'Une autre écriture est en cours dans le dépouillement. Réessaie dans un instant.'); return; }
-  var x; try { x = lireMisEnForme_(); } finally { v.releaseLock(); }
+  // Version 24 : l'essai suivant est repoussé AVANT de commencer (30 minutes, puis le double à chaque échec, 6 heures au plus). Même arrêtée
+  // net par Google, une copie qui échoue ne recommence donc plus toutes les 5 minutes : elle userait les 90 minutes de déclencheurs par jour,
+  // et les alertes, le récap et les sauvegardes s'arrêteraient avec elle.
+  var x, echecs = (c.echecs || 0) + 1;
   try {
+    garderConsultation_(extend_(c, { echecs: echecs, prochain: maintenant + Math.min(ESSAI_CONSULTATION_MS * Math.pow(2, echecs - 1), ESSAI_CONSULTATION_MAX), erreur: c.erreur || 'Google a arrêté la mise à jour avant la fin.' }));
+    try { x = lireMisEnForme_(); } finally { v.releaseLock(); }
     var empreinte = md5_(JSON.stringify(x)), ss = SpreadsheetApp.openById(c.id);
     if (force || empreinte !== c.empreinte) { ecrireMisEnForme_(ss.getSheets()[0], x); c.empreinte = empreinte; c.ecrit = new Date().toISOString(); }
     partagerConsultation_(c, ss, force);
     c.editeurs = f.getEditors().filter(function (u) { return String(u.getEmail()).toLowerCase() !== proprietaire_(); }).length;
-    c.source = source;
+    c.source = source; c.erreur = ''; delete c.echecs; delete c.prochain;
   } catch (e) { c.erreur = String(e && e.message || e).slice(0, 300); Logger.log('Tableau de consultation : ' + c.erreur); }
   garderConsultation_(c); poserRaccourci_(c);
 }

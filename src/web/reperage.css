@@ -128,8 +128,7 @@
   .rcarte { padding: 14px 16px; border-width: 1px 0; border-radius: 0; }
   .nligne { grid-template-columns: minmax(0, 1fr); }
   .etat { grid-column: 1; grid-row: auto; }
-  .view-title .vtbtns:has([data-act="repNote"]) { flex: 1 1 100%; margin-left: 0; }
-  .view-title .vtbtns:has([data-act="repNote"]) .btn { flex: 1 1 auto; justify-content: center; min-height: 48px; }
+  .view-title .vtbtns:has([data-act="repNote"]) .btn { min-height: 44px; }
   .lien, .tannul { min-height: 44px; }
   .rpdosv .btn, .prep, .rpphotos .btn { min-height: 44px; }
 }

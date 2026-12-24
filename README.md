@@ -4,6 +4,30 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Version 24 (24 décembre 2026, script v24-1) : audit d'ergonomie et cinq défauts du code
+
+Audit de la version 23 : points 1 à 11 validés par Corentin le 24/12/2026 (le 12, titre du tableau sur ordinateur, est refusé). Cinq défauts trouvés à la relecture du code, corrigés dans la même version. La version 23 n'avait pas été publiée : une seule PR et un seul script pour les deux. `src/app/` (v4) ne change pas.
+
+Ergonomie :
+- **Décors, « Par épisode »** : chaque épisode ne compte et ne montre plus que ses propres séquences. Épisodes d'un décor écrits « ép. 1, 2 » au lieu de cases qui ressemblaient à des boutons. Au téléphone, « Filtres » passe à côté du champ : le premier décor remonte d'environ 200 px.
+- **Recherche** : les pages des décors trouvés, avant les séquences.
+- **Questions** : « ＋ Question » dans l'onglet (la séquence tapée est vérifiée, son décor affiché). « Répondre » sur les questions écrites dans une colonne QUESTIONS du dépouillement : la réponse est une ligne de l'onglet QUESTIONS, dont la nouvelle colonne COLONNE nomme la colonne d'origine. La case du dépouillement ne change jamais. Une réponse par case ; si le texte de la case change, la réponse reste affichée comme une question à part. Un contributeur propose, un administrateur valide.
+- **Page séquence, téléphone** : le numéro et le décor restent visibles sous les onglets ; appuyer sur un texte ouvre « Modifier » sur ce champ (le crayon reste).
+- **Couleur d'un numéro** : partout INT/EXT et JOUR/NUIT, avec une légende (avant, la couleur de la case DECOR dans Tournage, la FDS et le bandeau).
+- **Prénoms** (colonne NOM d'UTILISATEURS) dans les demandes et l'Historique ; l'adresse seulement s'il n'y a pas de prénom.
+- **Téléphone** : « retour » ferme le menu Drive et reste sur la page ; versions du scénario et du PDT en haut de Projet.
+
+Défauts corrigés :
+1. **App fermée avant la réponse de Google** : chaque texte envoyé (cases, questions, réponses, fiche décor, remarque, séquence ajoutée) est gardé sur l'appareil avec sa clé (`envoi`, localStorage `envoi:`) et repart à l'ouverture suivante, pour le même compte. La clé empêche d'écrire deux fois. Au-delà de 5 h 30 (le script oublie les clés au bout de 6 h) rien ne part tout seul : le texte est remontré. Un texte pas encore confirmé n'entre plus dans la copie de l'appareil (`garderCopie`).
+2. **Envoi refusé pendant une autre saisie** : la fenêtre ouverte n'est plus remplacée ; un message le dit et le texte refusé se rouvre ensuite (`mettreEnAttente`, `ouvrirAttente`).
+3. **Page rechargée pendant une saisie** (Modifier, question, réponse, crayon) : le texte est gardé à chaque frappe (`saisies:`) et la fenêtre revient. Les deux gardes s'effacent à la déconnexion.
+4. **Sheet modifié à la main pendant un import** : titres et numéros de séquence relus avant chaque paquet (`depBouge_`). Si une ligne ou une colonne a bougé, l'import s'arrête, le dit, et se reprend. Il reste une fraction de seconde entre la relecture et l'écriture : l'écran demande donc de ne pas toucher au Sheet pendant l'import.
+5. **Tableau de consultation en échec** : nouvel essai après 30 min, puis 1 h, 2 h… (6 h au plus), noté avant de commencer, au lieu de toutes les 5 minutes. « Mettre à jour » essaie tout de suite.
+
+- **App et script se publient dans n'importe quel ordre** : app v24 avec script v20-1, app v22 avec script v24-1. Avec l'ancien script, « Répondre » sur les questions du tableau et les prénoms n'apparaissent pas, et Projet › À vérifier le dit.
+- Tests ajoutés : `tests/test_version24.js`, scénarios `envoi_repris`, `fenetre_occupee`, `saisie_rechargee`, `audit_telephone`, `reponse_colonne` de `tests/test_banc.py`. `BANC_SCRIPT=chemin/Code.gs` lance le banc avec un autre script ; `test_banc.py nom…` ne lance que ces essais, `1/2` une moitié.
+- Pas testé : Safari, vrai iPhone, vraies données, Google en ligne.
+
 ## Version 23 (24 décembre 2026, script v23-1) : notes de repérage, dossiers de l'équipe, tableau de consultation
 
 Demandé par Corentin le 24/12/2026 (points 32, 33 et 35 de sa liste, maquette validée le même jour). `src/app/` (v4) ne change pas. Rien n'est deviné : l'app ne découpe pas une note, ne propose ni passage, ni colonne.
