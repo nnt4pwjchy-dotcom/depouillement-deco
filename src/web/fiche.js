@@ -80,12 +80,12 @@ function viewDecor() {
   const dans = decorOrder(), ord = dans.some(x => x.dk === d.dk) ? dans : decorStats().filter(x => x.name !== '(sans décor)'), i = ord.findIndex(x => x.dk === d.dk);
   const voisin = (x, sens) => (x ? `<a class="btn small" href="#${decorHash(x)}" title="Décor ${sens < 0 ? 'précédent' : 'suivant'} dans la liste">${sens < 0 ? '‹ ' : ''}${esc(x.name)}${x.ville && x.ville !== d.ville ? ' · ' + esc(x.ville) : ''}${sens > 0 ? ' ›' : ''}</a>` : '');
   // bandeau : seulement ce qui est écrit dans le dépouillement
-  const uniques = f => [...new Set(d.seqs.map(f).filter(Boolean))], ie = {}, sous = d.subList.filter(x => x.key), nEcart = d.seqs.filter(s => s.ecart && s.ecart.length).length;
+  const uniques = f => [...new Set(d.seqs.map(f).filter(Boolean))], ie = {}, sous = d.subList.filter(x => x.key), nEcart = d.seqs.filter(s => s.ecart && s.ecart.length).length, nDecales = d.seqs.filter(s => s.decale).length;
   d.seqs.forEach(s => { const v = (s.ie || '').trim(); if (v) { const k = v + (s.ieSrc === 'scen' ? ' (scénario)' : ''); ie[k] = (ie[k] || 0) + 1; } });
   const seulement = S.ep !== '' && S.all.filter(s => s.dk === d.dk).length > d.seqs.length ? ' SEULEMENT' : '';
   const infos = [d.ville ? `<b>${esc(d.ville)}</b>` : '', ...uniques(s => (s.region || '').trim()).map(esc), multiEp() ? uniques(s => s.ep).sort((a, b) => a - b).map(e => esc(epName(e).toUpperCase())).join(' ') + seulement : '',
     pluriel(d.seqs.length, 'séquence'), sous.length ? pluriel(sous.length, 'sous-décor') : '', Object.entries(ie).map(([k, n]) => esc(k) + ' ' + n).join(' · '),
-    nEcart ? `<span class="ecart">⚠ ${pluriel(nEcart, 'écart')} avec le scénario</span>` : ''].filter(Boolean);
+    nEcart ? `<span class="ecart">⚠ ${pluriel(nEcart, 'écart')} avec le scénario</span>` : '', nDecales ? `<span class="ecart">⚠ ${pluriel(nDecales, 'numéro')} à vérifier</span>` : ''].filter(Boolean);
   const F = window.__web.fichesDe(d), pdf = F ? F.liste.map(f => `<button class="btn small" type="button" data-act="webFicheInt" data-id="${esc(f.id)}">${F.liste.length > 1 ? esc(f.nom) : 'Fiche d’intervention (PDF)'}</button>`).join('') : '';
   // le sous-décor choisi vaut pour toute la page : boutons à l'ordinateur, menu au téléphone
   const choix = d.subList.length > 1 ? [['', 'Tout le décor', d.seqs]].concat(d.subList.map(x => [x.key || '_none', x.key ? x.name : 'Sans sous-décor', x.seqs])) : [];

@@ -125,11 +125,14 @@ function seqsPdt(l, U) {
   const u = U[P.normId(l.numero)], s = seqNumero(l.numero) || (u && !u.doute ? u.s : null);
   return s ? [s] : [];
 }
+// reliée à la main à une séquence qui n'a pas son numéro : ce lien est sûr, même quand les numéros sont décalés (decales.js)
+const lieeMain = l => !!l.seq && l.seq !== '-' && ![P.normId(l.numero), sansCent(l.numero)].includes(P.normId(l.seq));
 /**
  * Jours et dates, d'après les lignes d'un PDT (null : aucun PDT) et les FDS lues.
- * infos[id de séquence] = { dates: [{iso, jour, src, ville, ecrit, J}], villes, absentes, remplacees, colonne }
+ * infos[id de séquence] = { dates: [{iso, jour, src, ville, ecrits, J, sur}], villes, absentes, remplacees, colonne }
+ *   sur : la date vient de la ligne de la séquence ou d'un lien fait à la main, pas seulement de son numéro ;
  *   absentes : jours du PDT dont la FDS ne la cite pas ; remplacees : jours du PDT déplacés par une FDS ; colonne : DATE TOURNAGE qui dit autre chose.
- * jours = [{ iso, jour, src, fds: [jours de FDS], items: [{s, ecrit, approx, decor, ville}] }], dans l'ordre ; perdus = lignes sans date ni séquence
+ * jours = [{ iso, jour, src, fds: [jours de FDS], items: [{s, ecrit, approx, decor, ville, sur}] }], dans l'ordre ; perdus = lignes sans date ni séquence
  */
 function calculer(lignes) {
   const infos = {}, jours = {}, perdus = [];
@@ -157,7 +160,7 @@ function calculer(lignes) {
   for (const x of plan) {
     if (!x.iso) { if (!x.seqs.length) perdus.push(x.l); continue; }
     if (avecFds.includes(x.iso)) continue;
-    const ligne = { ecrit: x.l.numero, approx: false, decor: x.l.decor || '', ville: x.l.ville || '' }, seqs = x.seqs.filter(s => !infos[s.id].remplacees.includes(x.iso));
+    const ligne = { ecrit: x.l.numero, approx: false, decor: x.l.decor || '', ville: x.l.ville || '', sur: lieeMain(x.l) }, seqs = x.seqs.filter(s => !infos[s.id].remplacees.includes(x.iso));
     if (x.seqs.length && !seqs.length) continue;
     const J = jour(x.iso, 'pdt'); J.jour = J.jour || x.l.jour || '';
     (seqs.length ? seqs : [null]).forEach(s => J.items.push(Object.assign({ s }, ligne)));
@@ -169,15 +172,15 @@ function calculer(lignes) {
   }
   const datees = new Set(); Object.values(jours).forEach(J => J.items.forEach(x => { if (x.s) datees.add(x.s.id); }));
   // colonne DATE TOURNAGE : seulement pour ce que rien d'autre ne date, et pas sur un jour déjà donné par une autre source
-  for (const s of S.all) if (!datees.has(s.id) && tourDate(s.tourKey) && (!jours[s.tourKey] || jours[s.tourKey].src === 'dep')) jour(s.tourKey, 'dep').items.push({ s, ecrit: s.label, approx: false, decor: '', ville: '' });
+  for (const s of S.all) if (!datees.has(s.id) && tourDate(s.tourKey) && (!jours[s.tourKey] || jours[s.tourKey].src === 'dep')) jour(s.tourKey, 'dep').items.push({ s, ecrit: s.label, approx: false, decor: '', ville: '', sur: true });
   const liste = Object.values(jours).sort((a, b) => a.iso.localeCompare(b.iso));
   for (const J of liste) for (const x of J.items) {
     if (!x.s) continue;
     const i = info(x.s), duJour = i.lignes.filter(y => y.iso === J.iso).map(y => y.l.ville).filter(Boolean);
     if (J.src !== 'pdt') x.ville = sansDoublon(duJour.length ? duJour : i.villes).join(' / ');
     const deja = i.dates.find(d => d.iso === J.iso);
-    if (!deja) i.dates.push({ iso: J.iso, jour: J.jour, src: J.src, ville: x.ville, ecrits: [x.ecrit], J });
-    else { if (!deja.ecrits.includes(x.ecrit)) deja.ecrits.push(x.ecrit); if (x.ville && !deja.ville.split(' / ').includes(x.ville)) deja.ville += (deja.ville ? ' / ' : '') + x.ville; }
+    if (!deja) i.dates.push({ iso: J.iso, jour: J.jour, src: J.src, ville: x.ville, ecrits: [x.ecrit], J, sur: !!x.sur });
+    else { deja.sur = deja.sur || !!x.sur; if (!deja.ecrits.includes(x.ecrit)) deja.ecrits.push(x.ecrit); if (x.ville && !deja.ville.split(' / ').includes(x.ville)) deja.ville += (deja.ville ? ' / ' : '') + x.ville; }
   }
   for (const s of S.all) {
     const k = String(s.tourKey || ''), i = infos[s.id];
@@ -197,7 +200,7 @@ const infoTour = s => tournage().infos[s.id] || SANS_INFO;
 // date courte d'une séquence (listes, recherche) : la première à venir, sinon la dernière ; le texte de la colonne si ce n'est pas une date
 function tourCourt(s) {
   const D = infoTour(s).dates, auj = todayISO(), d = D.find(x => x.iso >= auj) || D[D.length - 1];
-  return d ? jourCourt(d.iso) + (D.length > 1 ? ' +' + (D.length - 1) : '') : s.tour ? tourLabel(s) : '';
+  return d ? jourCourt(d.iso) + (D.length > 1 ? ' +' + (D.length - 1) : '') + (douteuse(s, d) ? ' (à vérifier)' : '') : s.tour ? tourLabel(s) : '';
 }
 // dates d'une séquence pour les filtres : jours, ou texte de la colonne s'il ne se lit pas comme une date
 const tourCles = s => { const D = infoTour(s).dates; return D.length ? D.map(d => d.iso) : s.tour ? ['~' + P.fold(s.tour)] : []; };
@@ -216,7 +219,7 @@ function tournageSeqHTML(s) {
   const T = tournage(), i = infoTour(s), P0 = pdtEnPlace(), nom = P0 ? 'Le PDT ' + WEB.nomV(P0.version) : 'Le PDT';
   const jours = i.dates.map(d => {
     const quand = esc(jourCourt(d.iso)) + (d.jour ? ' · ' + esc(d.jour) : ''), h = adresseJour(d.J), autre = d.ecrits.filter(e => P.normId(e) !== s.id);
-    return `<li><span class="tourb ${d.src}">${d.ville ? `<b>${esc(d.ville)}</b><span class="sep"> · </span>` : ''}<span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand} ${badge(d.src)}</span></span>${autre.length ? ` <span class="hint">écrit ${autre.map(e => '« ' + esc(e) + ' »').join(', ')}</span>` : ''}</li>`;
+    return `<li><span class="tourb ${d.src}">${d.ville ? `<b>${esc(d.ville)}</b><span class="sep"> · </span>` : ''}<span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand} ${badge(d.src)}</span></span>${douteuse(s, d) ? ' ' + A_VERIFIER : ''}${autre.length ? ` <span class="hint">écrit ${autre.map(e => '« ' + esc(e) + ' »').join(', ')}</span>` : ''}</li>`;
   });
   if (!jours.length && s.tour) jours.push(`<li><span class="tourb dep">${esc(tourLabel(s))} ${badge('dep')}</span></li>`);
   if (!jours.length && T.pdt) jours.push('<li><span class="sansd">Sans date</span></li>');
@@ -231,9 +234,10 @@ function tournageDecor(seqs) {
   const jours = T.jours.map(J => ({ J, l: J.items.filter(x => x.s && ids.has(x.s.id)) })).filter(x => x.l.length);
   const sans = T.pdt ? seqs.filter(s => !infoTour(s).dates.length && !s.tour) : [];
   if (!jours.length && !sans.length) return null;
-  return { jours: jours.map(({ J }) => jourCourt(J.iso)), html: `<ul class="tdjours">${jours.map(({ J, l }) => {
+  const incertain = l => l.every(x => douteuse(x.s, x));
+  return { jours: jours.map(({ J, l }) => jourCourt(J.iso) + (incertain(l) ? ' (à vérifier)' : '')), html: `<ul class="tdjours">${jours.map(({ J, l }) => {
     const villes = sansDoublon(l.map(x => x.ville).filter(Boolean)), quand = `${esc(jourCourt(J.iso))}${J.jour ? ' · ' + esc(J.jour) : ''}`, h = adresseJour(J);
-    return `<li><span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand}</span> ${badge(J.src)} ${villes.length ? `<b>${esc(villes.join(' / '))}</b>` : ''}<span class="pils">${l.map(pilule).join('')}</span></li>`;
+    return `<li><span class="nw">${h ? `<a href="#${h}">${quand}</a>` : quand}</span> ${badge(J.src)} ${incertain(l) ? A_VERIFIER + ' ' : ''}${villes.length ? `<b>${esc(villes.join(' / '))}</b>` : ''}<span class="pils">${l.map(pilule).join('')}</span></li>`;
   }).join('')}${sans.length ? `<li><span class="sansd">Sans date</span><span class="pils">${sans.map(s => pilule({ s, ecrit: s.label })).join('')}</span></li>` : ''}</ul>` };
 }
 
@@ -242,16 +246,16 @@ function tournageDecor(seqs) {
 function pilule(x) {
   if (!x.s) return `<span class="pil unk" title="Pas dans le dépouillement">${esc(x.ecrit)}<span class="sr"> (pas dans le dépouillement)</span></span>`;
   const c = x.s.colors && roles().decor ? x.s.colors[roles().decor] : null;
-  return `<a class="pil" href="#${x.s.hash}"${cellStyle(c)}><span class="sr">Séquence </span>${esc(x.approx ? x.ecrit + ' ≈' + x.s.label : x.s.label)}</a>`;
+  return `<a class="pil" href="#${x.s.hash}"${cellStyle(c)}><span class="sr">Séquence </span>${esc(x.approx ? x.ecrit + ' ≈' + x.s.label : x.s.label)}${doute(x.s, x)}</a>`;
 }
 const lienDecor = s => (s.decor ? `<a class="tdec" href="#${decorHash({ name: s.decor, ville: s.ville })}">${esc(s.decor)}</a>` : '<span class="tdec vide">Décor non renseigné</span>');
 const villeHTML = (ville, pdt) => (ville ? `<b>${esc(ville)}</b>` : pdt ? '<span class="vide">Ville absente du PDT</span>' : '');
-// lignes d'un jour : une par décor et par ville, dans l'ordre du plan
+// lignes d'un jour : une par décor et par ville, dans l'ordre du plan ; à part (doute), les séquences dont la date est à vérifier, avec le décor du PDT
 function decorsDuJour(items) {
   const m = new Map();
   for (const x of items) {
-    const s = x.s, k = (s ? s.dk || '-' : '?' + normKey(x.decor)) + ' | ' + normKey(x.ville);
-    let g = m.get(k); if (!g) m.set(k, g = { s, decor: x.decor, ville: x.ville, sous: [], items: [] });
+    const s = x.s, d = !!s && douteuse(s, x), k = (s ? s.dk || '-' : '?' + normKey(x.decor)) + ' | ' + normKey(x.ville) + (d ? ' | ?' + normKey(x.decor) : '');
+    let g = m.get(k); if (!g) m.set(k, g = { s, decor: x.decor, ville: x.ville, sous: [], items: [], doute: d });
     if (s && s.sous && s.sk !== normKey(s.decor) && !g.sous.some(t => normKey(t) === s.sk)) g.sous.push(s.sous);
     g.items.push(x);
   }
@@ -265,7 +269,7 @@ const boutonPdt = (classe, texte) => (WEB.peut('deposerFds') ? `<button class="b
 const champPdt = () => (WEB.peut('deposerFds') ? '<input type="file" id="pdtFile" accept="application/pdf,.pdf" hidden aria-label="PDF du plan de travail">' : '');
 function teteTournage(v, sans) {
   return `<h1 class="sr">Tournage</h1><div class="tbar">${vuesTournage(v)}${sans ? `<a class="tsans" href="#sans-date" data-act="sansDate">${pluriel(sans, 'séquence')} sans date</a>` : ''}<span class="tbtns">${boutonPdt()}</span></div>${champPdt()}
-    ${annoncePdt()}${S.ep !== '' ? `<p class="hint tep">${esc(epName(+S.ep).replace('Ép.', 'Épisode'))} seulement. <a href="#${v}" data-act="ep" data-val="">Voir tous les épisodes</a></p>` : ''}`;
+    ${annoncePdt()}${annonceDecales()}${S.ep !== '' ? `<p class="hint tep">${esc(epName(+S.ep).replace('Ép.', 'Épisode'))} seulement. <a href="#${v}" data-act="ep" data-val="">Voir tous les épisodes</a></p>` : ''}`;
 }
 // ce que l'administrateur doit savoir : un nouveau PDT attend, des numéros ne sont pas reliés ; pour tous : les FDS n'ont pas pu être relues
 function annoncePdt() {
@@ -293,7 +297,7 @@ function tableauJours(T, jours) {
     const h = adresseJour(J), quand = esc(jourCourt(J.iso)), autres = J.fds.slice(1);
     const jourHTML = `<span class="jd">${h ? `<a href="#${h}">${quand}</a>` : quand}</span><span class="jb">${J.jour ? `<b>${esc(J.jour)}</b>` : ''}${J.src === 'fds' && J.fds.length > 1 ? J.fds.map(d => badge('fds', 'fds-' + d.key)).join('') : badge(J.src)}${J.iso === auj ? '<span class="chip ink">Aujourd’hui</span>' : ''}</span>${autres.length ? `<span class="hint">${pluriel(J.fds.length, 'FDS', 'FDS')} pour ce jour</span>` : ''}`;
     return `<tbody role="rowgroup"${J.iso === auj ? ' class="auj"' : ''}>${G.map((g, i) => `<tr role="row">${i ? '' : `<th scope="rowgroup" role="rowheader" rowspan="${G.length}">${jourHTML}</th>`}
-      <td role="cell" class="cd">${g.s ? lienDecor(g.s) : `<span class="tdec vide">${esc(g.decor || 'Pas dans le dépouillement')}</span>`}${g.sous.length ? ` <span class="tsous">↳ ${g.sous.map(esc).join(', ')}</span>` : ''}</td>
+      <td role="cell" class="cd">${g.s ? lienDecor(g.s) : `<span class="tdec vide">${esc(g.decor || 'Pas dans le dépouillement')}</span>`}${g.sous.length ? ` <span class="tsous">↳ ${g.sous.map(esc).join(', ')}</span>` : ''}${g.doute ? A_VERIFIER + (g.decor ? `<span class="hint">${esc(g.decor)} dans le PDT</span>` : '') : ''}</td>
       <td role="cell" class="cl">${g.s && g.s.ville ? `<span class="smonly">Lieu : </span>${esc(g.s.ville)}` : ''}</td>${avecVille ? `<td role="cell" class="cv">${villeHTML(g.ville, true)}</td>` : ''}
       <td role="cell" class="cs"><span class="pils">${g.items.map(pilule).join('')}</span></td></tr>`).join('')}</tbody>`;
   }).join('')}</table></div>`;
@@ -323,7 +327,7 @@ function viewTournage() {
   const jours = T.jours.filter(J => J.items.some(duFiltre)), avant = jours.filter(J => J.iso < auj), suite = jours.filter(J => J.iso >= auj);
   const passes = avant.length ? `<details class="tpasses"${suite.length ? '' : ' open'}><summary>${pluriel(avant.length, 'jour')} déjà tourné${avant.length > 1 ? 's' : ''}</summary><ul>${avant.map(J => {
     const h = adresseJour(J), quand = (J.jour ? esc(J.jour) + ', ' : '') + esc(jourCourt(J.iso)), G = decorsDuJour(J.items.filter(duFiltre));
-    return `<li>${h ? `<a href="#${h}">${quand}</a>` : quand} : ${sansDoublon(G.map(g => (g.s ? lienDecor(g.s) : esc(g.decor || g.items[0].ecrit)))).join(', ')}</li>`;
+    return `<li>${h ? `<a href="#${h}">${quand}</a>` : quand} : ${sansDoublon(G.map(g => (g.s ? lienDecor(g.s) : esc(g.decor || g.items[0].ecrit)) + (g.doute ? ' (à vérifier)' : ''))).join(', ')}</li>`;
   }).join('')}</ul></details>` : '';
   const rien = !jours.length && T.pdt && S.ep !== '' ? '<div class="empty"><h2>Aucun jour pour cet épisode</h2><p>Le PDT et les FDS ne citent aucune de ses séquences.</p></div>' : '';
   return teteTournage('tournage', sans.length) + (T.pdt || jours.length ? '' : attenteFds()) + aucunPdt(T) + passes + (suite.length ? tableauJours(T, suite) : '') + rien + sansDatesHTML(T, sans);
@@ -332,13 +336,13 @@ function viewTournageDecor() {
   const T = tournage(), auj = todayISO(), sans = sansDates(T);
   const D = decorStats().filter(d => d.name !== '(sans décor)').map(d => {
     const dates = {}; let nu = 0;
-    d.seqs.forEach(s => { const i = infoTour(s); if (!i.dates.length && !s.tour) nu++; i.dates.forEach(x => { (dates[x.iso] = dates[x.iso] || { src: x.src, J: x.J }); }); });
+    d.seqs.forEach(s => { const i = infoTour(s); if (!i.dates.length && !s.tour) nu++; i.dates.forEach(x => { const d = dates[x.iso] = dates[x.iso] || { src: x.src, J: x.J, doute: true }; d.doute = d.doute && douteuse(s, x); }); });
     const isos = Object.keys(dates).sort(), villes = sansDoublon([].concat(...d.seqs.map(s => infoTour(s).villes)));
     return { d, dates, isos, nu: T.pdt ? nu : 0, villes };
   }).filter(x => x.isos.length || x.nu);
   const cle = x => (x.isos.find(i => i >= auj) ? x.isos[0] : '9999');
   const passes = D.filter(x => x.isos.length && !x.nu && x.isos.every(i => i < auj)), suite = D.filter(x => !passes.includes(x)).sort((a, b) => cle(a).localeCompare(cle(b)) || a.d.name.localeCompare(b.d.name, 'fr'));
-  const quand = (x, iso) => { const h = adresseJour(x.dates[iso].J), t = esc(jourCourt(iso)); return `<span class="nw">${h ? `<a href="#${h}">${t}</a>` : t} ${badge(x.dates[iso].src)}</span>`; };
+  const quand = (x, iso) => { const h = adresseJour(x.dates[iso].J), t = esc(jourCourt(iso)); return `<span class="nw">${h ? `<a href="#${h}">${t}</a>` : t} ${badge(x.dates[iso].src)}${x.dates[iso].doute ? ' ' + A_VERIFIER : ''}</span>`; };
   const premierSans = suite.find(x => x.nu);
   const lignes = suite.map(x => {
     const c = roles().decor ? (x.d.seqs.find(s => s.colors && s.colors[roles().decor]) || { colors: {} }).colors[roles().decor] : null, manque = x.nu ? `<span class="sansd">${x.isos.length ? pluriel(x.nu, 'séquence') + ' sans date' : 'Sans date'}</span>` : '';
@@ -351,13 +355,13 @@ function viewTournageDecor() {
   const tete = ['Décor', 'Lieu'].concat(T.pdt ? 'Ville de tournage' : [], 'Premier jour', 'Autres jours', 'Séquences');
   return teteTournage('tournage-decor', sans.length) + (T.pdt || D.length ? '' : attenteFds()) + aucunPdt(T)
     + (suite.length ? `<div class="tablewrap tjw"><table class="tj td" role="table" aria-label="Décors à tourner"><thead role="rowgroup"><tr role="row">${tete.map(t => `<th scope="col" role="columnheader">${t}</th>`).join('')}</tr></thead><tbody role="rowgroup">${lignes}</tbody></table></div>` : '')
-    + (passes.length ? `<details class="tpasses"${suite.length ? '' : ' open'}><summary>${pluriel(passes.length, 'décor')} déjà tourné${passes.length > 1 ? 's' : ''}</summary><ul>${passes.map(x => `<li><a href="#${decorHash(x.d)}">${esc(x.d.name)}</a> : ${x.isos.map(i => esc(jourCourt(i))).join(', ')}</li>`).join('')}</ul></details>` : '');
+    + (passes.length ? `<details class="tpasses"${suite.length ? '' : ' open'}><summary>${pluriel(passes.length, 'décor')} déjà tourné${passes.length > 1 ? 's' : ''}</summary><ul>${passes.map(x => `<li><a href="#${decorHash(x.d)}">${esc(x.d.name)}</a> : ${x.isos.map(i => esc(jourCourt(i)) + (x.dates[i].doute ? ' (à vérifier)' : '')).join(', ')}</li>`).join('')}</ul></details>` : '');
 }
 
 // ---------- onglet Tournage : vue « FDS » ----------
 function viewFDS() {
   const F = S.fds || {}, today = todayISO();
-  let h = `<h1 class="sr">Feuilles de service</h1><div class="tbar">${vuesTournage('fds')}<span class="tbtns"><button class="btn" type="button" data-act="fdsReload"${F.relit ? ' disabled' : ''}>${F.relit ? 'Lecture…' : 'Actualiser'}</button>${WEB.fdsBtns()}</span></div>${WEB.fdsInfo()}${annoncePdt()}`;
+  let h = `<h1 class="sr">Feuilles de service</h1><div class="tbar">${vuesTournage('fds')}<span class="tbtns"><button class="btn" type="button" data-act="fdsReload"${F.relit ? ' disabled' : ''}>${F.relit ? 'Lecture…' : 'Actualiser'}</button>${WEB.fdsBtns()}</span></div>${WEB.fdsInfo()}${annoncePdt()}${annonceDecales()}`;
   if (!F.days) return h + attenteFds();
   if (!F.days.length) return h + '<div class="empty"><h2>Aucune FDS</h2><p>Dépose les feuilles de service (PDF) dans le dossier FDS du Drive : elles apparaissent ici toutes seules.</p></div>';
   const groupe = (titre, l) => (l.length ? `<h2 class="label tgr">${titre}</h2><div class="days">${l.map(d => dayCard(d, today)).join('')}</div>` : '');
@@ -370,9 +374,10 @@ function viewFDS() {
 }
 // ce que la FDS écrit à la place d'un numéro, et ce que l'app en a lu
 function fdsAVerifier(day) {
-  const V = (day.kind === 'fds' && day.fds.aVerifier) || [], inconnus = itemsDu(day).filter(it => !it.s).map(it => it.tok);
-  const l = V.map(v => (v.lu ? `« ${esc(v.ecrit)} » est lu comme la séquence ${esc(v.lu)}.` : `« ${esc(v.ecrit)} » n’est pas lu comme un numéro.`)).concat(inconnus.length ? [`Pas dans le dépouillement : ${inconnus.map(esc).join(', ')}.`] : []);
-  return l.length ? `<div class="ecartbox"><b>À vérifier dans cette FDS</b>${l.map(t => `<span>${t}</span>`).join('')}</div>` : '';
+  const V = (day.kind === 'fds' && day.fds.aVerifier) || [], L = itemsDu(day), inconnus = L.filter(it => !it.s).map(it => it.tok), decales = L.filter(it => it.s && it.s.decale);
+  const l = V.map(v => (v.lu ? `« ${esc(v.ecrit)} » est lu comme la séquence ${esc(v.lu)}.` : `« ${esc(v.ecrit)} » n’est pas lu comme un numéro.`)).concat(inconnus.length ? [`Pas dans le dépouillement : ${inconnus.map(esc).join(', ')}.`] : [],
+    decales.length ? [`Numéro${decales.length > 1 ? 's' : ''} à vérifier : ${decales.map(it => esc(it.tok)).join(', ')}. Sous ${decales.length > 1 ? 'ces numéros' : 'ce numéro'}, ${nomRefs(decales.map(it => it.s.decale))} n’a pas la même séquence que le dépouillement : les besoins déco affichés ici sont peut-être ceux d’une autre.`] : []);
+  return l.length ? `<div class="ecartbox"><b>À vérifier dans cette FDS</b>${l.map(t => `<span>${t}</span>`).join('')}${decales.length ? lienNumeros(' small') : ''}</div>` : '';
 }
 
 // ---------- PDT : dépôt, lecture, relecture par un administrateur ----------
@@ -475,9 +480,15 @@ function quiBouge() {
   PLAN.bouge = { cle, T, l: l.sort((x, y) => x.iso.localeCompare(y.iso)) };
   return PLAN.bouge.l;
 }
-// ce que le lecteur n'a pas pu tenir pour sûr
+// ce que le lecteur n'a pas pu tenir pour sûr, et les séquences au numéro décalé : [titre, détail, suite]
 function alertesPdt() {
   const D = iso => esc(jourCourt(iso)), quand = a => (a.date ? D(a.date) : esc(a.jour)), out = [];
+  const dec = PLAN.lu ? decalesDuPdt(lignesPdt()) : [], n = dec.length;
+  if (n) {
+    const L = dec.map(({ s, decor }) => `${esc(s.label)} : ${esc(decor)} dans ce PDT, ${esc(nomDecor(s))} dans le dépouillement`), dates = `${n > 1 ? 'Leurs dates seront marquées' : 'Sa date sera marquée'} « à vérifier ».`;
+    out.push([`${pluriel(n, 'séquence')} ${n > 1 ? 'n’ont' : 'n’a'} pas le même décor dans ce PDT et dans le dépouillement`, (n > 4 ? '' : L.join('<br>') + '<br>') + dates,
+      lienNumeros() + (n > 4 ? `<details class="avscenes"><summary>Voir les ${n} séquences</summary><p class="pfich">${L.join('<br>')}</p></details>` : '')]);
+  }
   for (const a of (PLAN.lu && PLAN.lu.alertes) || []) {
     if (a.type === 'pages') out.push([`${quand(a)} : ${a.moins ? 'il manque peut-être une séquence' : 'les pages ne tombent pas juste'}`, `${esc(a.annonce)} pages annoncées, ${esc(a.lu)} lues.`]);
     else if (a.type === 'saut') out.push([a.de === a.a ? `Le jour ${a.de} manque dans ce PDF` : `Les jours ${a.de} à ${a.a} manquent dans ce PDF`, 'Leurs séquences sont sans date si aucune FDS ne les donne.']);
@@ -542,7 +553,7 @@ function relecturePdt(p, cote) {
   let h = `<p class="pretour"><a href="#tournage">‹ Tournage</a></p>${champPdt()}<div class="view-title"><h1>PDT${TEXTE_VERSION(neuf ? PLAN.version : p.version)}</h1><span class="vtbtns">${boutons}</span></div>
     <p class="pfich">${neuf ? `${esc(PLAN.nom)}${recu && !isNaN(recu) ? `, reçu le ${recu.toLocaleDateString('fr-FR', { day: 'numeric', month: 'short' })} à ${recu.toLocaleTimeString('fr-FR', { hour: 'numeric', minute: '2-digit' })}` : ''}. Rien ne change tant qu’il n’est pas appliqué.` : `En place : ${esc(p.fichier)}.`}</p>
     ${PLAN.err ? `<p class="log err" role="alert">${esc(PLAN.err)}</p>` : ''}`;
-  if (manqueVersion || R.ouverts.length || A.length) h += `<h2 class="ph${points ? ' av' : ''}">À vérifier${points ? ' · ' + pluriel(points, 'point') : ''}</h2><ul class="panel pvers">${manqueVersion ? `<li class="pver"><div><b>La version n’est pas dans le nom du fichier</b><span>Elle s’affiche en haut de l’app.</span></div>${formVersion('Valider')}</li>` : ''}${R.ouverts.join('')}${A.map(([t, d]) => `<li class="pver"><div><b>${t}</b><span>${d}</span></div>${lienPdf(f)}</li>`).join('')}</ul>`;
+  if (manqueVersion || R.ouverts.length || A.length) h += `<h2 class="ph${points ? ' av' : ''}">À vérifier${points ? ' · ' + pluriel(points, 'point') : ''}</h2><ul class="panel pvers">${manqueVersion ? `<li class="pver"><div><b>La version n’est pas dans le nom du fichier</b><span>Elle s’affiche en haut de l’app.</span></div>${formVersion('Valider')}</li>` : ''}${R.ouverts.join('')}${A.map(([t, d, suite]) => `<li class="pver"><div><b>${t}</b><span>${d}</span></div>${suite == null ? lienPdf(f) : suite}</li>`).join('')}</ul>`;
   else if (!neuf) h += '<div class="empty"><h2>Tout est relié</h2><p>Chaque numéro de ce PDT est relié au dépouillement, ou laissé de côté.</p></div>';
   if (R.un.length) h += `<details class="tpasses"><summary>${R.unTitre}</summary><ul class="pvers">${R.un.join('')}</ul></details>`;
   if (R.faits.length) h += `<details class="tpasses"><summary>${pluriel(R.faits.length, 'numéro')} relié${R.faits.length > 1 ? 's' : ''} comme dans le PDT${TEXTE_VERSION(p && p.version)}</summary><ul class="pvers">${R.faits.join('')}</ul></details>`;

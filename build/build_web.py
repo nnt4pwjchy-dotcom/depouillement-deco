@@ -128,7 +128,7 @@ rep_bloc('    <nav class="tabs" id="tabs" aria-label="Vues">', '  </div>\n</head
 # accueil = Dépouillement ; anciennes adresses : #ecrans = tableau filtré, #plus = Projet ; Recherche n'a plus d'onglet (barre du haut)
 rep("  const h = (location.hash || '#recherche').slice(1);", "  let h = (location.hash || '#sequences').slice(1);\n  if (h === 'ecrans') { S.ecrOn = true; h = 'sequences'; }\n  if (h === 'plus') h = 'projet';")
 rep("  const active = S.view === 'seq' ? (S.q ? 'recherche' : 'sequences') : S.view === 'fdsday' ? 'fds' : S.view === 'decor' ? 'decors' : S.view;",
-    "  const active = S.view === 'seq' || S.view === 'excel' ? 'sequences' : S.view === 'fdsday' ? 'fds' : S.view === 'decor' ? 'decors' : ['personnes', 'chiffres', 'journal'].includes(S.view) ? 'projet' : S.view;")
+    "  const active = S.view === 'seq' || S.view === 'excel' ? 'sequences' : S.view === 'fdsday' ? 'fds' : S.view === 'decor' ? 'decors' : ['personnes', 'chiffres', 'journal', 'numeros'].includes(S.view) ? 'projet' : S.view;")
 rep_bloc("  // sur téléphone, Questions, Projet et FDS sont rangés sous « Plus »", "  document.querySelectorAll('#tabs a')", "")
 rep("if (a.dataset.v === active || (a.dataset.v === 'plus' && inPlus))", "if (a.dataset.v === active)")
 # revenir aux résultats : un clic dans la barre de recherche encore remplie
@@ -184,7 +184,7 @@ rep_bloc("// ---------- Plus (téléphone) :", '// ---------- import (propriéta
 rep("  else if (S.view === 'plus') m.innerHTML = viewPlus();\n", "")
 
 # ---------- version 18 : onglet Tournage, versions en haut, lisibilité et accessibilité ----------
-# Les fonctions entières qui changent sont dans src/web/ecrans.js et src/web/tournage.js, placés dans le script de l'app ;
+# Les fonctions entières qui changent sont dans src/web/ecrans.js, tournage.js, fiche.js et decales.js, placés dans le script de l'app ;
 # les originales sont retirées ici. Le reste : remplacements exacts, comme plus haut.
 rep_bloc("function renderHeader() {", "function render() {", "")
 rep_bloc("// besoins déco d'un décor :", "// décors dans l'ordre de la liste", "")
@@ -193,15 +193,15 @@ rep_bloc("async function compareVersion(id) {", "// ---------- import (propriét
 rep_bloc("function tourGroups() {", "function depCols()", "")
 rep_bloc("async function loadFDS() {", "function seqChip(it) {", "")
 rep_bloc("function viewFDS() {", "function isDecoDept(name)", "")
-rep("// ---------- import (propriétaire) ----------", ''.join(open(root / 'src' / 'web' / f, encoding='utf-8').read() + '\n' for f in ['ecrans.js', 'tournage.js', 'fiche.js']) + '// ---------- import (propriétaire) ----------')
+rep("// ---------- import (propriétaire) ----------", ''.join(open(root / 'src' / 'web' / f, encoding='utf-8').read() + '\n' for f in ['ecrans.js', 'tournage.js', 'decales.js', 'fiche.js']) + '// ---------- import (propriétaire) ----------')
 
 # menu : l'onglet FDS devient Tournage (par jour, par décor, FDS) ; « Tournage » reste l'onglet actif sur ses autres écrans
 rep('<a href="#fds" data-v="fds" id="tabFds" aria-label="Feuilles de service" hidden>', '<a href="#tournage" data-v="tournage" aria-label="Tournage">')
 rep("</svg>FDS</a>", "</svg>Tournage</a>")
 rep("    $('#tabFds').hidden = false;\n", "")
-rep("'questions', 'fds', 'projet', 'plus', 'personnes'", "'questions', 'tournage', 'tournage-decor', 'fds', 'pdt', 'projet', 'plus', 'personnes'")
+rep("'questions', 'fds', 'projet', 'plus', 'personnes'", "'questions', 'tournage', 'tournage-decor', 'fds', 'pdt', 'numeros', 'projet', 'plus', 'personnes'")
 rep("S.view === 'fdsday' ? 'fds' : S.view === 'decor'", "['tournage-decor', 'fds', 'fdsday', 'pdt'].includes(S.view) ? 'tournage' : S.view === 'decor'")
-rep("  else if (S.view === 'fds') m.innerHTML = viewFDS();", "  else if (S.view === 'tournage') m.innerHTML = viewTournage();\n  else if (S.view === 'tournage-decor') m.innerHTML = viewTournageDecor();\n  else if (S.view === 'pdt') m.innerHTML = viewPdt();\n  else if (S.view === 'fds') m.innerHTML = viewFDS();")
+rep("  else if (S.view === 'fds') m.innerHTML = viewFDS();", "  else if (S.view === 'tournage') m.innerHTML = viewTournage();\n  else if (S.view === 'tournage-decor') m.innerHTML = viewTournageDecor();\n  else if (S.view === 'pdt') m.innerHTML = viewPdt();\n  else if (S.view === 'numeros') m.innerHTML = viewNumeros();\n  else if (S.view === 'fds') m.innerHTML = viewFDS();")
 
 # en-tête (ordinateur) : titre, puis un encadré par document avec sa version (web.js : W.entete)
 rep_bloc('<div class="brand">', '<button class="btn primary small" id="btnImport"', '<div class="brand"><span class="proj" id="projTitle">Dépouillement</span></div><div class="hvers" id="hVers"></div>\n      ')
@@ -212,7 +212,7 @@ rep("function render() { render0(); if (window.__web && window.__web.apresRendu)
 rep("    S.current = cur; S.status = 'loading'; render();", "    S.current = cur; if (!S.all.length) { S.status = 'loading'; render(); }")
 rep_bloc("  if (S.status === 'nodb') {", "  if (S.view === 'seq') m.innerHTML = viewSeq();", "  if (S.status !== 'ready') { m.innerHTML = window.__web.videHTML(S.status === 'error' ? S.error : ''); return; }\n")
 rep("loadFDS: () => loadFDS(), seq:", "loadFDS: () => loadFDS(), oublier: toutOublier, seq:")
-rep("function go(v) {", "// déconnexion : plus rien du dépouillement n'est gardé dans la page\nfunction toutOublier() {\n  Object.keys(snapCache).forEach(k => delete snapCache[k]);\n  Object.assign(S, { current: null, snap: null, all: [], seqs: [], byId: {}, project: null, versions: [], fds: null, decorInfo: null, editDecor: false, decorMsg: '', q: '', status: 'empty' });\n  $('#q').value = ''; $('#qclear').hidden = true; applyEp(); renderHeader();\n}\nfunction go(v) {")
+rep("function go(v) {", "// déconnexion : plus rien du dépouillement n'est gardé dans la page\nfunction toutOublier() {\n  Object.keys(snapCache).forEach(k => delete snapCache[k]);\n  Object.assign(S, { current: null, snap: null, all: [], seqs: [], byId: {}, project: null, versions: [], fds: null, decorInfo: null, editDecor: false, decorMsg: '', q: '', status: 'empty' });\n  oublierNumeros(); $('#q').value = ''; $('#qclear').hidden = true; applyEp(); renderHeader();\n}\nfunction go(v) {")
 
 # couleurs du Sheet : noir ou blanc, celui qui se lit le mieux (.198 = luminance où les deux se valent) ; le fond ne change pas
 rep("  return L > .28 ? '#15171C' : '#FFFFFF';", "  return L > .198 ? '#15171C' : '#FFFFFF';")
@@ -272,6 +272,15 @@ rep("${s.ecart.map(x => `<span>${esc(x.k)} : le dépouillement indique <b>${esc(
 rep("${esc(v)}${(c.key === r.effet || c.key === '_e') ? ecartBadge(s) : ''}</td>`;", "${esc(v)}${(c.key === r.effet || c.key === '_e') ? ecartTableau(s) : ''}</td>`;")
 rep("<span class=\"tl\">${esc(ecartText(s))}</span></div>`", "<span class=\"tl\">${esc(ecartText(s))}</span>${s.ecart.map(x => ecartBtn(s, x)).join('')}</div>`")
 
+# version 19 : numéros décalés entre le dépouillement, le scénario et le PDT (decales.js) : repérés à chaque lecture, dits partout où une date ou
+# une scène peut être celle d'une autre séquence
+rep("S.all = enrich(S.snap); S.byId = {};", "S.all = enrich(S.snap); marquerDecales(); S.byId = {};")
+rep("          ${s.ecart && s.ecart.length ? `<div class=\"ecartbox\" role=\"note\">", "          ${avisNumero(s)}\n          ${s.ecart && s.ecart.length ? `<div class=\"ecartbox\" role=\"note\">")
+rep("${esc(it.tok)}${it.approx ? ' ≈' + esc(it.s.label) : ''}</span>`;", "${esc(it.tok)}${it.approx ? ' ≈' + esc(it.s.label) : ''}${doute(it.s)}</span>`;")
+rep("${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}</a>`).join('')}</span></div>`)", "${g.seqs.map(s => `<a class=\"seqlink ${s.cls}\" href=\"#${s.hash}\">${esc(s.label)}${g.key[0] === '~' ? '' : doute(s, infoTour(s).dates.find(d => d.iso === g.key))}</a>`).join('')}</span></div>`)")
+rep("  const ecarts = L.filter(s => s.ecart && s.ecart.length);\n", "  const ecarts = L.filter(s => s.ecart && s.ecart.length), nDecales = L.filter(s => s.decale && s.decale.ref === 'scen').length;\n")
+rep("INT/EXT et JOUR/NUIT du dépouillement concordent avec le scénario.</p>'}</section>`;", "INT/EXT et JOUR/NUIT du dépouillement concordent avec le scénario.</p>'}${nDecales ? `<p class=\"hint\">${pluriel(nDecales, 'séquence')} au numéro décalé ${nDecales > 1 ? 'ne sont pas comparées' : 'n’est pas comparée'}.</p>` : ''}</section>`;")
+
 # version 19 : au retour d'une séquence, la page est reprise où elle en était (web.js : W.reprendre) ; un décor garde aussi son sous-décor,
 # sa vue et ses cartes ouvertes (fiche.js : ficheArrivee)
 rep("  if (slug !== S.decorSlug) { S.needSub = ''; S.ficheTab = 'seq'; }\n  S.decorSlug = slug;\n", "  ficheArrivee(slug);\n")
@@ -299,7 +308,7 @@ pdtjs = open(root / 'src' / 'pdt.js', encoding='utf-8').read()
 numeros = open(root / 'src' / 'numeros.js', encoding='utf-8').read()
 remplacer = open(root / 'src' / 'remplacer.js', encoding='utf-8').read()
 web = open(root / 'src' / 'web' / 'web.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
-css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css'])
+css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css', 'decales.css'])
 for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('numeros', numeros), ('remplacer', remplacer), ('web', web), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
     assert '</script' not in js.lower(), n
     check_js(js)

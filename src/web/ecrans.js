@@ -22,10 +22,13 @@ async function saveDecorRecord(key, fields) {
   } catch (e) { S.decorErr = true; S.decorMsg = 'La fiche n’est pas enregistrée. ' + (e && e.message || e); }
   render();
 }
-// adresse lue sur une FDS : elle seule est écrite, sur la fiche du décor tel qu'il est nommé dans le dépouillement
-function useFdsAddress(key, addr) {
+// adresse lue sur une FDS : elle seule est écrite, sur la fiche du décor tel qu'il est nommé dans le dépouillement ; la page FDS n'a pas de place
+// pour la réponse, elle passe par un message bref
+async function useFdsAddress(key, addr) {
   const d = decorStats(S.all).find(x => ficheKey(x.name, x.ville) === key); if (!d) return;
-  saveDecorRecord(key, { _decor: d.name, _ville: d.ville || '', adresse: addr });
+  await saveDecorRecord(key, { _decor: d.name, _ville: d.ville || '', adresse: addr });
+  if (S.decorErr) window.__web.toast('⚠ ' + esc(S.decorMsg), 'ko'); else window.__web.toast(`✓ <b>Adresse écrite</b> dans la fiche du décor ${esc(d.name)}.`);
+  S.decorMsg = ''; S.decorErr = false;
 }
 
 // ---------- écart avec le scénario : la valeur du scénario, d'un clic (version 19) ----------

@@ -67,6 +67,12 @@ const ligne = (y, ...c) => ({ page: 1, x: c[0][0], y, h: 10, text: c.map(x => x[
   const deplacee = [0, 1, 6, 2, 3, 4, 5, 7].map((i, k) => [String(k + 1), HISTOIRE[i][1], HISTOIRE[i][2]]);
   test('numéros décalés : une séquence déplacée dans l’histoire est retrouvée à sa nouvelle place', egal(N.rapprocher(T, suite(deplacee)), [0, 1, 3, 4, 5, 6, 2, 7]), N.rapprocher(T, suite(deplacee)));
   test('numéros décalés : une liste vide ne signale rien', egal(decalees(T, []), []) && egal(N.rapprocher([], T), []) && N.comparer(T, []).every(x => x.j === -1));
+  // nouveaux numéros proposés : [numéro actuel, numéro de la séquence du scénario qui lui ressemble]
+  const proposes = (L, pris) => N.proposer(L.map(([num, vers]) => ({ num, vers })), pris || []).join(' ');
+  test('nouveaux numéros : une suite décalée prend ceux du scénario', proposes([['307', '308'], ['308', '309'], ['309', '310']], ['306', '311']) === '308 309 310');
+  test('nouveaux numéros : 307, 307 A et 307 B gardent leurs lettres', proposes([['307', '308'], ['307A', '308'], ['307B', '308']]) === '308 308A 308B' && proposes([['307A', '308']]) === '308');
+  test('nouveaux numéros : jamais deux fois le même, ni un numéro déjà pris', proposes([['12', '14'], ['13', '14']]) === '14 14B' && proposes([['12', '14'], ['13', '14']], ['14', '14B']) === '14C 14D', proposes([['12', '14'], ['13', '14']], ['14', '14B']));
+  test('nouveaux numéros : la lettre du scénario est reprise, « 24CD » (deux séquences d’un tenant) donne 24, rien ne ressemble : rien', proposes([['310BIS', '311BIS'], ['25', '24CD'], ['20', '']]) === '311BIS 24 ', proposes([['310BIS', '311BIS'], ['25', '24CD'], ['20', '']]));
 }
 
 // ---------- FDS ----------

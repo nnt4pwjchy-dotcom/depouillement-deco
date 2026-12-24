@@ -13,7 +13,7 @@
   const SEUIL = 0.3, MEME = 0.25, LOIN = 0.7, LIEU = 0.7, PEU = 3;
   const fold = s => String(s == null ? '' : s).normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase();
   const mots = t => new Set((fold(t).match(/[a-z]{2,}/g) || []).filter(m => !VIDES.has(m)));
-  // 441, 441 A et 441 BIS sont des morceaux de la même séquence : même nombre
+  // 12, 12 A et 12 BIS sont des morceaux de la même séquence : même nombre
   const nombre = num => { const m = /^\d+/.exec(num || ''); return m ? +m[0] : NaN; };
 
   // poids d'un mot : fort s'il est rare dans les deux versions, faible s'il est partout (« commissariat », le nom du héros)
@@ -76,7 +76,7 @@
 
   /**
    * Le tableau T comparé à une référence R (scénario, sinon plan de travail) qui peut écrire en une séquence ce que le tableau coupe en
-   * plusieurs lignes (441, 441 A, 441 B…) : seul le nombre compte.
+   * plusieurs lignes (12, 12 A, 12 B…) : seul le nombre compte.
    * @returns {Array<{j: number, decale: boolean}>} pour chaque ligne : la séquence de R qui lui ressemble (-1 : aucune), et si son numéro
    * mène ailleurs. Une ligne sans correspondance n'est décalée que si son numéro ne tient pas entre ceux de ses voisines.
    */
@@ -95,6 +95,30 @@
     });
   }
 
-  const api = { rapprocher, comparer, nombre };
+  // « 308 », « 308B », « 311BIS » : le nombre et sa lettre. Plusieurs lettres (« 24CD » : la 24 C et la 24 D d'un seul tenant) n'en sont pas une.
+  const couper = num => { const m = /^(\d+)(?:([A-Z]|BIS|TER|QUATER|QUINQUIES|SEXIES)(?![A-Z]))?/.exec(num || ''); return m ? { n: m[1], l: m[2] || '' } : { n: '', l: '' }; };
+
+  /**
+   * Nouveaux numéros proposés à des lignes décalées : pour chacune, celui de la séquence qui lui ressemble. Si plusieurs lignes vont à la même
+   * séquence, ou si son numéro est déjà pris, elles se distinguent par une lettre : la leur (307 A et 307 B deviennent 308 A et 308 B), sinon la
+   * première libre. Jamais deux fois le même numéro.
+   * @param {Array<{num: string, vers: string}>} L  num : numéro actuel ; vers : numéro de la séquence qui lui ressemble ('' : aucune)
+   * @param {Iterable<string>} pris  numéros des lignes qui gardent le leur
+   * @returns {string[]} '' : rien à proposer
+   */
+  function proposer(L, pris) {
+    const occupes = new Set(pris), combien = new Map();
+    L.forEach(x => combien.set(x.vers, (combien.get(x.vers) || 0) + 1));
+    return L.map(x => {
+      const v = couper(x.vers), moi = couper(x.num).l;
+      if (!v.n) return '';
+      const lettres = v.l ? [v.l] : combien.get(x.vers) > 1 && moi ? [moi, ''] : ['', moi];
+      const num = lettres.concat(...'BCDEFGHIJKLMNOPQRSTUVWXYZ').map(l => v.n + l).find(n => !occupes.has(n)) || '';
+      occupes.add(num);
+      return num;
+    });
+  }
+
+  const api = { rapprocher, comparer, proposer, nombre };
   if (typeof module !== 'undefined' && module.exports) module.exports = api; else root.NUMEROS = api;
 })(typeof self !== 'undefined' ? self : this);
