@@ -1024,6 +1024,120 @@ async def demande_acces(g):
     check('connexion expirée : retour au premier écran, qui dit quoi faire', 'la connexion a expiré. reconnecte-toi, puis demande l’accès.' in e['erreur'] and e['boutons'] == ['se connecter avec google'], e)
 
 
+# ---------- notes de repérage, dossiers de l'équipe, tableau de consultation (version 23) ----------
+NOTE = 'Garage, le matin\n\nBureau\n- repeindre le mur du fond\n- remplacer le néon par une suspension\n\nLa porte grince, voir avec le son'
+DOSSIERS_EQUIPE = "M.equipe = M.dossier('EQUIPE DECO', null); M.equipe.editeurs = ['contrib@test.fr']; M.photos = M.dossier('Photos repérage à trier', M.equipe); M.lien = d => 'https://drive.google.com/drive/folders/' + d.id; 1"
+COCHER = "M.appel('admin@test.fr', 'modifierPersonne', { email: 'contrib@test.fr', role: 'contributeur', reperage: true }).ok"
+# sélectionne ces mots dans la note, comme au clavier ; au doigt, l'app attend d'elle-même la fin de la sélection
+CHOISIR = """([mots, doigt]) => { const b = document.getElementById('ntexte'), w = document.createTreeWalker(b, 4), i = b.textContent.indexOf(mots), r = document.createRange(); let n, p = 0, de = false;
+  while ((n = w.nextNode())) { const l = n.length; if (!de && i < p + l) { r.setStart(n, i - p); de = true; } if (de && i + mots.length <= p + l) { r.setEnd(n, i + mots.length - p); break; } p += l; }
+  const s = getSelection(); s.removeAllRanges(); s.addRange(r); if (!doigt) document.dispatchEvent(new KeyboardEvent('keyup', { key: 'Shift' })); }"""
+def photo(nom, octets): return {'name': nom, 'mimeType': 'image/jpeg', 'buffer': octets}
+async def vue(pg, nom):
+    """capture gardée si PHOTOS_BANC donne un dossier"""
+    if os.environ.get('PHOTOS_BANC'): await pg.wait_for_timeout(200); await pg.screenshot(path=os.path.join(os.environ['PHOTOS_BANC'], nom + '.png'))
+
+async def dossiers_equipe(g):
+    await g.google(DOSSIERS_EQUIPE); p = await g.ouvrir(ADMIN); await aller(p, 'projet')
+    t = await lire(p, '#dosCard'); check('Projet : dossier racine par défaut, photos et consultation pas encore là', 'par défaut' in t and t.count('pas encore choisi') == 1 and 'pas encore créé' in t, t)
+    await p.click('[data-act=repDos][data-val=photos]'); await p.fill('#rpLien', 'https://docs.google.com/spreadsheets/d/' + 'x' * 30 + '/edit'); await p.click('[data-act=repDosOk]')
+    check('lien d’un fichier : refusé, dit sous le champ, la saisie reste', await attendre(p, '#dosCard .err', 'pas à un dossier') and 'spreadsheets' in await p.input_value('#rpLien'))
+    await p.fill('#rpLien', await g.google('M.lien(M.photos)')); await p.click('[data-act=repDosOk]')
+    check('dossier des photos : enregistré, son nom s’affiche', await attendre(p, '#dosCard', 'Photos repérage à trier ↗'))
+    await p.click('[data-act=repDos][data-val=projet]'); await p.fill('#rpLien', await g.google('M.lien(M.equipe)')); await p.click('[data-act=repDosOk]'); ok = await attendre(p, '#dosCard', 'EQUIPE DECO ↗')
+    check('dossier racine : le bouton Drive ouvre le dossier de l’équipe', ok and await p.evaluate("() => { document.getElementById('driveBtn').click(); const t = document.getElementById('driveMenu').innerText; document.getElementById('driveBtn').click(); return /EQUIPE DECO/.test(t) && /Photos repérage/.test(t); }"))
+    await vue(p, 'projet-dossiers')
+    await p.click('[data-act=repConsult]'); ok = await attendre(p, '#dosCard', 'Ouvrir le tableau')
+    t = await lire(p, '#dosCard'); check('tableau de consultation : créé, lu par l’équipe, date de mise à jour', ok and 'lu par 1 personne' in t and 'mis à jour' in t, t)
+    await vue(p, 'projet-consultation')
+    q = await g.ouvrir(CONTRIB); menu = await q.evaluate("() => { document.getElementById('driveBtn').click(); return document.getElementById('driveMenu').innerText; }"); await aller(q, 'projet')
+    check('contributeur : le lien du tableau dans le menu Drive, aucun réglage', 'Tableau de consultation' in menu and await q.locator('#dosCard').count() == 0, menu)
+    check('sans la case « Repérage » : rien dans Décors', await aller(q, 'decors') is None and await q.locator('[data-act=repNote], #btnRanger').count() == 0)
+    await aller(p, 'personnes'); await p.wait_for_selector('[data-prep]')
+    check('Personnes : case cochée et grisée pour un administrateur, libre pour les autres', await p.locator('[data-prep="admin@test.fr"]').is_disabled() and await p.locator('[data-prep="admin@test.fr"]').is_checked() and not await p.locator('[data-prep="contrib@test.fr"]').is_checked())
+    await vue(p, 'personnes')
+    await p.locator('[data-prep="contrib@test.fr"]').check(); ok = await attendre(p, '#pOk', 'peut envoyer des notes')
+    check('case cochée : écrite dans UTILISATEURS', ok and await g.google("M.onglets.UTILISATEURS.objets().find(l => l.EMAIL === 'contrib@test.fr').REPERAGE") == 'OUI')
+    await revenir(q); await q.wait_for_selector('[data-act=repNote]'); check('la personne a son bouton « ＋ Note » à la relecture, pas « À ranger »', await q.locator('#btnRanger').count() == 0)
+
+async def notes_reperage(g):
+    await g.google(DOSSIERS_EQUIPE); await g.google(COCHER); await g.google("M.appel('admin@test.fr', 'reglerDossiers', { photos: M.lien(M.photos) }).ok")
+    # au téléphone : une note et trois photos, une coupure au milieu
+    p = await g.ouvrir(CONTRIB, TEL); image = await p.screenshot(type='jpeg', quality=30); await aller(p, 'decors'); await vue(p, 'tel-decors')
+    dk = await p.evaluate("() => document.querySelector('a[href*=garage]').getAttribute('href')"); await aller(p, dk); await vue(p, 'tel-decor'); await p.click('[data-act=repNote]'); await p.wait_for_selector('#rpNote')
+    check('« ＋ Note » depuis la page d’un décor : le décor est déjà choisi', 'garage' in (await p.eval_on_selector('#rpDecor', 'e => e.selectedOptions[0].text')).lower())
+    await p.fill('#rpNote', NOTE); await p.set_input_files('#rpFichiers', [photo(f'IMG_{i}.jpg', image + bytes([i])) for i in (1, 2, 3)]); await p.wait_for_selector('.phg li:nth-child(3)'); await vue(p, 'tel-note')
+    m = await p.evaluate("() => { const w = document.querySelector('.wmodal'); return [w.scrollWidth - w.clientWidth, [...w.querySelectorAll('button, select, input:not([type=file]), .choix')].filter(x => x.offsetHeight && x.offsetHeight < 44).map(x => x.outerHTML.slice(0, 80))]; }"); check('téléphone : rien ne dépasse, boutons d’au moins 44 px', m == [0, []] or (m[0] <= 0 and not m[1]), m)
+    await p.click('[data-act=repFermerNote]'); await p.wait_for_timeout(500); await p.reload(); await g.entrer(p); await aller(p, 'decors'); await p.click('[data-act=repNote]'); await p.wait_for_selector('.phg li:nth-child(3)')
+    check('app fermée puis rouverte avant l’envoi : note, décor et photos sont là', await p.input_value('#rpNote') == NOTE and 'garage' in (await p.input_value('#rpDecor')))
+    await g.google("pannes.push({ action: 'envoyerPhotoReperage', attente: 0, fois: 1 }, { action: 'envoyerPhotoReperage', quoi: 'avant', fois: 4 }); 1"); await p.click('#rpEnvoyer')
+    ok = await p.wait_for_selector('#rpReprendre', timeout=30000); await vue(p, 'tel-pause'); t = await lire(p, '.wmodal')
+    check('coupure : l’envoi se met en pause et dit où il en est', ok and '1 photo sur 3' in t and '✓ note envoyée' in t and 'rien ne partira deux fois' in t, t)
+    await p.reload(); await g.entrer(p); await aller(p, 'decors'); await p.wait_for_function("() => /Reprendre/.test(document.querySelector('[data-act=repNote]').textContent)"); await p.click('[data-act=repNote]'); await p.click('#rpReprendre')
+    ok = await g.google_devient("M.onglets.REPERAGES.objets()[0].PHOTOS.split('\"cle\"').length === 4"); await p.wait_for_function("() => document.getElementById('webModal').hidden")
+    v = await g.google("({ notes: M.onglets.REPERAGES.objets().map(n => n.TEXTE), photos: Object.values(M.fichiers).filter(f => /IMG_/.test(f.nom)).map(f => f.nom) })")
+    check('envoi repris après avoir rouvert l’app : une seule note, trois photos, sous « date - décor - nom »', ok and v['notes'] == [NOTE] and len(v['photos']) == 3 and all(re.match(r'\d{4}-\d\d-\d\d - GARAGE - IMG_\d\.jpg$', n) for n in v['photos']), v)
+    check('plus rien en attente : le bouton redevient « ＋ Note »', await attendre(p, '[data-act=repNote]', '＋ Note'))
+    await p.click('[data-act=repNote]'); await p.click('.rform a[href="#aranger"]'); await p.wait_for_selector('.nligne'); await p.click('.nligne'); await p.wait_for_selector('#ntexte')
+    check('la personne relit sa note, sans rien pouvoir ranger', await p.locator('.compo').count() == 0 and 'repeindre le mur' in await lire(p, '#ntexte') and '3 photos dans drive' in await lire(p, '.rpphotos'))
+
+    # à l'ordinateur : l'administrateur range
+    a = await g.ouvrir(ADMIN); await aller(a, 'decors'); check('administrateur : « À ranger · 1 » dans Décors', await lire(a, '#btnRanger') == 'à ranger · 1'); await vue(a, 'decors')
+    await a.click('#btnRanger'); await a.click('.nligne'); await a.wait_for_selector('#ntexte'); await vue(a, 'note')
+    await a.evaluate(CHOISIR, ['repeindre le mur du fond', False]); check('passage sélectionné : repris tel quel', await a.input_value('#rpTexte') == 'repeindre le mur du fond')
+    bouton = lambda nom: a.locator('.rpdecors button', has_text=re.compile('^' + nom + '$', re.I)).first
+    await bouton('bureau').click(); await a.locator('[data-act=repCol]', has_text=re.compile('meublage', re.I)).click()
+    v = await a.evaluate("() => [...document.querySelectorAll('.sq')].map(l => [l.querySelector('.seqlink').textContent, l.querySelector('input').checked])")
+    check('sous-décor choisi : ses séquences, toutes cochées', v == [['2', True], ['201', True]], v); await vue(a, 'ranger')
+    await a.locator('.sq', has_text='201').locator('input').uncheck(); await a.fill('#rpTexte', 'Repeindre le mur du fond')
+    check('texte reformulé : l’aperçu de la case suit', await lire(a, '.sq .apercu') == 'bureau métal. repeindre le mur du fond' and 'décor + 1 case' in await lire(a, '#rpValider'))
+    await a.click('#rpValider'); await a.wait_for_selector('#webToast .tannul')
+    v = await g.google("[M.seq('2').MEUBLAGE, M.seq('201').MEUBLAGE, M.onglets.INTENTIONS.objets()[0].TEXTE]"); check('validé : ajouté à la suite de la case cochée, l’autre ne bouge pas', v == ['Bureau métal.\nRepeindre le mur du fond', 'Bureau métal.', 'Repeindre le mur du fond'], v)
+    await vue(a, 'note-rangee'); check('dans la note : le passage est marqué, il reste 4 lignes', await a.get_attribute('.ntexte .rang', 'data-d') == 'BUREAU' and '4 lignes à ranger' in await lire(a, '.rcarte .npied'), await lire(a, '.rcarte .npied'))
+    await a.click('#webToast .tannul'); await a.wait_for_function("() => !document.querySelector('.ntexte .rang')")
+    check('« Annuler » d’un clic : retiré de la case et du décor', await g.google("M.seq('2').MEUBLAGE") == 'Bureau métal.' and not (await a.evaluate("window.__web.payload.intentions.length")))
+    # une case changée entre-temps : rien n'est écrit
+    await a.evaluate(CHOISIR, ['repeindre le mur du fond', False]); await a.click('[data-act=repTout][data-v="1"]'); await a.locator('[data-act=repCol]', has_text=re.compile('meublage', re.I)).click()
+    await g.google("M.appel('admin@test.fr', 'proposer', { type: 'cellule', seqColonne: 'SEQUENCE', seq: '201', ligne: M.seq('201')._ligne, colonne: 'MEUBLAGE', champ: 'cellule', avant: 'Bureau métal.', texte: 'Bureau en bois.' }).ok"); await a.click('#rpValider')
+    ok = await attendre(a, '#rpPied .err', 'a changé depuis'); check('case changée entre-temps : dit sur place, rien n’est écrit', ok and await g.google("M.seq('2').MEUBLAGE") == 'Bureau métal.')
+    await a.wait_for_function("() => /Bureau en bois/.test(document.querySelector('.compo').innerText)"); await a.click('#rpValider'); await a.wait_for_function("() => document.querySelector('.ntexte .rang')")
+    check('après relecture, le même choix passe', await g.google("[M.seq('2').MEUBLAGE, M.seq('201').MEUBLAGE].join('|')") == 'Bureau métal.\nrepeindre le mur du fond|Bureau en bois.\nrepeindre le mur du fond')
+    # un second passage sur deux décors, sans le tableau ; le reste laissé de côté
+    await a.evaluate(CHOISIR, ['La porte grince, voir avec le son', False]); await a.click('[data-act=repCote]'); await a.wait_for_selector('.ntexte .cote')
+    await a.evaluate(CHOISIR, ['remplacer le néon par une suspension', False]); await bouton('commissariat · paris').click(); await a.locator('[data-act=repCol]', has_text='Pas dans le tableau').click(); await a.click('#rpValider'); await a.wait_for_function("() => document.querySelectorAll('.ntexte .rang').length === 2")
+    await aller(a, dk); await a.wait_for_selector('.finten'); await vue(a, 'decor'); t = await lire(a, '.finten')
+    check('page du décor : encadré vert, sous-décor, cases où le texte est écrit, autres décors', 'dans le tableau, meublage : 2 201' in t and 'aussi sur : commissariat' in t and 'note du' in t, t)
+    await a.locator('.fsous button', has_text=re.compile('atelier', re.I)).click(); check('encadré filtré par sous-décor', await a.locator('.finten').count() == 0)
+    await revenir(p); await aller(p, dk); await p.wait_for_selector('.finten'); await vue(p, 'tel-intentions'); check('toute l’équipe voit l’intention ; elle ne peut pas la retirer', await p.locator('.finten [data-act=repRetirer]').count() == 0)
+    check('le tableau de l’équipe montre la case complétée', 'repeindre le mur du fond' in await p.evaluate("() => JSON.stringify(window.__web.app.seqs().find(s => s.label === '2').cells)"))
+    # depuis l'Historique
+    await aller(a, 'journal'); await a.wait_for_selector('#jList'); L = a.locator('.jrow', has_text='intention rangée').filter(has_text='repeindre').locator('[data-act=webJAnnuler]'); await L.click(); await L.click()
+    check('Historique : annuler l’intention la retire partout', await attendre(a, '#jMsg', 'retirée des pages décors et de 2 cases') and await g.google("[M.seq('2').MEUBLAGE, M.seq('201').MEUBLAGE].join('|')") == 'Bureau métal.|Bureau en bois.')
+    # terminer sans ranger le reste : « À ranger » disparaît
+    await aller(a, 'aranger'); await a.click('.nligne'); await a.click('[data-act=repFinir]'); await a.wait_for_function("() => location.hash === '#aranger'"); t = await lire(a, '#main'); await aller(a, 'decors')
+    check('note terminée : « À ranger » disparaît de Décors', 'tout est rangé' in t and 'déjà rangées · 1' in t and await a.locator('#btnRanger').count() == 0, t)
+
+async def reperage_telephone(g):
+    """ranger au téléphone, puis remplacer tout le dépouillement et rattacher un décor renommé"""
+    await g.google(DOSSIERS_EQUIPE); await g.google("M.appel('admin@test.fr', 'envoyerNote', { cleNote: 'note-abcdefgh', lieu: 'LYON', decor: 'GARAGE', jour: '2026-12-24', texte: " + json.dumps(NOTE) + ", nPhotos: 0 }).ok")
+    p = await g.ouvrir(ADMIN, TEL); await aller(p, 'decors'); await vue(p, 'tel-admin-decors'); await p.click('#btnRanger'); await p.click('.nligne'); await p.wait_for_selector('#ntexte'); check('téléphone : le panneau reste caché tant que rien n’est choisi', not await p.locator('.compo').is_visible())
+    await p.evaluate(CHOISIR, ['repeindre le mur du fond', True]); await p.click('.bfeuille'); await p.wait_for_selector('#rpTexte')
+    await p.locator('.rpdecors button', has_text=re.compile('^bureau$', re.I)).first.click(); await p.locator('[data-act=repCol]', has_text=re.compile('meublage', re.I)).click(); await vue(p, 'tel-ranger')
+    m = await p.evaluate("() => { const c = document.querySelector('.compo'); return [document.documentElement.scrollWidth - innerWidth, [...c.querySelectorAll('button, input[type=search], textarea, .sq')].filter(x => x.offsetHeight && x.offsetHeight < 44 && !x.classList.contains('small')).map(x => x.outerHTML.slice(0, 80))]; }"); check('téléphone : panneau dans l’écran, boutons d’au moins 44 px', m[0] <= 0 and not m[1], m)
+    await p.click('#rpValider'); await p.wait_for_function("() => document.querySelector('.ntexte .rang')"); check('téléphone : passage rangé, le panneau se referme', not await p.locator('.compo').is_visible() and 'repeindre' in await g.google("M.seq('2').MEUBLAGE"))
+
+    a = await g.ouvrir(ADMIN); await aller(a, 'excel'); lignes = await g.google("M.onglets.DEPOUILLEMENT.txt()"); lignes = [[('ATELIER MECANIQUE' if c == 'GARAGE' else c.replace('\nrepeindre le mur du fond', '')) for c in l] for l in lignes]
+    await a.set_input_files('#xlFile', xlsx('nouveau.xlsx', lignes)); await a.wait_for_selector('#impApercu, [data-act=webImpApercu]')
+    await a.locator('[data-act=webImpApercu]').first.click(); await a.locator('input[name=impmode][value=tout]').check(); await a.wait_for_selector('#impRemplacer')
+    for c in await a.locator('[data-impmain]:not([value=""])').all(): await c.check()   # le texte du tableau, plutôt que celui de l'app
+    await a.click('#impRemplacer'); await a.click('#impRemplacer')
+    ok = await attendre(a, '.rpremettre', '2 cases ont perdu leur intention', 15000); await vue(a, 'import-remettre'); check('après « Remplacer tout » : l’app propose de remettre les intentions', ok, await lire(a, '#main'))
+    await a.click('[data-act=repRemettre]'); await a.wait_for_function("() => !document.querySelector('.rpremettre')"); v = await g.google("[M.seq('2').MEUBLAGE, M.seq('201').MEUBLAGE]"); check('remises à la suite des cases', v == ['Bureau métal.\nrepeindre le mur du fond'] * 2, v)
+    await aller(a, 'aranger'); await vue(a, 'aranger'); t = await lire(a, '#main'); check('décor renommé : l’intention est à rattacher', 'décor introuvable · 1' in t and 'garage › bureau' in t, t)
+    await a.select_option('[id^=rpv]', label='ATELIER MECANIQUE › BUREAU'); await a.click('[data-act=repRattacher]'); await a.wait_for_function("() => !document.getElementById('rpPerdus')")
+    await aller(a, await a.evaluate("() => { location.hash = 'decors'; return ''; }") or 'decors'); h = await a.evaluate("() => document.querySelector('a[href*=atelier-mecanique]').getAttribute('href')"); await aller(a, h); check('rattachée : l’encadré est sur le nouveau décor', 'repeindre le mur du fond' in await lire(a, '.finten'))
+
+
 # ---------- déconnexion ----------
 COPIE = """async () => { let t = JSON.stringify(localStorage);
   for (const b of await indexedDB.databases()) { const db = await new Promise(f => { const r = indexedDB.open(b.name); r.onsuccess = () => f(r.result); });
@@ -1044,7 +1158,7 @@ async def main():
         async with async_playwright() as pw:
             nav = await pw.chromium.launch(**({'executable_path': os.environ['PW_CHROMIUM']} if os.environ.get('PW_CHROMIUM') else {}))
             g = Banc(nav, dossier); await g.demarrer()
-            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, villes_tournage, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, deconnexion):
+            for essai in (plan_de_travail, episode_un, ecarts, versions, fiche_decor, villes_tournage, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, dossiers_equipe, notes_reperage, reperage_telephone, deconnexion):
                 await g.google('nouveau()'); g.erreurs.clear()
                 try: await essai(g)
                 except Exception: check(essai.__name__ + ' : va jusqu’au bout', False, traceback.format_exc()[-400:])

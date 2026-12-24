@@ -167,7 +167,7 @@ rep_bloc("// ---------- Plus (téléphone) :", '// ---------- import (propriéta
 rep("  else if (S.view === 'plus') m.innerHTML = viewPlus();\n", "")
 
 # ---------- version 18 : onglet Tournage, versions en haut, lisibilité et accessibilité ----------
-# Les fonctions entières qui changent sont dans src/web/ecrans.js, tournage.js, decales.js, decors.js et fiche.js, placés dans le script de l'app ;
+# Les fonctions entières qui changent sont dans src/web/ecrans.js, tournage.js, decales.js, decors.js, fiche.js et reperage.js, placés dans le script de l'app ;
 # les originales sont retirées ici. Le reste : remplacements exacts, comme plus haut.
 rep_bloc("function renderHeader() {", "function render() {", "")
 rep_bloc("function viewDecors() {", "// légende des petits repères de la liste", "")
@@ -176,15 +176,20 @@ rep_bloc("async function compareVersion(id) {", "// ---------- import (propriét
 rep_bloc("function tourGroups() {", "function depCols()", "")
 rep_bloc("async function loadFDS() {", "function seqChip(it) {", "")
 rep_bloc("function viewFDS() {", "function isDecoDept(name)", "")
-rep("// ---------- import (propriétaire) ----------", ''.join(open(root / 'src' / 'web' / f, encoding='utf-8').read() + '\n' for f in ['ecrans.js', 'tournage.js', 'decales.js', 'decors.js', 'fiche.js']) + '// ---------- import (propriétaire) ----------')
+rep("// ---------- import (propriétaire) ----------", ''.join(open(root / 'src' / 'web' / f, encoding='utf-8').read() + '\n' for f in ['ecrans.js', 'tournage.js', 'decales.js', 'decors.js', 'fiche.js', 'reperage.js']) + '// ---------- import (propriétaire) ----------')
 
 # menu : l'onglet FDS devient Tournage (par jour, par décor, FDS) ; « Tournage » reste l'onglet actif sur ses autres écrans
 rep('<a href="#fds" data-v="fds" id="tabFds" aria-label="Feuilles de service" hidden>', '<a href="#tournage" data-v="tournage" aria-label="Tournage">')
 rep("</svg>FDS</a>", "</svg>Tournage</a>")
 rep("    $('#tabFds').hidden = false;\n", "")
-rep("'questions', 'fds', 'projet', 'plus', 'personnes'", "'questions', 'tournage', 'tournage-decor', 'fds', 'pdt', 'numeros', 'projet', 'plus', 'personnes'")
+rep("'questions', 'fds', 'projet', 'plus', 'personnes'", "'questions', 'aranger', 'tournage', 'tournage-decor', 'fds', 'pdt', 'numeros', 'projet', 'plus', 'personnes'")
 rep("S.view === 'fdsday' ? 'fds' : S.view === 'decor'", "['tournage-decor', 'fds', 'fdsday', 'pdt'].includes(S.view) ? 'tournage' : S.view === 'decor'")
-rep("  else if (S.view === 'fds') m.innerHTML = viewFDS();", "  else if (S.view === 'tournage') m.innerHTML = viewTournage();\n  else if (S.view === 'tournage-decor') m.innerHTML = viewTournageDecor();\n  else if (S.view === 'pdt') m.innerHTML = viewPdt();\n  else if (S.view === 'numeros') m.innerHTML = viewNumeros();\n  else if (S.view === 'fds') m.innerHTML = viewFDS();")
+rep("  else if (S.view === 'fds') m.innerHTML = viewFDS();", "  else if (S.view === 'tournage') m.innerHTML = viewTournage();\n  else if (S.view === 'tournage-decor') m.innerHTML = viewTournageDecor();\n  else if (S.view === 'pdt') m.innerHTML = viewPdt();\n  else if (S.view === 'numeros') m.innerHTML = viewNumeros();\n  else if (S.view === 'aranger') m.innerHTML = viewARanger();\n  else if (S.view === 'note') m.innerHTML = viewNote();\n  else if (S.view === 'fds') m.innerHTML = viewFDS();")
+
+# version 23 : notes de repérage (reperage.js) : #aranger et #note-…, sous l'onglet Décors
+rep("h.startsWith('decor-') ? 'decor' :", "h.startsWith('decor-') ? 'decor' : h.startsWith('note-') ? 'note' :")
+rep("  S.dayKey = S.view === 'fdsday' ? h.slice(4) : null;", "  S.dayKey = S.view === 'fdsday' ? h.slice(4) : null;\n  S.noteId = S.view === 'note' ? h.slice(5) : null;")
+rep("S.view === 'decor' ? 'decors' : [", "['decor', 'aranger', 'note'].includes(S.view) ? 'decors' : [")
 
 # en-tête (ordinateur) : titre, puis un encadré par document avec sa version (web.js : W.entete)
 rep_bloc('<div class="brand">', '<button class="btn primary small" id="btnImport"', '<div class="brand"><span class="proj" id="projTitle">Dépouillement</span></div><div class="hvers" id="hVers"></div>\n      ')
@@ -313,7 +318,7 @@ numeros = open(root / 'src' / 'numeros.js', encoding='utf-8').read()
 remplacer = open(root / 'src' / 'remplacer.js', encoding='utf-8').read()
 couleurs = open(root / 'src' / 'couleurs.js', encoding='utf-8').read()
 web = open(root / 'src' / 'web' / 'web.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
-css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css', 'decales.css'])
+css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css', 'decales.css', 'reperage.css'])
 for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('numeros', numeros), ('remplacer', remplacer), ('couleurs', couleurs), ('web', web), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
     assert '</script' not in js.lower(), n
     check_js(js)

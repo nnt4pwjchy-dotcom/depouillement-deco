@@ -28,6 +28,7 @@
   const C = window.DEP_CONFIG || {};
   const APPV = '__APP_VERSION_N__';
   const SCRIPT_MIN = 20;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
+  const SCRIPT_REPERAGE = 23;   // à partir de ce script : notes de repérage, dossiers réglables, tableau de consultation (avant, l'app ne les montre pas)
   // à changer quand la lecture des PDF change (parser.js) : les scénarios sont alors relus
   const LECTURE_V = 'lecture-2';
   const P = window.DepParser;
@@ -191,7 +192,9 @@
   const ECRITURES = new Set(['ajouterPersonne', 'modifierPersonne', 'retirerPersonne', 'accepterAcces', 'refuserAcces', 'proposer', 'proposerLot',
     'retirerProposition', 'commenterProposition', 'decider', 'deciderLot', 'annuler', 'poserQuestion', 'repondreQuestion', 'ficheDecor', 'remarque',
     'modifierInfos', 'mesEmails', 'deposerFds', 'deposerPdt', 'appliquerPdt', 'garderPdt', 'importer', 'envoyerTableau', 'importerTableau',
-    'annulerImport', 'rattacherFiche', 'rattacherQuestion', 'noterVersions', 'remplacerDepouillement', 'renumeroter', 'reprendreCouleurs']);
+    'annulerImport', 'rattacherFiche', 'rattacherQuestion', 'noterVersions', 'remplacerDepouillement', 'renumeroter', 'reprendreCouleurs',
+    'envoyerNote', 'envoyerPhotoReperage', 'rangerPassage', 'laisserDeCote', 'terminerNote', 'retirerIntention', 'remettreIntentions', 'rattacherIntention',
+    'reglerDossiers', 'creerConsultation', 'majConsultation']);
   const AVEC_FICHIER = new Set(['scenarioPdf', 'scenarioLu', 'fdsPdf', 'fdsLues', 'pdtPdf', 'pdtLus', 'ficheInterventionPdf', 'lireDrive', 'tableauImport', 'photo']);
   const ATTENTE_MAX = 390000;    // Google arrête une opération au bout de 6 minutes
   const enSuspens = new Map();   // écritures restées sans réponse : contenu → clé, reprise si la personne recommence à l'identique
@@ -253,7 +256,7 @@
     if (rep.attente && W.payload && action !== 'projet') W.payload.attente = rep.attente;
     log(action + ' : ' + (rep.ok ? 'OK' : rep.code) + (rep.dejaRecue ? ' (déjà reçue)' : '') + ' en ' + Math.round(performance.now() - t0) + ' ms (script ' + rep.dureeScriptMs + ' ms, ' + rep.version + ')' + (rep.detail ? ' · ' + rep.detail : ''));
     W.diag.script = rep.version;
-    const v = /^v(\d+)/.exec(rep.version || ''); W.scriptVieux = !!v && +v[1] < SCRIPT_MIN;
+    const v = /^v(\d+)/.exec(rep.version || ''); W.scriptN = v ? +v[1] : 0; W.scriptVieux = !!v && +v[1] < SCRIPT_MIN;
     if (rep.relire) W.relireApres = true;   // réponse retrouvée sans ses longues listes : relecture après
     if (!rep.ok) {
       const e = panne(rep.code, rep.code === 'ACTION_INCONNUE' ? 'Le script Google est plus ancien que l’app. ' + (W.peut('valider') ? 'Publie sa nouvelle version (Gérer les déploiements › Nouvelle version).' : 'Préviens un administrateur.') : rep.message || rep.code, rep.detail);
@@ -293,11 +296,13 @@
       const rep = await call('projet', { connu: W.payload ? W.payload.empreinte : '' });
       // version 18 : une écriture est partie pendant cette lecture, ce qu'elle rapporte est donc dépassé : ignoré, puis relu
       if (W.nEcritures !== n0) { depassee = true; log('lecture dépassée par une écriture : ignorée'); return; }
-      setWho(rep); W.lastFetch = Date.now(); W.refused = null; W.etape.connexion = true;
-      if (rep.inchange && W.payload) { Object.assign(W.payload, { lu: rep.lu, maj: rep.maj || W.payload.maj, attente: rep.attente || [], photos: rep.photos || [] }); await put('projet', W.payload); }
+      const horsEmpreinte = p => JSON.stringify(p ? [p.reperage || null, p.consultation || null, p.reglages || null] : 0), avant = horsEmpreinte(W.payload);
+      const autre = setWho(rep); W.lastFetch = Date.now(); W.refused = null; W.etape.connexion = true;
+      if (rep.inchange && W.payload) { Object.assign(W.payload, { lu: rep.lu, maj: rep.maj || W.payload.maj, attente: rep.attente || [], photos: rep.photos || [], reperage: rep.reperage || null, consultation: rep.consultation || null, reglages: rep.reglages || null }); await put('projet', W.payload); }
       else { W.payload = rep; await put('projet', rep); }
       setMsg('', '');
-      quandLibre(publish);
+      // droits, notes de repérage et réglages ne sont pas dans l'empreinte : publish() ne redessinerait pas l'écran
+      quandLibre(() => { publish(); if ((autre || horsEmpreinte(W.payload) !== avant) && W.app && W.app.seqs().length) W.app.render(); });
       await scenarios();
       W.etape.pret = true; renderMsg();
       chargerFds();
@@ -587,7 +592,7 @@
     const lien = (h, t, d, cls) => `<a class="pjlien${cls ? ' ' + cls : ''}" href="#${h}"><span><b>${t}</b><span class="hint">${d}</span></span><span aria-hidden="true">›</span></a>`;
     return `<div class="view-title"><h1>Projet</h1><span class="vtbtns">${rafraichir('webReload', W.fetching, 'webReloadBtn')}</span></div>
       <nav class="pjliens" aria-label="Autres écrans">${n ? lien('propositions', n + ' proposition' + (n > 1 ? 's' : '') + ' à valider', 'Valider, corriger ou refuser', 'smonly pjprop') : ''}${lien('chiffres', 'Chiffres', 'Séquences, décors, plan de tournage')}${W.peut('personnes') ? lien('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle, demandes d’accès') : ''}${W.peut('journal') ? lien('journal', 'Historique', 'Ce qui a été écrit, et annuler') : ''}</nav>
-      ${aVerifierHTML()}<div class="pjcartes">${W.infoHTML()}${compteHTML()}</div>${techHTML(versions, versionLab)}`;
+      ${aVerifierHTML()}<div class="pjcartes">${W.infoHTML()}${compteHTML()}${W.dossiersHTML ? W.dossiersHTML() : ''}</div>${techHTML(versions, versionLab)}`;
   };
 
   // ---------- « À vérifier » en haut de l'onglet Projet (version 18, administrateurs, seulement s'il y a quelque chose) ----------
@@ -601,6 +606,7 @@
     const out = [], d = dep(), S = W.app ? W.app.seqs() : [], nb = (n, un, des) => n.toLocaleString('fr-FR') + ' ' + (n > 1 ? des : un);
     AV.liens = {};
     if (W.scriptVieux) out.push({ t: 'Le script Google est plus ancien que l’app', d: 'Colle le nouveau script dans l’éditeur, puis publie-le : Déployer › Gérer les déploiements › Nouvelle version.' });
+    else if (W.scriptN && W.scriptN < SCRIPT_REPERAGE) out.push({ t: 'Notes de repérage, dossiers de l’équipe et tableau de consultation : en attente du nouveau script', d: 'Ils apparaîtront dès que le nouveau script Google sera publié : Déployer › Gérer les déploiements › Nouvelle version. Le reste de l’app marche normalement.' });
     if (!d || !W.payload) return out;
     // numéros décalés (decales.js) : en premier, ce qui suit en vient souvent
     const dec = W.decales ? W.decales() : [], eps = [...new Set(dec.map(s => s.ep))];
@@ -719,7 +725,7 @@
   // ---------- écran « Personnes » (administrateurs) ----------
   // La liste vient de l'onglet UTILISATEURS, lue et modifiée par le script ; chaque changement est noté dans JOURNAL.
   // busy : un changement est en cours (tout est grisé) ; lit : la liste est relue en arrière-plan (rien n'est grisé)
-  const PERS = { liste: null, proprio: '', lu: 0, busy: false, lit: false, n: 0, err: '', ok: '', form: { email: '', nom: '', role: '' }, edits: {}, demandes: [], demRole: {}, demNom: {} };
+  const PERS = { liste: null, proprio: '', lu: 0, busy: false, lit: false, n: 0, err: '', ok: '', form: { email: '', nom: '', role: '', reperage: false }, edits: {}, demandes: [], demRole: {}, demNom: {}, demRep: {} };
   W.pers = PERS;
   const rerender = () => { const A = W.app; if (A && ['personnes', 'projet'].indexOf(A.view()) >= 0) A.render(); };
   async function chargerPersonnes(force) {
@@ -740,7 +746,7 @@
     try {
       const rep = await call(action, extra);
       PERS.liste = rep.personnes; PERS.demandes = rep.demandes || PERS.demandes; PERS.proprio = rep.proprietaire || ''; PERS.lu = Date.now(); PERS.ok = okMsg;
-      if (action === 'ajouterPersonne') PERS.form = { email: '', nom: '', role: '' };
+      if (action === 'ajouterPersonne') PERS.form = { email: '', nom: '', role: '', reperage: false };
       // jalon 4b : e-mail d'invitation envoyé par le script à chaque ajout
       if (rep.invitation === 'envoyée') PERS.ok += ' E-mail d’invitation envoyé.';
       else if (rep.invitation) PERS.ok += ' L’e-mail d’invitation n’a pas pu partir (quota Gmail du jour ?) : préviens-la toi-même.';
@@ -749,6 +755,9 @@
     } catch (e) { if (!refusal(e)) PERS.err = e.message; }
     finally { PERS.busy = false; rerender(); }
   }
+  // version 23 : case « Repérage » (envoyer des notes et des photos de repérage) ; absente tant que le script ne la connaît pas. Un administrateur l'a toujours.
+  const avecReperage = () => !!PERS.liste && PERS.liste.some(p => p.reperage !== undefined);
+  const caseReperage = (attrs, oui, role, dis) => (avecReperage() ? `<label class="prep"><input type="checkbox" ${attrs}${oui || role === 'administrateur' ? ' checked' : ''}${dis || role === 'administrateur' ? ' disabled' : ''}> Repérage</label>` : '');
   const roleSelect = (id, val, attrs) => `<select id="${id}" ${attrs || ''}><option value=""${val ? '' : ' selected'} disabled>Choisir un rôle…</option>${['contributeur', 'administrateur'].map(r => `<option value="${r}"${val === r ? ' selected' : ''}>${ROLE_LAB[r]}</option>`).join('')}</select>`;
   W.personnesHTML = function () {
     const head = '<div class="view-title"><h1>Personnes</h1><span class="vtbtns"><a class="btn small" href="#projet">‹ Projet</a></span></div>';
@@ -763,6 +772,7 @@
       const lab = [moi ? '<span class="chip ink">toi</span>' : '', proprio ? '<span class="chip">propriétaire du dépouillement</span>' : '', !p.role ? `<span class="chip warn">rôle illisible : « ${esc(p.roleEcrit || 'vide')} »</span>` : ''].join(' ');
       return `<div class="li pers" data-email="${esc(p.email)}"><span class="pwho"><b>${esc(p.nom || p.email)}</b>${p.nom ? `<br><span class="hint">${esc(p.email)}</span>` : ''}${lab.trim() ? '<br>' + lab : ''}</span>
         <span class="pact">${roleSelect('pr-' + p.ligne, val, `data-pemail="${esc(p.email)}" aria-label="Rôle de ${esc(p.email)}"${lock ? ' disabled' : ''}`)}
+        ${caseReperage(`data-prep="${esc(p.email)}" aria-label="Repérage, ${esc(p.nom || p.email)}"`, p.reperage, p.role, PERS.busy || !p.role)}
         ${!proprio && val && val !== p.role ? `<button class="btn small primary" type="button" data-act="webPSave" data-email="${esc(p.email)}"${dis}>Enregistrer</button>` : ''}
         ${!proprio ? `<button class="btn small" type="button" data-act="webPDel" data-email="${esc(p.email)}"${dis}>Retirer</button>` : ''}</span></div>`;
     }).join('');
@@ -770,7 +780,7 @@
       <section class="panel webpanel"><h2>Ajouter une personne</h2>
         <div class="pform"><label><span class="label">Adresse e-mail Google</span><input id="pEmail" type="email" autocomplete="off" autocapitalize="off" spellcheck="false" value="${esc(F.email)}" placeholder="prenom.nom@gmail.com"></label>
         <label><span class="label">Prénom (facultatif, utilisé dans les e-mails)</span><input id="pNom" autocomplete="off" value="${esc(F.nom)}"></label>
-        <label><span class="label">Rôle</span>${roleSelect('pRole', F.role)}</label></div>
+        <label><span class="label">Rôle</span>${roleSelect('pRole', F.role)}</label></div>${caseReperage('id="pRep"', F.reperage, F.role, PERS.busy)}
         <div class="row"><button class="btn primary" type="button" data-act="webPAdd" id="pAdd"${dis}>Ajouter</button>${PERS.busy ? '<span class="hint">Écriture dans le dépouillement…</span>' : ''}</div>
         ${PERS.err ? `<p class="log err" id="pErr" style="margin:10px 0 0">${esc(PERS.err)}</p>` : ''}${PERS.ok ? `<p class="log" id="pOk" style="margin:10px 0 0">${esc(PERS.ok)}</p>` : ''}
         <p class="hint" style="margin:10px 0 0">Un e-mail d’invitation lui est envoyé avec le lien de l’app (PARAMETRES › ADRESSE APP). Elle se connecte ensuite avec ce compte Google.</p></section>
@@ -782,7 +792,7 @@
         <p class="hint" style="margin:10px 0 0">Liste écrite dans l’onglet UTILISATEURS du dépouillement ; chaque changement est noté dans l’onglet JOURNAL. Un changement de rôle compte dès l’action suivante de la personne.</p></section>
       <section class="panel webpanel"><h2>Rôles</h2><div class="form ro">
         <div class="f"><span class="label">Contributeur</span><span class="val">Consulte tout, pose des questions, complète les fiches décors, propose des modifications (cellules déco, contexte, ajout ou suppression de séquence, import d’un tableau) et des réponses aux questions.</span></div>
-        <div class="f"><span class="label">Administrateur</span><span class="val">Tout, plus : modifier et répondre directement, valider / corriger / refuser les propositions, annuler depuis l’historique, déposer les FDS, informations du projet, personnes et rôles.</span></div></div></section></div>`;
+        <div class="f"><span class="label">Administrateur</span><span class="val">Tout, plus : modifier et répondre directement, valider / corriger / refuser les propositions, annuler depuis l’historique, déposer les FDS, informations du projet, personnes et rôles.</span></div>${avecReperage() ? '<div class="f"><span class="label">Case « Repérage »</span><span class="val">Ajoute le bouton « ＋ Note » dans l’onglet Décors : envoyer des notes et des photos de repérage. Seuls les administrateurs lisent les notes des autres et les rangent.</span></div>' : ''}</div></section></div>`;
   };
   // jalon 4b : demandes d'accès envoyées depuis l'écran de connexion (onglet DEMANDES du Sheet)
   function demandesHTML() {
@@ -793,6 +803,7 @@
         <span class="pwho"><b>${esc(d.email)}</b><br><span class="hint">Demande du ${esc(dateLongue(d.date) || d.date)}</span>${d.message ? `<br><span class="dmsg">« ${esc(d.message)} »</span>` : ''}</span>
         <span class="pact"><input class="dnom" data-demnom="${esc(d.email)}" value="${esc(PERS.demNom[d.email] || '')}" placeholder="Prénom" aria-label="Prénom de ${esc(d.email)}" autocomplete="off"${dis}>
         ${roleSelect('dr-' + d.ligne, PERS.demRole[d.email] || '', `data-demrole="${esc(d.email)}" aria-label="Rôle à donner à ${esc(d.email)}"${dis}`)}
+        ${caseReperage(`data-demrep="${esc(d.email)}" aria-label="Repérage, ${esc(d.email)}"`, PERS.demRep[d.email], PERS.demRole[d.email], PERS.busy)}
         <button class="btn small primary" type="button" data-act="webDAccepter" data-email="${esc(d.email)}"${dis}>Accepter</button>
         <button class="btn small" type="button" data-act="webDRefuser" data-email="${esc(d.email)}"${dis}>Refuser</button></span></div>`).join('')}</div>
       <p class="hint" style="margin:10px 0 0">Accepter ajoute la personne avec le rôle choisi et lui envoie l’e-mail d’invitation. Refuser n’envoie rien. Demandes notées dans l’onglet DEMANDES du dépouillement.</p></section>`;
@@ -804,9 +815,15 @@
   });
   document.addEventListener('change', e => {
     const t = e.target;
-    if (t.id === 'pRole') PERS.form.role = t.value;
+    if (t.id === 'pRole') { PERS.form.role = t.value; if (avecReperage()) rerender(); }
+    else if (t.id === 'pRep') PERS.form.reperage = t.checked;
+    else if (t.dataset && t.dataset.demrep) PERS.demRep[t.dataset.demrep] = t.checked;
+    else if (t.dataset && t.dataset.prep) {
+      const p = (PERS.liste || []).find(x => x.email === t.dataset.prep), qui = p && (p.nom || p.email);
+      if (p) changerPersonne('modifierPersonne', { email: p.email, role: p.role, reperage: t.checked }, t.checked ? qui + ' peut envoyer des notes et des photos de repérage.' : qui + ' ne peut plus envoyer de notes de repérage.');
+    }
     else if (t.dataset && t.dataset.pemail) { PERS.edits[t.dataset.pemail] = t.value; PERS.ok = ''; rerender(); }
-    else if (t.dataset && t.dataset.demrole) PERS.demRole[t.dataset.demrole] = t.value;
+    else if (t.dataset && t.dataset.demrole) { PERS.demRole[t.dataset.demrole] = t.value; if (avecReperage()) rerender(); }
   });
   // ---------- jalon 3 : propositions, file d'attente, journal ----------
   // Contributeur : propose (validé par un administrateur), répond directement dans les colonnes QUESTIONS.
@@ -921,6 +938,7 @@
     if (fu) W.payload.dep.fusions = fu.map(x => x.split(':').map(Number)).filter(m => !(delta < 0 && m[0] === idx))
       .map(m => (m[0] >= idx + (delta < 0 ? 1 : 0) ? [m[0] + delta].concat(m.slice(1)) : m).join(':'));
   }
+  W.majLocale = () => majLocale();
   function majLocale() {
     W.rev++; W.payload.maj = new Date().toISOString();
     put('projet', W.payload);
@@ -954,20 +972,21 @@
     const iSeq = (g[h] || []).findIndex(t => cleCol(t) === cleCol(seqColName()));
     return (c.colonne == null || cleCol((g[h] || [])[c.col]) === cleCol(c.colonne)) && (c.seq == null || normSeq((g[c.ligne - 1] || [])[iSeq]) === normSeq(c.seq));
   };
-  // B : applique ce que le script a écrit (cellule, ligne ajoutée, ligne supprimée)
+  // B : applique ce que le script a écrit (cellule ou cellules, ligne ajoutée, ligne supprimée)
   function appliquer(rep) {
     const g = grille(); if (!g || !rep) return false;
-    if ((rep.cellule && !memeCase(rep.cellule)) || (rep.ligneAjoutee && rep.ligneAjoutee.titres && !memesTitres(rep.ligneAjoutee.titres))) {
+    const cases = (rep.cellules || []).concat(rep.cellule || []);
+    if (cases.some(c => !memeCase(c)) || (rep.ligneAjoutee && rep.ligneAjoutee.titres && !memesTitres(rep.ligneAjoutee.titres))) {
       log('le dépouillement a changé de colonnes ou de lignes : relecture');
       if (W.ecritures > 0) W.relireApres = true; else refresh(true);
       return true;
     }
     let change = false;
-    if (rep.cellule) change = poserCellule(rep.cellule.ligne, rep.cellule.col, rep.cellule.texte) || change;
+    cases.forEach(c => { change = poserCellule(c.ligne, c.col, c.texte) || change; });
     if (rep.ligneAjoutee && rep.ligneAjoutee.valeurs) { const a = rep.ligneAjoutee.apres; g.splice(a, 0, rep.ligneAjoutee.valeurs.slice()); decalerFonds(a, 1); change = true; }
     if (rep.ligneSupprimee) { const n = rep.ligneSupprimee; g.splice(n - 1, 1); decalerFonds(n - 1, -1); change = true; }
     if (change) majLocale();
-    return !!(rep.cellule || rep.ligneAjoutee || rep.ligneSupprimee);
+    return !!(cases.length || rep.ligneAjoutee || rep.ligneSupprimee);
   }
   // A : affichage immédiat d'une cellule ; renvoie de quoi revenir en arrière
   function essayer(ligne, col, texte) {
@@ -1227,13 +1246,16 @@
       PROP.jmsg = act === 'question posée' ? 'Annulé : la question est retirée de l’onglet QUESTIONS.'
         : act === 'séquence ajoutée' ? `Annulé : la séquence ${e0.seq} est retirée du dépouillement.`
         : act === 'séquence supprimée' ? `Annulé : la séquence ${e0.seq} est remise dans le dépouillement, à sa place.`
+        : act === 'intention rangée' ? 'Annulé : l’intention est retirée des pages décors' + (e0.colonne && (rep.cellules || []).length ? ' et de ' + pl(rep.cellules.length, 'case') + ' du dépouillement' : '') + ((rep.laisses || []).length ? ', sauf :' : '.')
         : act === 'informations du projet' ? 'Annulé : les informations du projet reprennent leur texte d’avant.'
         : numeros ? 'Annulé : ces séquences ont repris leur numéro d’avant.'
         : rep.versions ? 'Annulé : le numéro de version d’avant est remis.'
         : rep.pdt !== undefined ? 'Annulé : le plan de travail d’avant est remis en place.'
         : 'Annulé : le texte d’avant est remis dans le dépouillement' + (e0.onglet && !surDep ? ' (onglet ' + e0.onglet + ')' : '') + '.';
       // jalon 4b : fiches décors (onglet DECORS) et questions (onglet QUESTIONS) annulables aussi
+      if (act === 'intention rangée') PROP.laisses = rep.laisses || [];
       if (numeros) refresh(true);
+      else if (rep.intentions && W.payload) { W.payload.intentions = rep.intentions; W.payload.reperage = rep.reperage; if (!appliquer(rep)) majLocale(); }
       else if (rep.versions) versionsRecues(rep);
       else if (rep.decors && W.payload) { W.payload.decors = rep.decors; majLocale(); }
       else if (rep.questions && W.payload) { W.payload.questions = rep.questions; majLocale(); }
@@ -1376,13 +1398,15 @@
     W.payload = null; W.scen = {}; W.scenErr = {}; W.role = ''; W.droits = []; W.etape = { connexion: false, pret: false }; W.premiere = true; lastSnap = null; docs = {};
     Object.assign(PERS, { liste: null, demandes: [], proprio: '', edits: {}, ok: '', err: '' }); Object.assign(PROP, { open: null, liste: null, journal: null, imports: null, msg: {}, edits: {}, comments: {}, conflits: {}, lots: {}, lotMsg: '', ok: '' });
     Object.assign(EM, { prefs: null, form: null, ok: '', err: '' }); Object.assign(INFO, { edit: false, avant: null, lignes: [] }); Object.assign(XL, { analyse: null, ok: '', err: '' });
-    impReset(); IMP.memo = null; IMP.soumission = ''; if (W.oublierPdt) W.oublierPdt();
+    impReset(); IMP.memo = null; IMP.soumission = ''; if (W.oublierPdt) W.oublierPdt(); if (W.oublierReperage) W.oublierReperage();
     if (W.app && W.app.oublier) W.app.oublier();
     const fini = wipeLocal();
     setMsg('', ''); publish();
     return fini;
   }
   async function deconnecter(b) {
+    const reste = W.noteEnAttente ? W.noteEnAttente() : '';
+    if (reste && !b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Confirmer : ' + reste; b.classList.add('primary'); return; }
     if (W.ecritures > 0) { b.disabled = true; toast('Fin de l’enregistrement en cours, puis déconnexion…'); await chaine; }
     dropJeton(); W.email = ''; await oublierTout();
     log('déconnecté, copie de l’appareil effacée');
@@ -1402,12 +1426,12 @@
       PERS.ok = '';
       if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) { PERS.err = 'Indique une adresse e-mail valide.'; rerender(); return; }
       if (!f.role) { PERS.err = 'Choisis un rôle.'; rerender(); return; }
-      changerPersonne('ajouterPersonne', { email, role: f.role, nom: f.nom.trim() }, email + ' ajouté(e) : ' + ROLE_LAB[f.role].toLowerCase() + '.');
+      changerPersonne('ajouterPersonne', Object.assign({ email, role: f.role, nom: f.nom.trim() }, f.reperage && f.role !== 'administrateur' ? { reperage: true } : {}), email + ' ajouté(e) : ' + ROLE_LAB[f.role].toLowerCase() + '.');
     }
     else if (a === 'webDAccepter') {
       const em = b.dataset.email, r = PERS.demRole[em];
       if (!r) { PERS.err = 'Choisis le rôle à donner à ' + em + '.'; rerender(); return; }
-      changerPersonne('accepterAcces', { email: em, role: r, nom: (PERS.demNom[em] || '').trim() }, em + ' ajouté(e) : ' + ROLE_LAB[r].toLowerCase() + '.');
+      changerPersonne('accepterAcces', Object.assign({ email: em, role: r, nom: (PERS.demNom[em] || '').trim() }, PERS.demRep[em] && r !== 'administrateur' ? { reperage: true } : {}), em + ' ajouté(e) : ' + ROLE_LAB[r].toLowerCase() + '.');
     }
     else if (a === 'webDRefuser') {
       if (!b.dataset.armed) { b.dataset.armed = '1'; b.textContent = 'Confirmer le refus'; b.classList.add('primary'); return; }
@@ -1671,7 +1695,7 @@
     direMessages();
   }
   // ailleurs : on part vers un autre endroit de l'app, le focus n'est pas rendu au bouton d'origine
-  function fermerModal(ailleurs) { if (ailleurs) FEN.origine = null; QM.mode = ''; CM.open = false; CM.s = null; MOD = null; VT.docs = null; modal(''); }
+  function fermerModal(ailleurs) { if (ailleurs) FEN.origine = null; QM.mode = ''; CM.open = false; CM.s = null; MOD = null; VT.docs = null; if (W.noteFermee) W.noteFermee(); modal(''); }
   const aSaisie = () => MOD ? modChanges().length > 0 : VT.docs ? versionsTapees().length > 0 : QM.mode ? nettoyer(QM.texte) !== nettoyer(QM.avant)
     : !!(CM.open && CM.s && CM.col) && nettoyer(CM.texte) !== nettoyer(CM.actuel != null ? CM.actuel : CM.s.cells[CM.col]);
   const occupee = () => QM.busy || CM.busy || VT.busy;
@@ -1766,7 +1790,7 @@
   // Version 19 : une page quittée pour une séquence, un décor ou un jour de FDS est retrouvée au retour comme elle était (retour), sauf si un
   // filtre a changé entre-temps ; passer par un autre onglet l'oublie.
   const DESSIN = { page: null, tenu: null, attente: null, vues: false, plis: {}, defauts: {}, saisie: null, defile: [], filtre: '', cmp: '', resume: '', quittees: {}, retour: null };
-  const DEFILENT = '.tablewrap, .xllist, .emdeclist';
+  const DEFILENT = '.tablewrap, .xllist, .emdeclist, .rpdecors, .compo';
   // parties repliables, par identifiant, sinon par classe, titre (sans ses nombres) et rang
   function plisDe(main) {
     const n = {}, out = {};
@@ -2316,7 +2340,11 @@
     } finally { ecritCase = false; }
   }
   // pour les écrans placés dans l'app (ecrans.js, tournage.js)
-  Object.assign(W, { ecrireCase, peutCol, caseEnAttente: (s, c) => (caseEnAttente(s, c) ? EN_ATTENTE : ''), fenetre: { ouvrir: modal, tete: fenTete, fermer: fermerModal } });
+  Object.assign(W, { ecrireCase, peutCol, caseEnAttente: (s, c) => (caseEnAttente(s, c) ? EN_ATTENTE : ''), estAdmin,
+    // reperage.js : appels, copie de l'appareil, cases du dépouillement
+    outils: { call: (a, x) => call(a, x), refresh, refusal, relire, seqText, seqColName, params, hasard, quand, lireCase: (s, c) => propre(lireCellule(s.row, colIdx(c.key))).trim(), garder: put, relireCopie: get,
+      oublier: async k => { await dbReady; try { await kv('delete', k); } catch (e) {} }, rerenderXl: () => rerenderXl(), journalChange: () => { PROP.journal = null; } },
+    fenetre: { ouvrir: modal, tete: fenTete, fermer: fermerModal } });
 
   // ---------- version 16 : passage du scénario → case du tableau (page séquence) ----------
   // On sélectionne un passage du scénario ; clic droit (ordinateur) ou bouton « Ajouter au tableau » (téléphone) ; on choisit la
@@ -3311,7 +3339,7 @@
     if (r.fait === 'remplace') {
       const compte = [r.nouvelles ? pl(r.nouvelles, 'nouvelle') : '', r.retirees ? pl(r.retirees, 'retirée') : '', r.renumerotees ? pl(r.renumerotees, 'a changé', 'ont changé') + ' de numéro' : ''].filter(Boolean).join(', ');
       return `<div class="impstep" id="impRes"><p class="log">Dépouillement remplacé : ${pl(r.lignes, 'séquence')} (${r.avant.toLocaleString('fr-FR')} avant)${compte ? '. ' + compte : ''}. ${r.couleurs == null ? '' : 'Les couleurs sont celles du tableau. '}L’état d’avant est gardé dans l’Historique.</p>${impNumerosApres(r)}
-        ${r.conflits && r.conflits.length ? `<div class="ecartbox" role="note">${listeDite(r.conflits)}</div>` : ''}${confImport(r.import, 'webImpForcer')}
+        ${W.aRemettreHTML ? W.aRemettreHTML() : ''}${r.conflits && r.conflits.length ? `<div class="ecartbox" role="note">${listeDite(r.conflits)}</div>` : ''}${confImport(r.import, 'webImpForcer')}
         <div class="row"><a class="btn primary" href="#sequences">Voir le dépouillement</a>${PROP.impConf ? '' : `<button class="btn" type="button" data-act="webImpUndo" data-imp="${esc(r.import)}" id="impUndo"${dis}>${IMP.armed ? 'Confirmer : remettre l’état d’avant' : 'Annuler le remplacement'}</button>`}<button class="btn" type="button" data-act="webImpReset"${dis}>Importer un autre tableau</button></div></div>`;
     }
     const dont = [r.ajoutees ? pl(r.ajoutees, 'séquence ajoutée', 'séquences ajoutées') : '', cols.length ? pl(cols.length, 'colonne créée', 'colonnes créées') + ' (' + cols.map(c => '« ' + c + ' »').join(', ') + ')' : ''].filter(Boolean).join(' et ');
@@ -3408,7 +3436,7 @@
     const dv = W.payload && W.payload.drive; if (!dv || !dv.dossier) return '';
     const lien = (f, cls) => `<a class="dmi${cls ? ' ' + cls : ''}" href="${esc(f.url)}" target="_blank" rel="noopener">${DOSSIER}<span>${esc(f.nom)}</span><span class="dmx" aria-hidden="true">↗</span></a>`;
     return `<div class="drivebg" data-act="webDriveClose"></div><div class="drivemenu" id="driveMenu" role="group" aria-label="Dossiers du projet dans Drive"><div class="dmhead"><b>Dossiers du projet</b><span class="hint">Un clic ouvre Drive dans ce dossier.</span></div>
-      ${lien(dv.dossier, 'dmroot')}${(dv.dossiers || []).map(f => lien(f)).join('')}${(dv.dossiers || []).length ? '' : '<p class="hint" style="margin:6px 12px">Aucun sous-dossier.</p>'}</div>`;
+      ${lien(dv.dossier, 'dmroot')}${(dv.dossiers || []).map(f => lien(f)).join('')}${(dv.dossiers || []).length ? '' : '<p class="hint" style="margin:6px 12px">Aucun sous-dossier.</p>'}${W.payload.consultation ? lien({ url: W.payload.consultation.url, nom: 'Tableau de consultation' }, 'dmconsult') : ''}</div>`;
   }
   function majBarre() {
     let el = document.getElementById('webHBtns');

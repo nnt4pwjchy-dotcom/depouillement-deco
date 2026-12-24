@@ -3,8 +3,9 @@
 # Construit les deux pages, importe le jeu de test inventé (tests/fixtures, recréé par make_fixtures.py),
 # ouvre chaque onglet sur ordinateur et sur téléphone, contrôle les chiffres clés, exporte la page équipe,
 # la passe au nettoyage de Google (google_strip.py) et la rouvre. Lance ensuite les suites de l'app web : test_script.js, test_numeros.js,
-# test_couleurs.js, test_lecteurs.js, test_web.py et test_banc.py. Sortie : liste OK / ÉCHEC, code 1 si un test échoue.
+# test_couleurs.js, test_reperage.js, test_lecteurs.js, test_web.py et test_banc.py. Sortie : liste OK / ÉCHEC, code 1 si un test échoue.
 import asyncio, json, os, subprocess, sys, tempfile, re
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from playwright.async_api import async_playwright
 
@@ -270,12 +271,17 @@ async def main():
     # version 20 : les couleurs d'un tableau, lues dans le fichier, écrites puis annulées (vrai script dans un faux Google)
     r = subprocess.run(['node', str(ROOT / 'tests' / 'test_couleurs.js')], capture_output=True, text=True)
     check('couleurs d’un tableau (tests/test_couleurs.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
+    # version 23 : notes de repérage, dossiers réglables, tableau de consultation
+    r = subprocess.run(['node', str(ROOT / 'tests' / 'test_reperage.js')], capture_output=True, text=True)
+    check('repérage, dossiers et consultation (tests/test_reperage.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
     # version 18 : lecteurs de PDF et de tableaux
     r = subprocess.run(['node', str(ROOT / 'tests' / 'test_lecteurs.js')], capture_output=True, text=True)
     check('lecteurs (tests/test_lecteurs.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
     # test_web.py : app avec un script simulé ; test_banc.py (version 18) : app et vrai script, dans un faux Google
-    for nom, fichier in (('app web', 'test_web.py'), ('app et script ensemble', 'test_banc.py')):
-        r = subprocess.run([sys.executable, str(ROOT / 'tests' / fichier)], capture_output=True, text=True)
+    # Lancées ensemble (indépendantes) : chacune a son navigateur et son serveur
+    suites = (('app web', 'test_web.py'), ('app et script ensemble', 'test_banc.py'))
+    with ThreadPoolExecutor() as ex: faits = list(ex.map(lambda x: subprocess.run([sys.executable, str(ROOT / 'tests' / x[1])], capture_output=True, text=True), suites))
+    for (nom, fichier), r in zip(suites, faits):
         print(''.join(l + '\n' for l in r.stdout.splitlines() if l.startswith('ÉCHEC')), end='')
         check(f'{nom} (tests/{fichier}) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-800:] + r.stderr[-300:])
     bad = [r for r in results if not r[0]]

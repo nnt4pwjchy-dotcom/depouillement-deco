@@ -95,10 +95,13 @@ function creerMonde(options) {
   const affiche = c => c == null ? '' : typeof c === 'string' ? c : c.a;
   const valeur = c => c == null ? '' : typeof c === 'string' ? c : 'd' in c ? c.d : 'n' in c ? c.n : 'b' in c ? c.b : c.a;
   const cle = (r, c) => r + ':' + c;
+  // mise en forme d'une case, autre que son fond : ce que Google rend quand rien n'a été réglé
+  const FORMES = { FontColors: '#000000', FontWeights: 'normal', FontSizes: 10, VerticalAlignments: 'bottom', Wraps: false };
+  const touche = F => { if (!F.ailleurs) M.fichierSheet.maj = M.maintenant(); };   // une écriture dans le Sheet du projet change sa date dans Drive
 
   class Feuille {
     constructor(nom, lignes) {
-      Object.assign(this, { nom, maxR: o.maxR, maxC: o.maxC, bg: new Map(), notes: new Map(), gras: new Map(), merges: [] });   // gras : mots mis en forme dans une case
+      Object.assign(this, { nom, maxR: o.maxR, maxC: o.maxC, bg: new Map(), notes: new Map(), gras: new Map(), merges: [], formes: {}, largeurs: {}, figees: 0, figeesC: 0 });   // gras : mots mis en forme dans une case
       this.v = (lignes || []).map(l => l.map(x => typeof x === 'string' ? x : saisir(x)));   // les données de départ sont déjà du texte
       while (this.maxR < this.v.length) this.maxR += 500;
       this.maxC = Math.max(this.maxC, ...this.v.map(l => l.length));
@@ -120,6 +123,7 @@ function creerMonde(options) {
       }
       this.merges = this.merges.map(([r, c, nr, nc]) => { const y = ou(r, c); return y && [...y, nr, nc]; }).filter(Boolean);
     }
+    former(k, r, c, x) { (this.formes[k] = this.formes[k] || new Map()).set(cle(r, c), x); }
     fond(r, c, x) { if (x == null || x === '#ffffff') this.bg.delete(cle(r, c)); else this.bg.set(cle(r, c), x); }
     // pour les tests : tout le texte affiché, et les lignes par titre de colonne
     txt() { const R = this.dernR(), C = this.dernC(); return Array.from({ length: R }, (_, i) => Array.from({ length: C }, (_, j) => affiche(this.lire(i + 1, j + 1)))); }
@@ -136,7 +140,7 @@ function creerMonde(options) {
     }
     grille(f) { return Array.from({ length: this.nr }, (_, i) => Array.from({ length: this.nc }, (_, j) => f(this.r + i, this.c + j, i, j))); }
     lire(f) { cout('sheet.lire', this.nr * this.nc); return this.grille(f); }
-    ecrire(n, f) { cout('sheet.ecrire', n); this.grille(f); return this; }
+    ecrire(n, f) { cout('sheet.ecrire', n); touche(this.F); this.grille(f); return this; }
     getDisplayValues() { return this.lire((r, c) => affiche(this.F.lire(r, c))); }
     getValues() { return this.lire((r, c) => valeur(this.F.lire(r, c))); }
     getBackgrounds() { return this.lire((r, c) => this.F.bg.get(cle(r, c)) || '#ffffff'); }
@@ -161,7 +165,7 @@ function creerMonde(options) {
     }
     merge() { this.F.merges.push([this.r, this.c, this.nr, this.nc]); return this.ecrire(1, () => {}); }
     clearContent() { return this.ecrire(1, (r, c) => this.F.ecrire(r, c, '')); }
-    setWrap() { return this; }
+    setWrap(x) { return this.ecrire(1, (r, c) => this.F.former('Wraps', r, c, x)); }
     copyTo(P, opt) {
       P.grille((r, c, i, j) => {
         const r0 = this.r + i % this.nr, c0 = this.c + j % this.nc;
@@ -179,9 +183,21 @@ function creerMonde(options) {
     getNumColumns() { return this.nc; }
   }
 
+  for (const [k, defaut] of Object.entries(FORMES)) {
+    Plage.prototype['get' + k] = function () { return this.lire((r, c) => { const m = this.F.formes[k]; return m && m.has(cle(r, c)) ? m.get(cle(r, c)) : defaut; }); };
+    Plage.prototype['set' + k] = function (t) { this.taille(t); return this.ecrire(this.nr * this.nc, (r, c, i, j) => this.F.former(k, r, c, t[i][j])); };
+  }
+
   class Onglet {
     constructor(F) { this.F = F; }
     getName() { return this.F.nom; }
+    setName(n) { this.F.nom = n; return this; }
+    getColumnWidth(c) { return this.F.largeurs[c] || 100; }
+    setColumnWidth(c, l) { cout('sheet.ecrire', 1); this.F.largeurs[c] = l; return this; }
+    getFrozenRows() { return this.F.figees; }
+    getFrozenColumns() { return this.F.figeesC; }
+    setFrozenRows(n) { this.F.figees = n; }
+    setFrozenColumns(n) { this.F.figeesC = n; }
     getDataRange() { return new Plage(this.F, 1, 1, Math.max(1, this.F.dernR()), Math.max(1, this.F.dernC())); }
     getRange(r, c, nr, nc) { return new Plage(this.F, r, c, nr == null ? 1 : nr, nc == null ? 1 : nc); }
     getLastRow() { cout('sheet.meta'); return this.F.dernR(); }
@@ -189,7 +205,7 @@ function creerMonde(options) {
     getMaxRows() { return this.F.maxR; }
     getMaxColumns() { return this.F.maxC; }
     appendRow(l) {
-      cout('sheet.ajouter', l.length);
+      cout('sheet.ajouter', l.length); touche(this.F);
       const r = this.F.dernR() + 1;
       this.F.maxR = Math.max(this.F.maxR, r);
       l.map(saisir).forEach((x, j) => this.F.ecrire(r, j + 1, x));
@@ -198,7 +214,7 @@ function creerMonde(options) {
     insertRowAfter(r) { return this.insertRowsAfter(r, 1); }
     insertRowsBefore(r, n) { return this.insertRowsAfter(r - 1, n, r); }
     insertRowsAfter(r, n, comme) {   // les nouvelles lignes reprennent la mise en forme de celle du dessus (insertRowsBefore : de celle du dessous)
-      cout('sheet.inserer', n);
+      cout('sheet.inserer', n); touche(this.F);
       if (r < 0 || r > this.F.maxR || (comme || r) > this.F.maxR) throw new Error('Ces lignes sont hors limites.');
       const F = this.F, modele = [...F.bg].filter(([k]) => Number(k.split(':')[0]) === (comme || r));
       while (F.v.length < r) F.v.push([]);
@@ -208,13 +224,13 @@ function creerMonde(options) {
       return this;
     }
     insertColumnsAfter(c, n) {
-      cout('sheet.inserer', n);
+      cout('sheet.inserer', n); touche(this.F);
       for (const l of this.F.v) { while (l.length < c) l.push(''); l.splice(c, 0, ...Array(n).fill('')); }
       this.F.maxC += n; this.F.decaler((r, x) => [r, x > c ? x + n : x]);
       return this;
     }
     deleteColumn(c) {
-      cout('sheet.supprimer', 1);
+      cout('sheet.supprimer', 1); touche(this.F);
       if (c < 1 || c > this.F.maxC) throw new Error('Ces colonnes sont hors limites.');
       for (const l of this.F.v) if (l.length >= c) l.splice(c - 1, 1);
       this.F.maxC--; this.F.decaler((r, x) => x === c ? null : [r, x > c ? x - 1 : x]);
@@ -222,7 +238,7 @@ function creerMonde(options) {
     }
     deleteRow(r) { return this.deleteRows(r, 1); }
     deleteRows(r, n) {
-      cout('sheet.supprimer', n);
+      cout('sheet.supprimer', n); touche(this.F);
       if (r < 1 || r + n - 1 > this.F.maxR) throw new Error('Ces lignes sont hors limites.');
       if (n >= this.F.maxR - (this.F.figees || 0)) throw new Error('Impossible de supprimer toutes les lignes non figées.');
       this.F.v.splice(r - 1, n);
@@ -257,17 +273,20 @@ function creerMonde(options) {
     getFoldersByName: n => { cout('drive.chercher'); return suite(presents(f.dossiers).filter(x => x.nom === n), apiDossier); },
     getFiles: () => { cout('drive.chercher'); return suite(presents(f.fichiers), apiFichier); },
     getFilesByName: n => { cout('drive.chercher'); return suite(presents(f.fichiers).filter(x => x.nom === n), apiFichier); },
+    createShortcut: id => { cout('drive.creer'); if (f.lectureSeule) throw new Error(ABSENT); return apiFichier(Object.assign(M.fichier(M.fichiers[id].nom, 'application/vnd.google-apps.shortcut', f, ''), { cible: id })); },
     createFolder: n => { cout('drive.creer'); return apiDossier(M.dossier(n, f)); },
-    createFile: (n, contenu, mime) => { cout('drive.creer'); return apiFichier(typeof n === 'object' ? M.fichier(n.nom, n.mime, f, n.octets) : M.fichier(n, mime, f, Buffer.from(contenu, 'utf8'))); },
+    createFile: (n, contenu, mime) => { cout('drive.creer'); if (f.lectureSeule) throw new Error('Accès refusé : DriveApp.'); return apiFichier(typeof n === 'object' ? M.fichier(n.nom, n.mime, f, n.octets) : M.fichier(n, mime, f, Buffer.from(contenu, 'utf8'))); },
   });
   const apiFichier = d => ({
     getId: () => d.id, getName: () => { cout('drive.meta'); return d.nom; }, getMimeType: () => d.mime, getSize: () => d.octets.length, getUrl: () => 'https://drive.test/file/d/' + d.id,
     getLastUpdated: () => new HDate(d.maj), isTrashed: () => d.corbeille, setTrashed: v => { cout('drive.creer'); d.corbeille = v; },
     getParents: () => suite(d.parent ? [d.parent] : [], apiDossier), getBlob: () => { cout('drive.telecharger', Math.round(d.octets.length / 1000)); return blob(d.octets, d.mime, d.nom); },
-    getOwner: () => ({ getEmail: () => d.proprio || o.proprio }), getEditors: () => adresses(d.editeurs), getViewers: () => adresses(d.lecteurs), getSharingAccess: () => d.acces || 'PRIVATE',
+    getOwner: () => ({ getEmail: () => d.proprio || o.proprio }), getEditors: () => adresses((d.editeurs || []).concat(d.parent && d.parent.editeurs || [])), getViewers: () => adresses(d.lecteurs), getSharingAccess: () => d.acces || 'PRIVATE',
+    getDescription: () => d.description || null, setDescription: t => { d.description = t; },
     makeCopy: (n, dossier) => { cout('drive.creer'); return apiFichier(M.fichier(n, d.mime, dossier ? M.dossiers[dossier.getId()] : d.parent, d.octets)); },
   });
   const ouvrir = (liste, api) => id => { cout('drive.ouvrir'); if (!liste[id]) throw new Error(ABSENT); return api(liste[id]); };
+  M.monDrive = M.dossier('Mon Drive', null);
   M.racine = M.dossier('TEST (projet inventé)', null);
   M.fichierSheet = M.fichier(o.nom, 'application/vnd.google-apps.spreadsheet', M.racine, '');
 
@@ -282,7 +301,16 @@ function creerMonde(options) {
     cout('sheet.ouvrir');
     const x = M.autresClasseurs[id];   // { nom de l'onglet: Feuille }
     if (!x) throw new Error('Autorisation refusée ou document introuvable.');
-    return { getName: () => (M.fichiers[id] || {}).nom, getSheets: () => Object.values(x).map(F => new Onglet(F)), getSheetByName: n => x[n] ? new Onglet(x[n]) : null };
+    const d = M.fichiers[id] || {};
+    return { getName: () => d.nom, getId: () => id, getUrl: () => 'https://docs.test/' + id,
+      addViewer: e => { cout('drive.creer'); if ((M.adressesRefusees || []).includes(e)) throw new Error('Adresse e-mail non valide : ' + e); d.lecteurs = (d.lecteurs || []).filter(x => x !== e).concat(e); },
+      removeViewer: e => { cout('drive.creer'); d.lecteurs = (d.lecteurs || []).filter(x => x !== e); }, getSheets: () => Object.values(x).map(F => new Onglet(F)), getSheetByName: n => x[n] ? new Onglet(x[n]) : null };
+  }
+  function nouveauClasseur(nom) {   // toujours dans « Mon Drive »
+    cout('drive.creer');
+    const d = M.fichier(nom, 'application/vnd.google-apps.spreadsheet', M.monDrive, '');
+    M.autresClasseurs[d.id] = { 'Feuille 1': Object.assign(new Feuille('Feuille 1', []), { ailleurs: true }) };
+    return autreClasseur(d.id);
   }
   const octets = s => Buffer.byteLength(String(s));
   const props = {
@@ -345,8 +373,8 @@ function creerMonde(options) {
   function contexte() {
     const c = {
       JSON, Math, Date: HDate, String, Number, Object, Array, encodeURIComponent, decodeURIComponent, RegExp, isNaN, parseInt, parseFloat, console,
-      SpreadsheetApp: { getActiveSpreadsheet: () => classeur, flush: () => cout('sheet.flush'), openById: autreClasseur },
-      DriveApp: { getFileById: ouvrir(M.fichiers, apiFichier), getFolderById: ouvrir(M.dossiers, apiDossier), getRootFolder: () => apiDossier(M.racine) },
+      SpreadsheetApp: { getActiveSpreadsheet: () => classeur, flush: () => cout('sheet.flush'), openById: autreClasseur, create: nouveauClasseur },
+      DriveApp: { getFileById: ouvrir(M.fichiers, apiFichier), getFolderById: ouvrir(M.dossiers, apiDossier), getRootFolder: () => apiDossier(M.monDrive) },
       MimeType: { PDF: 'application/pdf', GOOGLE_SHEETS: 'application/vnd.google-apps.spreadsheet', PLAIN_TEXT: 'text/plain' },
       LockService: { getScriptLock: () => ({ waitLock: attendreVerrou, tryLock: () => !M.verrouOccupe, releaseLock: () => {} }) },
       UrlFetchApp: { fetch: lireJeton },

@@ -47,7 +47,7 @@ function parLieuTournage() {
 function viewDecors() {
   const vues = vuesDecors(), vue = vueDecors(), V = vue === 'tour' ? parLieuTournage() : parLieuScenario();
   const nd = new Set(avecNom(V.decors).map(d => d.dk)).size, mots = V.mots.concat(pluriel(nd, 'décor'), S.ep !== '' ? epName(+S.ep) : '').filter(Boolean);
-  const tete = `<div class="view-title"><h1>Décors</h1><span class="hint num">${mots.map(esc).join(' · ')}</span></div>
+  const tete = `<div class="view-title"><h1>Décors</h1><span class="hint num">${mots.map(esc).join(' · ')}</span>${boutonsReperage()}</div>
     <div class="filters">${vues.length > 1 ? `<div class="seg dvues" role="group" aria-label="Présentation">${vues.map(([v, nom]) => `<button data-act="decMode" data-val="${v}" aria-pressed="${vue === v}">${nom}</button>`).join('')}</div>` : ''}
       <label class="decq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="decQ" type="search" placeholder="Filtrer les décors…" aria-label="Filtrer les décors par nom" value="${esc(S.decQ || '')}" autocomplete="off"></label>
       ${V.ligne}</div>
