@@ -4,6 +4,55 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Version 24 (24 décembre 2026, script v24-2) : audit d'ergonomie et cinq défauts du code
+
+Audit de la version 23 : points 1 à 11 validés par Corentin le 24/12/2026 (le 12, titre du tableau sur ordinateur, est refusé). Cinq défauts trouvés à la relecture du code, corrigés dans la même version. La version 23 n'avait pas été publiée : une seule PR et un seul script pour les deux. `src/app/` (v4) ne change pas.
+
+Ergonomie :
+- **Décors, « Par épisode »** : chaque épisode ne compte et ne montre plus que ses propres séquences. Épisodes d'un décor écrits « ép. 1, 2 » au lieu de cases qui ressemblaient à des boutons. Au téléphone, « Filtres » passe à côté du champ : le premier décor remonte d'environ 200 px.
+- **Recherche** : les pages des décors trouvés, avant les séquences.
+- **Questions** : « ＋ Question » dans l'onglet (la séquence tapée est vérifiée, son décor affiché). « Répondre » sur les questions écrites dans une colonne QUESTIONS du dépouillement : la réponse est une ligne de l'onglet QUESTIONS, dont la nouvelle colonne COLONNE nomme la colonne d'origine. La case du dépouillement ne change jamais. Une réponse par case ; si le texte de la case change, la réponse reste affichée comme une question à part. Un contributeur propose, un administrateur valide.
+- **Page séquence, téléphone** : le numéro et le décor restent visibles sous les onglets ; appuyer sur un texte ouvre « Modifier » sur ce champ (le crayon reste).
+- **Couleur d'un numéro** : partout INT/EXT et JOUR/NUIT, avec une légende (avant, la couleur de la case DECOR dans Tournage, la FDS et le bandeau).
+- **Prénoms** (colonne NOM d'UTILISATEURS) dans les demandes et l'Historique ; l'adresse seulement s'il n'y a pas de prénom.
+- **Téléphone** : « retour » ferme le menu Drive et reste sur la page ; versions du scénario et du PDT en haut de Projet.
+
+Défauts corrigés :
+1. **App fermée avant la réponse de Google** : chaque texte envoyé (cases, questions, réponses, fiche décor, remarque, séquence ajoutée) est gardé sur l'appareil avec sa clé (`envoi`, localStorage `envoi:`) et repart à l'ouverture suivante, pour le même compte. La clé empêche d'écrire deux fois. Au-delà de 5 h 30 (le script oublie les clés au bout de 6 h) rien ne part tout seul : le texte est remontré. Un texte pas encore confirmé n'entre plus dans la copie de l'appareil (`garderCopie`).
+2. **Envoi refusé pendant une autre saisie** : la fenêtre ouverte n'est plus remplacée ; un message le dit et le texte refusé se rouvre ensuite (`mettreEnAttente`, `ouvrirAttente`).
+3. **Page rechargée pendant une saisie** (Modifier, question, réponse, crayon) : le texte est gardé à chaque frappe (`saisies:`) et la fenêtre revient. Les deux gardes s'effacent à la déconnexion.
+4. **Sheet modifié à la main pendant un import** : titres et numéros de séquence relus avant chaque paquet (`depBouge_`). Si une ligne ou une colonne a bougé, l'import s'arrête, le dit, et se reprend. Il reste une fraction de seconde entre la relecture et l'écriture : l'écran demande donc de ne pas toucher au Sheet pendant l'import.
+5. **Tableau de consultation en échec** : nouvel essai après 30 min, puis 1 h, 2 h… (6 h au plus), noté avant de commencer, au lieu de toutes les 5 minutes. « Mettre à jour » essaie tout de suite.
+
+Ménage des vieilles sauvegardes (`menageVersions_`, script v24-2, demandé par Corentin le 24/12/2026 au soir) :
+- Une fois par semaine, dans le déclencheur de 3 h déjà en place, après la photo de la nuit (si elle échoue, pas de ménage). Tout est gardé 30 jours ; au-delà, la dernière photo et la dernière copie complète de chaque mois. Les 8 dernières copies complètes restent de toute façon.
+- Mise à la corbeille de Drive seulement (Google la vide au bout de 30 jours). 40 fichiers par nuit au plus, la suite la nuit d'après.
+- Seulement les fichiers du dossier VERSIONS qui ont exactement le nom et le type donnés par le script et appartiennent à son compte.
+- Une sauvegarde citée dans le JOURNAL n'est jamais rangée, même ancienne : elle sert à annuler un import, une reprise de couleurs ou un PDT. Les PDT d'avant (`pdt-…`) sont tous dans ce cas, ils restent donc tous.
+- Noté dans l'Historique avec le nom des fichiers. Rien n'est effacé du JOURNAL.
+
+- **App et script se publient dans n'importe quel ordre** : app v24 avec script v20-1, app v22 avec script v24. Avec l'ancien script, « Répondre » sur les questions du tableau et les prénoms n'apparaissent pas, et Projet › À vérifier le dit.
+- Tests ajoutés : `tests/test_version24.js`, scénarios `envoi_repris`, `fenetre_occupee`, `saisie_rechargee`, `audit_telephone`, `reponse_colonne` de `tests/test_banc.py`. `BANC_SCRIPT=chemin/Code.gs` lance le banc avec un autre script ; `test_banc.py nom…` ne lance que ces essais, `1/2` une moitié.
+- Pas testé : Safari, vrai iPhone, vraies données, Google en ligne.
+
+## Version 23 (24 décembre 2026, script v23-1) : notes de repérage, dossiers de l'équipe, tableau de consultation
+
+Demandé par Corentin le 24/12/2026 (points 32, 33 et 35 de sa liste, maquette validée le même jour). `src/app/` (v4) ne change pas. Rien n'est deviné : l'app ne découpe pas une note, ne propose ni passage, ni colonne.
+
+- **« ＋ Note »** (onglet Décors et page d'un décor) : une note, des photos, ou les deux. Visible des personnes dont la case « Repérage » est cochée (Projet › Personnes, colonne REPERAGE d'UTILISATEURS) et des administrateurs ; le script refuse les autres (droit `reperer`). Le brouillon et les photos restent sur l'appareil (IndexedDB) jusqu'à l'envoi. La note part d'abord, puis les photos une par une ; après une coupure, « Reprendre l'envoi » continue sans rien envoyer deux fois (clé de la note, clé de chaque photo).
+- **Photos** : JPEG, PNG ou HEIC (reconnus à leurs premiers octets), 15 Mo et 60 par envoi au plus, dans le dossier choisi page Projet, sous « date - décor - nom d'origine ».
+- **« À ranger · N »** (administrateurs, `#aranger`) : absent quand il n'y a plus rien. On sélectionne un passage, on le reformule au besoin, on choisit décors et sous-décors, la colonne et les séquences (cochées d'avance), ou « Pas dans le tableau ». Le texte s'ajoute à la suite de chaque case. Une case changée entre-temps : rien n'est écrit, c'est dit.
+- **Encadré vert « Intentions déco »** en haut de la page d'un décor, pour toute l'équipe. « Dans le tableau » ne cite que les séquences dont la case contient vraiment ce texte.
+- **Annuler** : dans le message, sur la page du décor, dans la note, ou dans l'Historique. Retiré des pages et des cases ; une case réécrite à la main n'est pas touchée, elle est signalée. Pas de correction d'un texte déjà rangé : retirer, puis ranger à nouveau.
+- **Après « Remplacer tout le dépouillement »** : si des cases ont perdu leur intention, l'app propose de la remettre. Un décor renommé : son intention est à rattacher, dans « À ranger ».
+- **Page Projet, « Dossiers de l'équipe »** (administrateurs) : dossier racine (PARAMETRES › DOSSIER PROJET), dossier des photos (propriété `PHOTOS_REPERAGE`), vérifiés avant d'être enregistrés. Un lien ne donne aucun droit Google.
+- **Tableau de consultation** : un second Google Sheet avec le dépouillement seul, ses couleurs et ses largeurs. Créé dans « Mon Drive » du propriétaire et partagé en lecture, une par une, avec les personnes d'UTILISATEURS : dans le dossier de l'équipe il hériterait de ses droits de modification. Le dossier de l'équipe n'en reçoit qu'un raccourci. Recopié par le déclencheur de 5 minutes déjà en place (`envoyerAlertes`), seulement si le dépouillement a changé.
+- **Script** : onglets REPERAGES et INTENTIONS, créés au premier usage ; actions `envoyerNote`, `envoyerPhotoReperage`, `rangerPassage`, `laisserDeCote`, `terminerNote`, `retirerIntention`, `remettreIntentions`, `rattacherIntention`, `reglerDossiers`, `creerConsultation`, `majConsultation`.
+- **App et script se publient dans n'importe quel ordre** : l'app v22 marche avec le script v23-1, et l'app v23 avec le script v20-1 (tous les parcours d'avant, dans les deux sens). Tant que l'ancien script est en place, les nouveautés ne s'affichent pas et Projet › À vérifier le dit.
+- Code : `src/web/reperage.js` et `reperage.css` (nouveaux). Tests ajoutés : `tests/test_reperage.js`, scénarios `dossiers_equipe`, `notes_reperage` et `reperage_telephone` de `tests/test_banc.py`.
+
+Gestes : publier le script (coller, `testerDepuisEditeur`, Nouvelle version), fusionner la PR, puis régler les dossiers dans la page Projet et cocher « Repérage ». `installerAutomatismes` n'est pas à relancer.
+
 ## Version 22 (24 décembre 2026, script inchangé) : ranger et filtrer par ville de tournage
 
 Demandé par Corentin le 24/12/2026 : ranger les décors par lieu de l'histoire ou par lieu réel. La ville est celle que le PDT écrit pour la séquence (`villesTournage` dans tournage.js), telle quelle : « LYON » et « LYON ? » font deux villes, seules les majuscules ne comptent pas. Sans PDT, ou s'il n'écrit aucune ville, rien ne change à l'écran. Ni `script/Code.gs` ni `src/app/` (v4) ne changent.

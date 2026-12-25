@@ -171,7 +171,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version v20', r.ok === true && /^v20/.test(r.version));
+test('doGet répond avec la version v24', r.ok === true && /^v24/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -596,12 +596,12 @@ VERS.files[0].name = VERS.files[0].name.replace(/\d{4}-(\d{2})-(\d{2})/, '2026-0
 ctx.photoQuotidienne();
 test('photo quotidienne : nouvelle photo quand le dépouillement change', photos().length === 2);
 test('version 18 · copie complète : pas une deuxième dans la même semaine', copies().length === 1);
-{ // huit copies plus anciennes : la neuvième est faite au bout d'une semaine, la plus ancienne part à la corbeille
+{ // huit copies plus anciennes : la neuvième est faite au bout d'une semaine (les anciennes sont rangées par le ménage : tests/test_version24.js)
   const jourAvant = n => { const d = new Date(Date.now() - n * 86400000); return d.getFullYear() + '-' + p2(d.getMonth() + 1) + '-' + p2(d.getDate()); };
   copies()[0].name = 'Copie complète ' + jourAvant(7) + ' · TEST Jalon 1';
   for (let k = 2; k <= 8; k++) file('Copie complète ' + jourAvant(7 * k) + ' · TEST Jalon 1', 'application/vnd.google-apps.spreadsheet', VERS, Buffer.from(''));
   ctx.photoQuotidienne();
-  test('version 18 · copie complète : une par semaine, les 8 dernières gardées', copies().length === 8 && copies().some(f => f.name.includes(jourAvant(0))) && !copies().some(f => f.name.includes(jourAvant(56))));
+  test('version 18 · copie complète : une par semaine, la neuvième est faite', copies().length >= 8 && copies().some(f => f.name.includes(jourAvant(0))));
 }
 r = post({ action: 'projet', idToken: 'lect' });
 test('projet : liste des photos, la plus récente d’abord', r.photos.length === 2 && r.photos[0].nom > r.photos[1].nom);
@@ -642,7 +642,7 @@ r = post({ action: 'poserQuestion', idToken: 'lect', seq: '204', question: 'Le d
 test('question : sans destinataire refusée', !r.ok && r.code === 'INVALIDE');
 r = post({ action: 'poserQuestion', idToken: 'lect', seq: '204', question: 'Le dossier doit-il être lisible ?', pour: ['MES', 'déco'] });
 const Q1 = r.id;
-test('question : posée par un contributeur, sans validation, onglet QUESTIONS créé', r.ok && r.fait === 'posee' && SHEETS.QUESTIONS && SHEETS.QUESTIONS.length === 2 && SHEETS.QUESTIONS[0].join() === 'ID,SEQUENCE,QUESTION,POUR,POSEE PAR,POSEE LE,REPONSE,REPONDU PAR,REPONDU LE,EMAIL');
+test('question : posée par un contributeur, sans validation, onglet QUESTIONS créé', r.ok && r.fait === 'posee' && SHEETS.QUESTIONS && SHEETS.QUESTIONS.length === 2 && SHEETS.QUESTIONS[0].join() === 'ID,SEQUENCE,QUESTION,POUR,POSEE PAR,POSEE LE,REPONSE,REPONDU PAR,REPONDU LE,EMAIL,COLONNE');
 test('question : ligne complète (séquence, texte, pour, posée par)', (q => q[0] === Q1 && q[1] === '204' && q[2] === 'Le dossier doit-il être lisible ?' && q[3] === 'MES, DÉCO' && q[4] === 'Lecteur Fictif' && q[5] && !q[6])(SHEETS.QUESTIONS[1].map(affiche)));
 test('question : notée dans JOURNAL', (j => j.ACTION === 'question posée' && j.ONGLET === 'QUESTIONS' && j.SEQUENCE === '204')(jrn()[jrn().length - 1]));
 r = post({ action: 'projet', idToken: 'lect' });

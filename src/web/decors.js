@@ -3,7 +3,7 @@
 //   « Par lieu scénario » : la colonne LIEU du dépouillement, rangée par RÉGION s'il y en a une ;
 //   « Par lieu tournage » : la ville écrite dans le PDT (tournage.js), absente tant qu'aucun PDT n'écrit de ville. Un décor tourné dans deux
 //      villes est dans les deux, avec les séquences de chacune ; les séquences sans ville vont sous « Ville non renseignée » ;
-//   « Par épisode » : un tableau décors x épisodes, une liste par épisode au téléphone.
+//   « Par épisode » : un tableau décors x épisodes ; au téléphone, une liste par épisode (decorEpList), avec les seules séquences de l'épisode.
 const vuesDecors = () => [['ville', hasVille() ? 'Par lieu scénario' : 'Cartes']].concat(villesConnues() ? [['tour', 'Par lieu tournage']] : [], multiEp() ? [['ep', 'Par épisode']] : []);
 function vueDecors() { const v = S.decMode || store.get('decMode'); return vuesDecors().some(x => x[0] === v) ? v : 'ville'; }
 const avecNom = L => L.filter(d => d.name !== '(sans décor)');
@@ -47,12 +47,11 @@ function parLieuTournage() {
 function viewDecors() {
   const vues = vuesDecors(), vue = vueDecors(), V = vue === 'tour' ? parLieuTournage() : parLieuScenario();
   const nd = new Set(avecNom(V.decors).map(d => d.dk)).size, mots = V.mots.concat(pluriel(nd, 'décor'), S.ep !== '' ? epName(+S.ep) : '').filter(Boolean);
-  const tete = `<div class="view-title"><h1>Décors</h1><span class="hint num">${mots.map(esc).join(' · ')}</span></div>
-    <div class="filters">${vues.length > 1 ? `<div class="seg dvues" role="group" aria-label="Présentation">${vues.map(([v, nom]) => `<button data-act="decMode" data-val="${v}" aria-pressed="${vue === v}">${nom}</button>`).join('')}</div>` : ''}
-      <label class="decq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="decQ" type="search" placeholder="Filtrer les décors…" aria-label="Filtrer les décors par nom" value="${esc(S.decQ || '')}" autocomplete="off"></label>
+  const tete = `<div class="view-title vtserre"><h1>Décors</h1><span class="hint num">${mots.map(esc).join(' · ')}</span>${boutonsReperage()}</div>
+    <div class="filters fdecors">${vues.length > 1 ? `<div class="seg dvues" role="group" aria-label="Présentation">${vues.map(([v, nom]) => `<button data-act="decMode" data-val="${v}" aria-pressed="${vue === v}">${nom}</button>`).join('')}</div>` : ''}
+      <label class="decq"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-4-4"/></svg><input id="decQ" type="search" placeholder="Filtrer les décors…" aria-label="Filtrer les décors par nom" value="${esc(S.decQ || '')}" autocomplete="off"></label>${V.feuille ? `<button class="btn smonly${V.poses ? ' on' : ''}" type="button" data-act="sheet" data-val="decors">Filtres${V.poses ? ' · ' + V.poses : ''}</button>` : ''}
       ${V.ligne}</div>
     ${S.sheet === 'decors' ? '<div class="sheetbg smonly" data-act="sheet" data-val=""></div>' : ''}
-    <div class="mtools smonly">${V.feuille ? `<button class="btn${V.poses ? ' on' : ''}" type="button" data-act="sheet" data-val="decors">Filtres${V.poses ? ' · ' + V.poses : ''}</button>` : ''}</div>
     <div class="dfilt fsheet${S.sheet === 'decors' ? ' open' : ''}">${sheetHead('Filtres', V.poses ? 'clearDec' : '')}
     ${V.feuille}
     ${sheetFoot('Voir ' + pluriel(nd, 'décor'))}</div>
@@ -61,7 +60,7 @@ function viewDecors() {
   if (S.decQ && !nd) return `${tete}<div class="empty" style="padding:28px 0"><h2>Aucun décor ne contient « ${esc(S.decQ)} »</h2><p>Le filtre cherche dans les noms des décors et des sous-décors${V.poses ? ', ' + V.ou : ''}.</p></div>${legende}`;
   if (vue === 'ep') return tete + (window.matchMedia('(max-width: 760px)').matches ? decorEpList() : decorMatrix());
   if (vue === 'ville' && !hasVille()) return `${tete}<div class="grid2">${V.decors.map(decorCard).join('')}</div>${legende}`;
-  const parEp = L => (multiEp() && S.ep === '' ? `<span class="epsplit">${S.eps.filter(e => L.some(s => s.ep === e)).map(e => `<span>${esc(epName(e))} <b class="num">${L.filter(s => s.ep === e).length}</b></span>`).join('')}</span>` : '');
+  const parEp = L => (multiEp() && S.ep === '' ? `<span class="epsplit nosm">${S.eps.filter(e => L.some(s => s.ep === e)).map(e => `<span>${esc(epName(e))} <b class="num">${L.filter(s => s.ep === e).length}</b></span>`).join('')}</span>` : '');
   const seqs = v => v.decors.flatMap(d => d.seqs);
   return tete + (vue === 'tour' ? annonceDecales('ville') : '') + V.groupes.map(x => (x.type === 'region'
     ? `<div class="rhead"><span class="lvl reg">Région</span><h2>${esc(x.g.name)}</h2><span class="num">${x.nl} lieu${x.nl > 1 ? 'x' : ''} · ${pluriel(x.nd, 'décor')} · ${x.n} séq.</span>${parEp(x.lx.flatMap(seqs))}</div>`
@@ -69,6 +68,20 @@ function viewDecors() {
       <div class="vhead"><span class="lvl">${x.type === 'ville' ? 'Ville' : 'Lieu'}</span><h2>${esc(x.v.name)}</h2><span class="num">${pluriel(avecNom(x.v.decors).length, 'décor')} · ${x.v.n} séq.</span>
         ${parEp(seqs(x.v))}</div>
       <div class="dlist">${x.v.decors.map(decorRow).join('')}</div></section>`)).join('') + legende;
+}
+// téléphone, « Par épisode » : une liste par épisode (le tableau ne tient pas), chaque décor avec ses séquences de cet épisode seulement
+function decorEpList() {
+  return S.eps.filter(e => S.ep === '' || String(e) === String(S.ep)).map(e => {
+    const seqs = S.all.filter(s => s.ep === e), ds = avecNom(hasVille() ? scopedLieux(seqs).filter(x => x.type === 'lieu').flatMap(x => x.v.decors) : decorStats(seqs).filter(decQMatch)).sort((a, b) => b.seqs.length - a.seqs.length);
+    ds.forEach(d => { d.unEp = true; });
+    return ds.length ? `<section class="ville"><div class="vhead"><h2>${esc(epName(e).replace('Ép.', 'Épisode'))}</h2><span class="num">${pluriel(ds.length, 'décor')}</span></div><div class="dlist">${ds.map(decorRow).join('')}</div></section>` : '';
+  }).join('');
+}
+// recherche : pages des décors dont le nom contient tous les mots tapés, avant les séquences
+function decorsTrouves(ts) {
+  const L = avecNom(decorStats()).filter(d => ts.length && ts.every(t => P.fold(d.name).includes(t))).sort((a, b) => b.seqs.length - a.seqs.length), N = 5;
+  const ligne = d => { const n = d.subList.filter(x => x.key).length; return `<a class="rdecor" href="#${decorHash(d)}"><span><b>${hl(d.name, ts)}</b><span class="hint">Page du décor${d.ville ? ' · ' + esc(d.ville) : ''} · ${d.seqs.length} séq.${n ? ' · ' + pluriel(n, 'sous-décor') : ''}</span></span><span aria-hidden="true">›</span></a>`; };
+  return L.length ? `<div class="rdecors">${L.slice(0, N).map(ligne).join('')}${L.length > N ? `<details><summary>${pluriel(L.length - N, 'autre')} décor${L.length - N > 1 ? 's' : ''}</summary>${L.slice(N).map(ligne).join('')}</details>` : ''}</div>` : '';
 }
 // décors dans l'ordre de la vue choisie et de ses filtres : « précédent » et « suivant » d'une fiche décor (un décor de deux villes n'y est qu'une fois)
 function decorOrder() {

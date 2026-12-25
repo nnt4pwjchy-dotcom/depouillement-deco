@@ -87,6 +87,7 @@ function viewDecor() {
     pluriel(d.seqs.length, 'séquence'), sous.length ? pluriel(sous.length, 'sous-décor') : '', Object.entries(ie).map(([k, n]) => esc(k) + ' ' + n).join(' · '),
     nEcart ? `<span class="ecart">⚠ ${pluriel(nEcart, 'écart')} avec le scénario</span>` : '', nDecales ? `<span class="ecart">⚠ ${pluriel(nDecales, 'numéro')} à vérifier</span>` : ''].filter(Boolean);
   const F = window.__web.fichesDe(d), pdf = F ? F.liste.map(f => `<button class="btn small" type="button" data-act="webFicheInt" data-id="${esc(f.id)}">${F.liste.length > 1 ? esc(f.nom) : 'Fiche d’intervention (PDF)'}</button>`).join('') : '';
+  const note = boutonNote(d.dk);
   // le sous-décor choisi vaut pour toute la page : boutons à l'ordinateur, menu au téléphone
   const choix = d.subList.length > 1 ? [['', 'Tout le décor', d.seqs]].concat(d.subList.map(x => [x.key || '_none', x.key ? x.name : 'Sans sous-décor', x.seqs])) : [];
   const [sf, , seqs] = choix.find(x => x[0] === S.needSub) || ['', '', d.seqs];
@@ -94,7 +95,8 @@ function viewDecor() {
     <label class="fsoust smonly"><span>Sous-décor</span><select id="fSous">${choix.map(([k, n, l]) => `<option value="${esc(k)}"${k === sf ? ' selected' : ''}>${esc(n)} (${l.length})</option>`).join('')}</select></label>` : '';
   const vue = (v, nom) => `<button type="button" data-act="ficheTab" data-val="${v}" aria-pressed="${S.ficheTab === v}">${nom}</button>`;
   return `<div class="pager dpager"><a class="btn small" href="#decors">← Décors</a><span class="dnav">${voisin(ord[i - 1], -1)}${voisin(ord[i + 1], 1)}</span></div>
-    <div class="dband frame"><h1>${esc(d.name)}</h1><div class="bmeta">${infos.map(x => `<span>${x}</span>`).join('')}</div>${pdf ? `<div class="fpdf">${pdf}</div>` : ''}</div>
+    <div class="dband frame"><h1>${esc(d.name)}</h1><div class="bmeta">${infos.map(x => `<span>${x}</span>`).join('')}</div>${pdf || note ? `<div class="fpdf">${pdf}${note}</div>` : ''}</div>
+    ${ficheIntentions(d, sf)}
     ${ficheLieu(d)}
     ${sousHTML}
     <div class="mtabs smonly">${vue('need', 'Besoins déco')}${vue('seq', 'Séquences · ' + seqs.length)}</div>
