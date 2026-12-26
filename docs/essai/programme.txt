@@ -1,0 +1,167 @@
+/** MINI-ESSAI DE NOTIFICATION. Programme à part : il ne lit et n'écrit rien dans tes tableaux. Clique sur « Exécuter ». */
+function ESSAI() {
+  Logger.log('Verrouille ton iPhone : la notification part dans 20 secondes.');
+  Utilities.sleep(20000);
+  var a = envoyer_(chiffrer_(octetsUtf8_(JSON.stringify({ titre: 'Essai réussi', texte: 'Le script de Google sait écrire à ton iPhone.' })), APPAREIL)), b = null;
+  if (!a.ok) b = envoyer_(null);
+  Logger.log(a.ok ? 'PARTIE. Regarde ton iPhone : « Essai réussi » doit s’afficher.' : b.ok ? 'PARTIE, SANS SON TEXTE. Regarde ton iPhone.' : 'REFUSÉE.');
+  Logger.log('À RECOPIER À CLAUDE : A = ' + a.dit + (b ? ' · B = ' + b.dit : ''));
+}
+var APPAREIL = __APPAREIL__;
+var CLES = __CLES__;
+var PAGE = __PAGE__;
+
+function envoyer_(corps) {
+  try {
+    var h = { TTL: '3600', Urgency: 'high', Authorization: vapid_() }, o = { method: 'post', headers: h, muteHttpExceptions: true, followRedirects: false };
+    if (corps) { h['Content-Encoding'] = 'aes128gcm'; o.contentType = 'application/octet-stream'; o.payload = signes_(corps); }
+    var r = UrlFetchApp.fetch(APPAREIL.endpoint, o), code = r.getResponseCode();
+    return { ok: code >= 200 && code < 300, dit: code + ' ' + String(r.getContentText()).slice(0, 200) };
+  } catch (e) { return { ok: false, dit: 'erreur ' + (e && e.message || e) }; }
+}
+function vapid_() {
+  var j = function (o) { return b64uDe_(octetsUtf8_(JSON.stringify(o))); };
+  var t = j({ typ: 'JWT', alg: 'ES256' }) + '.' + j({ aud: /^https:\/\/[^\/]+/.exec(APPAREIL.endpoint)[0], exp: Math.floor(Date.now() / 1000) + 12 * 3600, sub: PAGE });
+  return 'vapid t=' + t + '.' + b64uDe_(signerES256_(octetsUtf8_(t), b64u_(CLES.prive))) + ', k=' + CLES.pub;
+}
+
+/* ---------- octets : 0 à 255 ici, -128 à 127 chez Google ---------- */
+
+function signes_(o) { return o.map(function (x) { return x > 127 ? x - 256 : x; }); }
+function naturels_(o) { return o.map(function (x) { return (x + 256) % 256; }); }
+function b64u_(t) { t = String(t || '').replace(/-/g, '+').replace(/_/g, '/').replace(/=+$/, ''); while (t.length % 4) t += '='; return naturels_(Utilities.base64Decode(t)); }
+function b64uDe_(o) { return Utilities.base64Encode(signes_(o)).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, ''); }
+function octetsUtf8_(t) { var s = unescape(encodeURIComponent(t)), o = []; for (var i = 0; i < s.length; i++) o.push(s.charCodeAt(i)); return o; }
+function sha256_(o) { return naturels_(Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, signes_(o))); }
+function hmac_(cle, o) { return naturels_(Utilities.computeHmacSha256Signature(signes_(o), signes_(cle))); }
+/** 32 octets au hasard : les identifiants de Google (122 bits de hasard sûr chacun), hachés ensemble. Math.random ne convient pas à une clé. */
+function hasard32_(plus) { return sha256_(octetsUtf8_(Utilities.getUuid() + Utilities.getUuid() + Utilities.getUuid()).concat(plus || [])); }
+
+/* ---------- courbe P-256 ---------- */
+
+/** BigInt(…) plutôt que « 1n » : l'éditeur de Google n'accepte pas toujours cette écriture. */
+function P256_() {
+  if (!P256_.c) {
+    var h = function (x) { return BigInt('0x' + x); };
+    P256_.c = { p: h('ffffffff00000001000000000000000000000000ffffffffffffffffffffffff'), n: h('ffffffff00000000ffffffffffffffffbce6faada7179e84f3b9cac2fc632551'), b: h('5ac635d8aa3a93e7b3ebbd55769886bc651d06b0cc53b0f63bce3c3e27d2604b'),
+      G: [h('6b17d1f2e12c4247f8bce6e563a440f277037d812deb33a0f4a13945d898c296'), h('4fe342e2fe1a7f9b8ee7eb4a7c0f9e162bce33576b315ececbb6406837bf51f5')],
+      0: BigInt(0), 1: BigInt(1), 2: BigInt(2), 3: BigInt(3), 4: BigInt(4), 8: BigInt(8) };
+  }
+  return P256_.c;
+}
+function modulo_(a, m) { a = a % m; return a < BigInt(0) ? a + m : a; }
+function inverse_(a, m) {
+  var zero = BigInt(0), u = modulo_(a, m), v = m, x = BigInt(1), y = zero;
+  while (u > zero) { var q = v / u, r = v - q * u, t = y - q * x; v = u; u = r; y = x; x = t; }
+  return modulo_(y, m);
+}
+function grand_(o) { return BigInt('0x' + (o.map(function (x) { return (x < 16 ? '0' : '') + x.toString(16); }).join('') || '0')); }
+function octets32_(x) { var t = x.toString(16), o = []; while (t.length < 64) t = '0' + t; for (var i = 0; i < 64; i += 2) o.push(parseInt(t.slice(i, i + 2), 16)); return o; }
+/** k fois un point, en coordonnées jacobiennes (une seule division, à la fin). */
+function multiplier_(k, P) {
+  var C = P256_(), p = C.p, O = null, m = function (x) { return modulo_(x, p); };
+  var doubler = function (A) {
+    if (!A || A[1] === C[0]) return null;
+    var z2 = m(A[2] * A[2]), y2 = m(A[1] * A[1]), s = m(C[4] * A[0] * y2), t = m(C[3] * (A[0] - z2) * (A[0] + z2)), x = m(t * t - C[2] * s);
+    return [x, m(t * (s - x) - C[8] * y2 * y2), m(C[2] * A[1] * A[2])];
+  };
+  var ajouter = function (A) {   // A + P, P avec z = 1
+    if (!A) return [P[0], P[1], C[1]];
+    var z2 = m(A[2] * A[2]), h = m(P[0] * z2 - A[0]), r = m(P[1] * z2 * A[2] - A[1]);
+    if (h === C[0]) return r === C[0] ? doubler(A) : null;
+    var h2 = m(h * h), h3 = m(h2 * h), v = m(A[0] * h2), x = m(r * r - h3 - C[2] * v);
+    return [x, m(r * (v - x) - A[1] * h3), m(A[2] * h)];
+  };
+  var bits = k.toString(2);
+  for (var i = 0; i < bits.length; i++) { O = doubler(O); if (bits.charAt(i) === '1') O = ajouter(O); }
+  if (!O) throw new Error('Point à l’infini');
+  var zi = inverse_(O[2], p), zi2 = m(zi * zi);
+  return [m(O[0] * zi2), m(O[1] * zi2 * zi)];
+}
+/** Clé publique reçue (04, x, y) : refusée si elle n'est pas sur la courbe. */
+function pointDe_(o) {
+  var C = P256_(), x = grand_(o.slice(1, 33)), y = grand_(o.slice(33, 65));
+  if (o.length !== 65 || o[0] !== 4 || x >= C.p || y >= C.p || modulo_(y * y - (x * x * x - C[3] * x + C.b), C.p) !== C[0]) throw new Error('Clé publique illisible');
+  return [x, y];
+}
+function octetsPoint_(P) { return [4].concat(octets32_(P[0]), octets32_(P[1])); }
+function scalaire_(plus) { var C = P256_(), k; do { k = grand_(hasard32_(plus)); } while (k === C[0] || k >= C.n); return k; }
+function paireCles_() { var d = scalaire_(); return { prive: octets32_(d), pub: octetsPoint_(multiplier_(d, P256_().G)) }; }
+function signerES256_(o, prive) {
+  var C = P256_(), z = grand_(sha256_(o)), d = grand_(prive), r, s;
+  do {
+    var k = scalaire_(prive.concat(o));
+    r = modulo_(multiplier_(k, C.G)[0], C.n);
+    s = modulo_(inverse_(k, C.n) * (z + r * d), C.n);
+  } while (r === C[0] || s === C[0]);
+  return octets32_(r).concat(octets32_(s));
+}
+
+/* ---------- AES-128-GCM et chiffrement du message (RFC 8291) ---------- */
+
+function tableAes_() {
+  if (tableAes_.s) return tableAes_.s;
+  var s = [99], p = 1, q = 1;
+  do {   // p parcourt les octets non nuls, q est son inverse
+    p = (p ^ (p << 1) ^ (p & 128 ? 0x11B : 0)) & 255;
+    q ^= q << 1; q ^= q << 2; q ^= q << 4; q &= 255; if (q & 128) q ^= 9;
+    s[p] = (q ^ (q << 1 | q >> 7) ^ (q << 2 | q >> 6) ^ (q << 3 | q >> 5) ^ (q << 4 | q >> 4)) & 255 ^ 99;
+  } while (p !== 1);
+  return (tableAes_.s = s);
+}
+function clesAes_(cle) {
+  var S = tableAes_(), w = [], r = 1, i;
+  for (i = 0; i < 4; i++) w.push(cle.slice(4 * i, 4 * i + 4));
+  for (i = 4; i < 44; i++) {
+    var t = w[i - 1];
+    if (i % 4 === 0) { t = [S[t[1]] ^ r, S[t[2]], S[t[3]], S[t[0]]]; r = r & 128 ? r << 1 ^ 0x11B : r << 1; }
+    w.push(w[i - 4].map(function (x, j) { return x ^ t[j]; }));
+  }
+  return w;
+}
+function blocAes_(w, b) {
+  var S = tableAes_(), x2 = function (a) { return (a << 1 ^ (a & 128 ? 0x11B : 0)) & 255; };
+  var cle = function (e, n) { return e.map(function (x, i) { return x ^ w[4 * n + (i >> 2)][i % 4]; }); }, e = cle(b, 0);
+  for (var n = 1; n <= 10; n++) {
+    var t = [], i;
+    for (i = 0; i < 16; i++) t.push(S[e[(i + 4 * (i % 4)) % 16]]);
+    if (n < 10) for (i = 0; i < 16; i += 4) {
+      var a = t.slice(i, i + 4), u = a[0] ^ a[1] ^ a[2] ^ a[3];
+      for (var j = 0; j < 4; j++) t[i + j] = a[j] ^ u ^ x2(a[j] ^ a[(j + 1) % 4]);
+    }
+    e = cle(t, n);
+  }
+  return e;
+}
+/** Texte chiffré suivi de son sceau de 16 octets. nonce : 12 octets ; pas de données associées. */
+function aesGcm_(cle, nonce, clair) {
+  var w = clesAes_(cle), H = blocAes_(w, [0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
+  var masque = function (n) { return blocAes_(w, nonce.concat([n >>> 24 & 255, n >>> 16 & 255, n >>> 8 & 255, n & 255])); };
+  var fois = function (X) {   // X × H dans GF(2^128)
+    var Z = [0, 0, 0, 0], V = mots_(H);
+    for (var i = 0; i < 128; i++) {
+      if (X[i >> 5] >>> 31 - i % 32 & 1) for (var j = 0; j < 4; j++) Z[j] ^= V[j];
+      var bas = V[3] & 1;
+      V = [V[0] >>> 1, V[1] >>> 1 | V[0] << 31, V[2] >>> 1 | V[1] << 31, V[3] >>> 1 | V[2] << 31];
+      if (bas) V[0] ^= 0xE1000000;
+    }
+    return Z;
+  };
+  var out = [], Y = [0, 0, 0, 0], n = 2, i;
+  for (i = 0; i < clair.length; i += 16, n++) { var k = masque(n); clair.slice(i, i + 16).forEach(function (x, j) { out.push(x ^ k[j]); }); }
+  var avaler = function (b) { while (b.length < 16) b = b.concat(0); var m = mots_(b); Y = fois(Y.map(function (y, j) { return y ^ m[j]; })); };
+  for (i = 0; i < out.length; i += 16) avaler(out.slice(i, i + 16));
+  var bits = clair.length * 8;
+  avaler([0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, bits >>> 24 & 255, bits >>> 16 & 255, bits >>> 8 & 255, bits & 255]);
+  var fin = masque(1);
+  return out.concat(fin.map(function (x, j) { return x ^ Y[j >> 2] >>> 24 - 8 * (j % 4) & 255; }));
+}
+function mots_(b) { var m = []; for (var i = 0; i < 16; i += 4) m.push(b[i] << 24 | b[i + 1] << 16 | b[i + 2] << 8 | b[i + 3]); return m; }
+/** Corps « aes128gcm » pour un appareil {p256dh, auth}. essai : clés et sel imposés, pour comparer à l'exemple de la RFC 8291. */
+function chiffrer_(clair, a, essai) {
+  var eux = b64u_(a.p256dh), nous = essai ? essai.cles : paireCles_(), sel = essai ? essai.sel : hasard32_().slice(0, 16), zero = octetsUtf8_('\u0000');
+  var commun = octets32_(multiplier_(grand_(nous.prive), pointDe_(eux))[0]);
+  var ikm = hmac_(hmac_(b64u_(a.auth), commun), octetsUtf8_('WebPush: info').concat(zero, eux, nous.pub, 1));
+  var prk = hmac_(sel, ikm), cek = hmac_(prk, octetsUtf8_('Content-Encoding: aes128gcm').concat(zero, 1)).slice(0, 16), nonce = hmac_(prk, octetsUtf8_('Content-Encoding: nonce').concat(zero, 1)).slice(0, 12);
+  return sel.concat([0, 0, 16, 0, 65], nous.pub, aesGcm_(cek, nonce, clair.concat(2)));
+}

@@ -1,0 +1,84 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="robots" content="noindex">
+<title>Essai notification</title>
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="icone.png">
+<meta name="apple-mobile-web-app-title" content="Essai notif">
+<style>
+body { margin: 0; padding: max(24px, env(safe-area-inset-top)) 20px 40px; font: 18px/1.45 -apple-system, system-ui, sans-serif; color: #111418; background: #fff; }
+main { max-width: 560px; margin: 0 auto; }
+h1 { font-size: 28px; line-height: 1.2; margin: 0 0 12px; }
+ol { padding-left: 24px; } li { margin: 0 0 12px; }
+button { display: block; width: 100%; min-height: 54px; margin: 16px 0; font: inherit; font-weight: 700; color: #fff; background: #1f4fd8; border: 0; border-radius: 10px; }
+button.second { color: #1f4fd8; background: #fff; border: 2px solid #1f4fd8; }
+button:disabled { opacity: .6; }
+#etat { padding: 14px 16px; border-radius: 10px; background: #e9f6ec; }
+#etat.non { background: #fdecea; } #etat:empty { display: none; }
+[hidden] { display: none !important; }
+</style>
+</head>
+<body><main>
+<h1>Essai notification</h1>
+<div id="installer" hidden>
+  <p>À faire sur ton iPhone, dans Safari :</p>
+  <ol><li>Touche le bouton <b>Partager</b> (le carré avec une flèche vers le haut).</li><li>Choisis <b>Sur l’écran d’accueil</b>, puis <b>Ajouter</b>.</li><li>Ouvre la nouvelle icône <b>Essai notif</b>.</li></ol>
+</div>
+<div id="activer" hidden>
+  <p>Touche le bouton, puis <b>Autoriser</b>.</p>
+  <button id="bActiver" type="button">Activer l’essai</button>
+</div>
+<div id="copier" hidden>
+  <p>L’iPhone est prêt. Il reste à copier le petit programme, pour le coller sur ton Mac.</p>
+  <button id="bCopier" type="button">Copier le programme</button>
+  <button id="bEnvoyer" type="button" class="second" hidden>L’envoyer autrement (AirDrop, Notes)</button>
+  <p>Il ne sert qu’à écrire à cet iPhone. Garde-le pour toi.</p>
+</div>
+<p id="etat" role="status"></p>
+</main>
+<script>
+(function () {
+  'use strict';
+  const $ = id => document.getElementById(id), voir = (id, oui) => { $(id).hidden = !oui; };
+  const dire = (t, non) => { $('etat').textContent = t; $('etat').className = non ? 'non' : ''; };
+  const rate = (ou, e) => dire('Ça n’a pas marché. Recopie ce message à Claude : ' + ou + ' · ' + (e && (e.name + ' ' + e.message) || e), true);
+  const b64u = o => btoa(String.fromCharCode(...new Uint8Array(o))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+  const iphone = /iPhone|iPad/.test(navigator.userAgent), installee = navigator.standalone === true || matchMedia('(display-mode: standalone)').matches;
+  let modele = '', programme = '';
+  if (iphone && !installee) { voir('installer', true); return; }
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !window.Notification) {
+    dire('Cet appareil n’accepte pas les notifications de l’app. Il faut iOS 16.4 ou plus récent : Réglages, Général, Mise à jour logicielle. Recopie ce message à Claude : ' + navigator.userAgent, true);
+    return;
+  }
+  voir('activer', true);
+  const pret = navigator.serviceWorker.register('sw.js').then(() => navigator.serviceWorker.ready);
+  pret.catch(() => {});
+  const lu = fetch('programme.txt', { cache: 'no-store' }).then(r => { if (!r.ok) throw new Error('programme ' + r.status); return r.text(); });
+  lu.catch(() => {});
+  $('bActiver').onclick = async () => {
+    let ou = 'AUTORISATION';
+    $('bActiver').disabled = true; dire('Un instant…');
+    try {
+      const ok = await Notification.requestPermission();
+      if (ok !== 'granted') { dire('Les notifications sont refusées. Sur l’iPhone : Réglages, Notifications, Essai notif, puis « Autoriser les notifications ». Reviens ensuite ici.', true); return; }
+      ou = 'PROGRAMME'; modele = await lu;
+      ou = 'SERVICE'; const reg = await pret;
+      ou = 'CLES'; const k = await crypto.subtle.generateKey({ name: 'ECDSA', namedCurve: 'P-256' }, true, ['sign', 'verify']);
+      const pub = await crypto.subtle.exportKey('raw', k.publicKey), prive = (await crypto.subtle.exportKey('jwk', k.privateKey)).d;
+      ou = 'ABONNEMENT'; const vieux = await reg.pushManager.getSubscription(); if (vieux) await vieux.unsubscribe();
+      const s = (await reg.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: new Uint8Array(pub) })).toJSON();
+      programme = modele.replace('__APPAREIL__', () => JSON.stringify({ endpoint: s.endpoint, p256dh: s.keys.p256dh, auth: s.keys.auth, nom: 'iPhone' }))
+        .replace('__CLES__', () => JSON.stringify({ pub: b64u(pub), prive: prive })).replace('__PAGE__', () => JSON.stringify(location.href.split(/[?#]/)[0]));
+      voir('activer', false); voir('copier', true); $('bEnvoyer').hidden = !navigator.share; dire('');
+    } catch (e) { rate(ou, e); }
+    finally { $('bActiver').disabled = false; }
+  };
+  $('bCopier').onclick = () => navigator.clipboard.writeText(programme).then(() => dire('Copié. Sur ton Mac, colle-le tout de suite avec Commande + V.'), e => rate('COPIE', e));
+  $('bEnvoyer').onclick = () => navigator.share({ text: programme }).catch(e => { if (e.name !== 'AbortError') rate('PARTAGE', e); });
+})();
+</script>
+</body>
+</html>
