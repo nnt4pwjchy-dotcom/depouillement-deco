@@ -68,6 +68,10 @@ class Banc:
         await pg.wait_for_function('() => { const W = window.__web; return W.app && W.app.seqs().length > 0 && Object.keys(W.scen).length === 3 && !W.fetching; }')
 
 
+async def onglet_questions(g):
+    """l'onglet Questions, masqué au départ (version 25), est affiché"""
+    await g.google("(() => { const P = M.onglets.PARAMETRES; P.v.splice(P.dernR(), 0, ['ONGLET QUESTIONS', 'OUI']); })()")
+
 async def aller(pg, h):
     await pg.evaluate('h => { location.hash = h; }', h); await pg.wait_for_timeout(250)
 
@@ -176,10 +180,11 @@ async def propositions(g):
     p = await g.ouvrir(ADMIN)
     check('administrateur : l’onglet des propositions apparaît', await p.locator('#tabProp').is_visible() and '1 proposition à valider' in await lire(p, '#tabProp'), await lire(p, '#tabs'))
     await aller(p, 'propositions'); await p.wait_for_selector('.pcard')
-    check('proposition : l’avant et l’après à la suite, trois boutons, ni champ ni commentaire ouverts', (await lire(p, '.pdiff')).split() == 'thermos. → devient thermos, carte routière.'.split()
-          and [x.strip() for x in await p.locator('.pcard .row button').all_inner_texts()] == ['VALIDER', 'CORRIGER', 'REFUSER', 'COMMENTER'] and not await p.locator('.pcard textarea, .pcard input').count(), await lire(p, '.pcard'))
-    await p.click('[data-act=webPCommOuvrir]'); await p.locator('.pcard .pcin').fill('Laquelle ?'); await p.click('[data-act=webPCommenter]')
-    check('commentaire : ouvert à la demande, refermé une fois envoyé', await attendre(p, '.pcom', 'Laquelle ?') and not await p.locator('.pcard .pcin').count(), await lire(p, '.pcard'))
+    rangs = ('.pcol', '.pinfo', '.pavant', '.pdecor', '.pqui'); t = [await lire(p, '.pcard ' + x) for x in rangs]
+    h = [await p.locator('.pcard ' + x).evaluate('e => [e.getBoundingClientRect().top, parseFloat(getComputedStyle(e).fontSize)]') for x in rangs]
+    check('à valider : la colonne, l’information, l’avant, le décor, puis la personne et la séquence', t[:3] == ['accessoires', 'thermos, carte routière.', 'avant : thermos.'] and t[3] and re.match(r'cleo · séq\. 202 · ', t[4]) and [x[0] for x in h] == sorted(x[0] for x in h), t)
+    check('à valider : l’information est ce qu’il y a de plus gros', all(h[1][1] > x[1] for k, x in enumerate(h) if k != 1), h)
+    check('à valider : trois boutons, ni commentaire ni motif, aucun champ ouvert', [x.strip() for x in await p.locator('.pcard .row button').all_inner_texts()] == ['VALIDER', 'CORRIGER', 'REFUSER'] and not await p.locator('.pcard textarea, .pcard input').count() and not re.search('motif|comment', await lire(p, '#main')), await lire(p, '.pcard'))
     await p.click('[data-act=webPCorriger]'); await p.locator('.pcard textarea').fill('x'); await p.click('[data-act=webPCorrFermer]'); await p.click('[data-act=webPCorriger]')
     check('« Annuler la correction » oublie ce qui était tapé', await p.locator('.pcard textarea').input_value() == 'Thermos, carte routière.')
     await p.locator('.pcard textarea').fill('Thermos, carte routière, jumelles.'); await p.click('[data-act=webPValider]')
@@ -219,7 +224,7 @@ async def episode_un(g):
     await aller(p, 'seq-3'); t = await lire(p, '.deppanel .ctxf')
     check('épisode 1 : date et ville sur la page de la séquence, avec le numéro du PDT', 'grenoble · ven. 15 janv. · j4 pdt écrit « 103 »' in t, t)
     await aller(p, 'tournage'); await p.wait_for_selector('.tavis'); t = await lire(p, '#main')
-    check('épisode 1 : seuls les numéros à vérifier sont annoncés', '2 numéros du pdt ne sont pas dans le dépouillement' in t, t)
+    check('épisode 1 : seuls les numéros à vérifier sont annoncés', '104 et 104a ne sont pas dans le dépouillement' in t, t)
 
     # le choix fait à la main passe avant la règle, et se garde
     await aller(p, 'pdt'); await p.locator('.pver', has_text='« 104 »').locator('select').select_option('4')
@@ -831,6 +836,7 @@ async def fiche_decor(g):
 
 async def tableau(g):
     """version 19 : une case se modifie d'un clic, la place est gardée au retour d'une séquence, le tableau prend toute la largeur"""
+    await onglet_questions(g)
     await g.google(GARAGE); p = await g.ouvrir(ADMIN); await aller(p, 'sequences')
     place = "() => { const w = document.querySelector('.tablewrap.big'); return [w.scrollTop, w.scrollLeft].map(Math.round).concat(document.activeElement.getAttribute('href')); }"
     colonne = lambda nom: p.evaluate("n => [...document.querySelectorAll('table.dep th')].findIndex(x => x.textContent === n)", nom)
@@ -947,6 +953,7 @@ MESURE = """([mini, doigt]) => {
 }"""
 
 async def lisibilite(g):
+    await onglet_questions(g)
     for nom, taille, email in (('ordinateur', ORDI, ADMIN), ('téléphone', TEL, ADMIN), ('téléphone, contributeur', TEL, CONTRIB)):
         p = await g.ouvrir(email, taille); petits, bas, larges = {}, {}, []
         for v in VUES:
@@ -1218,6 +1225,7 @@ async def fenetre_occupee(g):
 
 async def saisie_rechargee(g):
     """défaut 3 : page rechargée pendant une saisie"""
+    await onglet_questions(g)
     p = await g.ouvrir(ADMIN, TEL); await ouvrir_mod(p, '202'); await champ_mod(p, 'NOTES').fill('SAISIE EN COURS')
     p = await rouvrir(g, p, ADMIN)
     ok = await attendre(p, '#webModal', 'Texte retrouvé'); check('« Modifier » rechargé : la fenêtre revient avec le texte, rien n’est écrit', ok and await champ_mod(p, 'NOTES').input_value() == 'SAISIE EN COURS' and await g.google("M.seq('202').NOTES !== 'SAISIE EN COURS'")); await vue(p, 'tel-texte-retrouve')
@@ -1234,6 +1242,7 @@ async def saisie_rechargee(g):
 
 # ---------- version 24 : audit d'ergonomie ----------
 async def audit_telephone(g):
+    await onglet_questions(g)
     await g.google(DOSSIERS_EQUIPE); p = await g.ouvrir(ADMIN, TEL)
     await aller(p, 'decors'); haut = await p.evaluate("Math.round(document.querySelector('.drow2').getBoundingClientRect().top)"); check('téléphone, Décors : premier décor dans la moitié haute', haut < 430, haut)
     check('épisodes d’un décor : du texte, plus des cases', await p.locator('.drow2').first.evaluate("e => /ép\\. \\d/.test(e.textContent)"), await p.locator('.drow2').first.inner_text())
@@ -1251,6 +1260,7 @@ async def audit_telephone(g):
 
 async def reponse_colonne(g):
     """questions écrites dans une colonne du dépouillement : répondre, valider, annuler"""
+    await onglet_questions(g)
     c = await g.ouvrir(CONTRIB, TEL); await aller(c, 'questions'); b = c.locator('.qcol [data-act=webQRep]').first; ref = await b.evaluate("b => [b.dataset.sid, b.dataset.col]"); avant = await g.google("JSON.stringify(M.onglets.DEPOUILLEMENT.txt())")
     await b.click(); await c.fill('#qmTexte', 'Un modèle à clapet'); await c.click('#qmSend'); await c.wait_for_function("document.getElementById('webModal').hidden")
     check('contributeur : réponse en attente, dite sur la question', await attendre(c, '#qList', 'réponse en attente de validation'))
@@ -1274,7 +1284,149 @@ async def deconnexion(g):
     check('déconnexion : la copie du projet quitte l’appareil et l’écran', 'Thermos' in avant and 'Thermos' not in apres and 'GARAGE' not in apres and 'garage' not in (await p.inner_text('body')).lower(), (len(avant), apres[:300]))
 
 
-ESSAIS = (plan_de_travail, episode_un, ecarts, versions, fiche_decor, villes_tournage, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, dossiers_equipe, notes_reperage, reperage_telephone, envoi_repris, fenetre_occupee, saisie_rechargee, audit_telephone, reponse_colonne, deconnexion)
+# ---------- version 25 ----------
+FAUX_PUSH = '''(() => {
+  const F = window.__push = { permission: 'default', reponse: 'granted', abo: null, demandes: 0 };
+  const abo = (d, cle) => ({ endpoint: d.endpoint, options: { applicationServerKey: cle.buffer }, toJSON: () => ({ endpoint: d.endpoint, keys: d.keys }), unsubscribe: async () => { F.abo = null; return true; } });
+  const reg = { pushManager: { getSubscription: async () => F.abo, subscribe: async o => (F.abo = abo(F.appareil, new Uint8Array(o.applicationServerKey))) } };
+  window.Notification = class { static get permission() { return F.permission; } static async requestPermission() { F.demandes++; return (F.permission = F.reponse); } };
+  window.PushManager = class {};
+  Object.defineProperty(navigator, 'serviceWorker', { value: { register: async () => reg, ready: Promise.resolve(reg), addEventListener: (t, f) => { F.message = f; } } });
+})()'''
+
+async def notifications(g):
+    async def appareil(email, nom, taille=ORDI, installe=True):
+        """un appareil inventé : le navigateur l'abonne, tests/banc/google.js reçoit et déchiffre ce que le script lui envoie"""
+        ctx = await g.navigateur.new_context(**taille, locale='fr-FR', timezone_id='Europe/Paris', service_workers='block'); await ctx.add_init_script(FAUX_PUSH)
+        if taille is TEL: await ctx.add_init_script("Object.defineProperty(navigator, 'standalone', { value: %s })" % ('true' if installe else 'false'))
+        await ctx.route(lambda u: not u.startswith(g.url), lambda r: r.fulfill(status=200, content_type='text/html', body=''))
+        abo = await g.google("(globalThis.TEL = globalThis.TEL || {}, TEL.%s = M.appareil('%s', 'web.push.apple.com'), JSON.stringify(TEL.%s.abonnement))" % (nom, nom, nom))
+        await ctx.add_init_script('window.__push.appareil = ' + abo)
+        p = await ctx.new_page(); p.set_default_timeout(8000); p.on('pageerror', lambda e: g.erreurs.append(str(e)))
+        await p.goto(g.url); await p.wait_for_selector('#wlRedir'); await g.connecter(p, email); await g.entrer(p); await aller(p, 'projet'); return p
+    c = await appareil(CONTRIB, 'cleo', TEL)
+    check('notifications pas encore ouvertes : un contributeur ne voit rien', not await c.locator('#nfCard').count())
+    a = await appareil(ADMIN, 'ada')
+    check('propriétaire : la carte, le bouton, le réglage pour l’équipe décoché, aucune question posée', await a.locator('#nfActiver').is_visible() and not await a.is_checked('#nfOuvrir') and await a.evaluate('__push.demandes') == 0, await lire(a, '#nfCard'))
+    await a.click('#nfActiver'); check('activer : l’appareil est enregistré', await attendre(a, '#nfCard', 'Activées sur cet appareil'), await lire(a, '#nfCard'))
+    await a.click('#nfEssai'); ok = await attendre(a, '.nfessais', 'envoyée')
+    check('essai : arrivé, signé, déchiffré par l’appareil, et l’écran le dit', ok and await g.google('TEL.ada.recus.length') == 1 and 'Essai réussi' in await g.google('JSON.stringify(TEL.ada.recus)'), await g.google('JSON.stringify(TEL.ada.recus)'))
+    await g.google('TEL.ada.statut = 403'); await a.click('#nfEssai'); check('essai refusé : la raison est affichée', await attendre(a, '.nfessais li.ko', 'signature refusée'), await lire(a, '#nfCard')); await g.google('TEL.ada.statut = 201')
+    await a.check('#nfOuvrir'); check('ouvrir à l’équipe', await attendre(a, '#nfOk', 'peut maintenant'), await lire(a, '#nfCard'))
+    await revenir(c); check('ouvertes : le contributeur voit la carte, pas le réglage', await attendre(c, '#nfCard', 'Activer les notifications') and not await c.locator('#nfOuvrir').count())
+    await c.evaluate("__push.reponse = 'denied'"); await c.click('#nfActiver'); check('refusées sur le téléphone : l’écran dit où les autoriser', await attendre(c, '#nfCard', 'bloquées sur cet appareil[^]*Réglages'), await lire(c, '#nfCard'))
+    await c.evaluate("__push.permission = 'default'; __push.reponse = 'granted'; window.__web.app.render()"); await c.click('#nfActiver'); await attendre(c, '#nfCard', 'Activées')
+    await c.add_init_script("window.__push.permission = 'granted'"); await c.reload(); await g.entrer(c); await aller(c, 'projet')
+    check('page rouverte : toujours activées', await attendre(c, '#nfCard', 'Activées sur cet appareil'), await lire(c, '#nfCard'))
+    await c.evaluate("__push.message({ data: { quoi: 'ouvrir', hash: 'seq-202' } })"); await c.wait_for_timeout(200); check('notification touchée, app ouverte : la bonne page', await c.evaluate('location.hash') == '#seq-202')
+    await c.evaluate("__push.message({ data: { quoi: 'ouvrir', hash: '\"><img src=x>' } })"); check('adresse douteuse : ignorée', await c.evaluate('location.hash') == '#seq-202')
+    await aller(c, 'projet'); await c.click('[data-act=webLogout]'); await c.wait_for_selector('#wlRedir')
+    reste = await g.google("M.appel('contrib@test.fr', 'notifications', { quoi: 'lire' }).notifs.appareils.length"); check('déconnexion : l’appareil ne reçoit plus rien', reste == 0, reste)
+    d = await appareil(CONTRIB, 'cleo2', TEL, False); check('iPhone sans l’icône sur l’écran d’accueil : la marche à suivre', await attendre(d, '#nfCard', 'écran d’accueil[^]*Partager') and not await d.locator('#nfActiver').count(), await lire(d, '#nfCard'))
+
+async def notification_affichee(g):
+    """le vrai service worker : ce qu'il montre, et ce qu'ouvre un toucher"""
+    r = json.loads(subprocess.run(['node', '-e', '''
+      const L = {}, vu = [], ouvert = [], F = { fenetres: [] };
+      const self = { addEventListener: (t, f) => { L[t] = f; }, skipWaiting() {}, clients: { claim() {}, matchAll: async () => F.fenetres, openWindow: async u => ouvert.push(u) },
+        registration: { scope: 'https://x.test/app/', showNotification: async (t, o) => vu.push([t, o.body, o.tag || '', o.data.hash]) } };
+      new Function('self', process.argv[1])(self);
+      const dire = (t, e) => new Promise(f => L[t](Object.assign({ waitUntil: p => Promise.resolve(p).then(f) }, e))), touche = h => ({ notification: { close() {}, data: { hash: h } } });
+      (async () => {
+        await dire('push', { data: { json: () => ({ titre: 'GARAGE : 1 changement', texte: 'ACCESSOIRES : Mis à jour', hash: 'decor-garage', tag: 'd1' }) } });
+        await dire('push', { data: null }); await dire('push', { data: { json: () => { throw 1; } } });
+        await dire('notificationclick', touche('seq-1'));
+        const m = []; F.fenetres = [{ url: 'https://x.test/app/#projet', postMessage: x => m.push(x), focus: async () => m.push('avant') }];
+        await dire('notificationclick', touche('seq-2'));
+        console.log(JSON.stringify({ vu, ouvert, m }));
+      })();''', (Path(g.app) / 'sw.js').read_text(encoding='utf-8')], capture_output=True, text=True, check=True).stdout)
+    check('notification : titre, texte, une par décor', r['vu'][0] == ['GARAGE : 1 changement', 'ACCESSOIRES : Mis à jour', 'd1', 'decor-garage'], r)
+    check('sans texte ou illisible : une notification s’affiche quand même', [x[0] for x in r['vu'][1:]] == ['Du nouveau dans le dépouillement'] * 2, r)
+    check('toucher : ouvre l’app à la bonne page, ou y mène l’app déjà ouverte', r['ouvert'] == ['https://x.test/app/#seq-1'] and r['m'] == [{'quoi': 'ouvrir', 'hash': 'seq-2'}, 'avant'], r)
+
+async def chef_et_reglages(g):
+    p = await g.ouvrir(ADMIN); await aller(p, 'projet'); await attendre(p, '#emPanel', 'Récap quotidien')
+    t = await lire(p, '#emPanel'); choix = [x.strip() for x in await p.locator('#emAlertes option').all_text_contents()]
+    check('mes e-mails : récap à 7 h, trois choix d’alertes, « Toujours envoyés »', await p.input_value('#emHeure') == '7' and choix == ['Toutes les nouveautés', 'Ce qui me concerne', 'Aucune'] and '10 à 30 minutes' in t and 'toujours envoyés les propositions à valider et les demandes d’accès' in t, t)
+    await aller(p, 'personnes'); await p.wait_for_selector('[data-pchef]'); case = f'[data-pchef="{CONTRIB}"]'
+    check('Personnes : case « Chef déco » pour un contributeur, pas pour un administrateur', await p.locator('[data-pchef]').count() == await p.locator(case).count() == 1)
+    await p.check(case); ok = await g.google_devient("M.onglets.UTILISATEURS.objets().find(l => l.EMAIL === 'contrib@test.fr')['CHEF DECO'] === 'OUI'")
+    check('Chef déco : écrit dans UTILISATEURS, et dit', ok and await attendre(p, '#pOk', 'e-mails du chef déco'), await lire(p, '#main'))
+    c = await g.ouvrir(CONTRIB); await aller(c, 'projet'); check('chef déco : il lit ce qu’il reçoit toujours', await attendre(c, '.emtoujours', 'propositions en attente'), await lire(c, '#emPanel'))
+    await g.google("M.appel('sam@test.fr', 'demanderAcces', { message: 'Bonjour' })"); await p.click('[data-act=webPReload]'); await p.wait_for_selector('[data-act=webDRefuser]')
+    check('demande d’accès : le refus annonce un e-mail', 'refuser lui envoie un e-mail court' in await lire(p, '#pDemandes'), await lire(p, '#pDemandes'))
+    await p.click('[data-act=webDRefuser]'); await p.click('[data-act=webDRefuser]'); check('refusé : l’e-mail est parti', await attendre(p, '#pOk', 'refusée. Un e-mail court') and await g.google("M.mails.some(m => m.a === 'sam@test.fr')"), await lire(p, '#main'))
+
+async def onglet_questions_masque(g):
+    onglets = lambda q: q.evaluate("[...document.querySelectorAll('nav.tabs a')].filter(a => a.offsetParent).map(a => a.dataset.v)")
+    lignes = lambda q: q.locator('#main table tbody a.rowl').count()
+    await g.google("M.appel('contrib@test.fr', 'poserQuestion', { seq: '203', question: 'Quel badge ?', pour: ['MES'] })")
+    p = await g.ouvrir(ADMIN); c = await g.ouvrir(CONTRIB, TEL)
+    check('onglet Questions masqué au départ, ordinateur et téléphone', await onglets(p) == await onglets(c) == ['sequences', 'decors', 'tournage', 'projet'], [await onglets(p), await onglets(c)])
+    total = await lignes(p); n = int(re.search(r'\d+', await lire(p, '#fQuestions'))[0]); await p.click('#fQuestions'); await p.wait_for_timeout(100)
+    vus = await lignes(p); check('filtre « Questions ouvertes » : seulement ces séquences, dont la 203', vus == n < total and '203' in await lire(p, '#main table') and 'questions ouvertes' in await lire(p, '.activef'), [total, n, vus])
+    await p.locator('[data-act=clearFilters]:visible').first.click(); check('« Tout afficher » le retire', await lignes(p) == total)
+    await aller(p, 'questions'); check('ancienne adresse #questions : le tableau filtré', await lignes(p) == n)
+    await aller(c, 'questions'); check('téléphone : le texte de la question sous la séquence', 'quel badge ?' in await lire(c, '#main'), await lire(c, '#main'))
+    await aller(c, 'seq-203'); check('page séquence : la question y reste', 'quel badge ?' in await lire(c, '#qBlock') and await c.locator('#qPoser').is_visible())
+    await aller(c, 'projet'); check('contributeur : pas de réglage du menu', not await c.locator('#menuCard').count())
+    ecrit = lambda v: g.google_devient("M.onglets.PARAMETRES.txt().some(l => l[0] === 'ONGLET QUESTIONS' && l[1] === '%s')" % v)
+    await aller(p, 'projet'); await p.check('#mnQuestions'); ok = await ecrit('OUI'); await p.wait_for_timeout(300)
+    check('case cochée : écrit dans PARAMETRES, l’onglet apparaît tout de suite', ok and 'questions' in await onglets(p), await onglets(p))
+    await revenir(c); await c.wait_for_function("() => document.querySelector('nav.tabs a[data-v=questions]').offsetParent"); await aller(c, 'questions')
+    check('puis chez toute l’équipe, avec son écran', await attendre(c, 'h1', 'Questions') and 'quel badge ?' in await lire(c, '#qList'))
+    await p.uncheck('#mnQuestions'); ok = await ecrit('NON'); await p.wait_for_timeout(300); check('décochée : l’onglet disparaît', ok and 'questions' not in await onglets(p))
+
+async def numeros_perdus(g):
+    """numéros du PDT reliés à des séquences qui ne sont plus dans le dépouillement (défaut vu par Corentin le 26/12/2026)"""
+    p = await g.ouvrir(ADMIN); await aller(p, 'tournage')
+    await deposer_pdt(p, 'PDT V3.0.pdf', 'pdt-3.0.pdf'); await p.wait_for_selector('[data-act=pdtAppliquer]')
+    while await p.evaluate("(() => { const s = [...document.querySelectorAll('select[data-pdtnum]')].find(x => !x.value); if (!s) return false; s.value = '-'; s.dispatchEvent(new Event('change', { bubbles: true })); return true; })()"): await p.wait_for_timeout(30)
+    await appliquer_pdt(p); await p.wait_for_timeout(300); avant = await p.locator('.tavis').count()
+    # comme chez lui : deux numéros reliés à eux-mêmes quand le PDT a été appliqué, dont la séquence a disparu depuis (ni tableau, ni scénario)
+    a, b, liens = '856A', '862', "M.onglets.PDT.objets().map(l => l.SEQUENCE)"
+    await g.google("(() => { const P = M.onglets.PDT, h = P.txt()[0], n = h.findIndex(t => /^NUMERO/.test(t)) + 1, s = h.indexOf('SEQUENCE') + 1; P.objets().filter(l => l.SEQUENCE && l.SEQUENCE !== '-').slice(0, 2).forEach((l, i) => { const x = ['856A', '862'][i]; P.ecrire(l._ligne, n, x); P.ecrire(l._ligne, s, x); }); })()")
+    await revenir(p); ok = await attendre(p, '.tavis', f'({a} et {b}|{b} et {a}) ne sont pas dans le dépouillement')
+    check('bandeau : les numéros sont nommés', ok and avant == 0, [a, b, await lire(p, '#main')])
+    await aller(p, 'pdt'); t = await lire(p, '#main')
+    check('même compte sur l’écran « Relier », jamais « Tout est relié »', 'à vérifier · 2 points' in t and 'tout est relié' not in t and t.count('elle n’y est plus') == 2, t)
+    await p.locator('select[data-pdtnum]').first.select_option('-'); await p.wait_for_timeout(100); await appliquer_pdt(p)
+    ok = await attendre(p, '.tavis', 'n’est pas dans le dépouillement'); t = await lire(p, '.tavis')
+    check('l’un laissé de côté : le bandeau ne nomme plus que l’autre', ok and len([x for x in (a, b) if re.search(r'\b' + x + r'\b', t)]) == 1, t)
+    L = await g.google(liens); check('le lien de l’autre reste écrit : si la séquence revient, il remarche', len([x for x in (a, b) if x in L]) == 1, L)
+
+async def nouvelle_version(g):
+    ctx = await g.navigateur.new_context(**TEL, locale='fr-FR', timezone_id='Europe/Paris', service_workers='block'); lus, pages = [], []
+    await ctx.route(lambda u: not u.startswith(g.url), lambda r: r.fulfill(status=200, content_type='text/html', body=''))
+    V = json.loads((Path(g.app) / 'version.json').read_text())
+    async def version(r): lus.append(time.time()); await r.fulfill(status=200, content_type='application/json', body=json.dumps(V))
+    await ctx.route('**/version.json*', version)
+    p = await ctx.new_page(); p.set_default_timeout(8000); p.on('pageerror', lambda e: g.erreurs.append(str(e))); p.on('framenavigated', lambda f: pages.append(f.url))
+    await p.goto(g.url); await p.wait_for_selector('#wlRedir'); await g.connecter(p, ADMIN); await g.entrer(p); affiche = time.time()
+    for _ in range(80):
+        if lus: break
+        await p.wait_for_timeout(100)
+    check('fichier de version : quelques octets, lu une fois, après l’affichage', len(lus) == 1 and lus[0] >= affiche - .3 and (Path(g.app) / 'version.json').stat().st_size < 40, [affiche, lus])
+    await p.wait_for_timeout(200); check('à jour : pas de bandeau', not await p.locator('#majBar').count())
+    V['n'] += 1; retour = "() => { window.__web.maj.lu = 0; document.dispatchEvent(new Event('visibilitychange')); }"
+    await p.evaluate(retour); check('retour sur l’app après une livraison : le bandeau', await attendre(p, '#majBar', 'Nouvelle version disponible'))
+    r = await p.evaluate("() => { const a = document.querySelector('#majBar').getBoundingClientRect(), t = document.querySelector('nav.tabs').getBoundingClientRect(); return [a.bottom, t.top, a.left, a.right]; }")
+    check('téléphone : au-dessus du menu, dans l’écran', r[0] <= r[1] and r[2] >= 0 and r[3] <= 390, r)
+    await p.click('#majTard'); await p.evaluate(retour); await p.wait_for_timeout(400); check('« Plus tard » : il ne revient pas pour cette version', not await p.locator('#majBar').count())
+    V['n'] += 1; await p.evaluate(retour); await p.wait_for_selector('#majGo')
+    await aller(p, 'projet'); await p.select_option('#emAlertes', 'aucune'); await p.evaluate('window.temoin = 1'); await p.click('#majGo')
+    check('réglage pas enregistré : rien n’est rechargé, c’est dit', await attendre(p, '#majBar', 'n’est pas enregistrée') and await p.evaluate('window.temoin') == 1)
+    await p.click('[data-act=webEmCancel]')
+    await aller(p, 'seq-202'); await p.locator('[data-act=webModOn]:visible').first.click(); await p.fill('#webModal textarea[aria-label=NOTES]', 'Texte en cours')
+    check('fenêtre ouverte : le bandeau ne la gêne pas', not await p.locator('#majBar').is_visible())
+    async with p.expect_navigation(): await p.evaluate("document.getElementById('majGo').click()")
+    try: await p.wait_for_selector('#webModal textarea[aria-label=NOTES]'); v = await p.input_value('#webModal textarea[aria-label=NOTES]')
+    except Delai: v = ''
+    check('mise à jour : page rechargée, le texte en cours est toujours là', await p.evaluate('window.temoin') is None and v == 'Texte en cours', v)
+
+
+ESSAIS = (plan_de_travail, episode_un, ecarts, versions, fiche_decor, villes_tournage, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, dossiers_equipe, notes_reperage, reperage_telephone, envoi_repris, fenetre_occupee, saisie_rechargee, audit_telephone, reponse_colonne, deconnexion,
+          notifications, notification_affichee, chef_et_reglages, onglet_questions_masque, numeros_perdus, nouvelle_version)
 
 async def main():
     # sans argument : tout ; « 1/2 » : une moitié (run_tests.py lance les deux ensemble) ; sinon des noms d'essais

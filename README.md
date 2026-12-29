@@ -4,6 +4,32 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Version 25 (26 décembre 2026, script v25-1) : e-mails refaits, chef déco, notifications, onglet Questions masqué
+
+Demandé par Corentin le 26/12/2026 (analyse des mails, textes ajustés par lui dans un canevas, puis sa liste). `src/app/` (v4) ne change pas. Essayé dans un faux Google et dans Chromium seulement.
+
+E-mails (`script/Code.gs`) :
+- **Qui reçoit quoi** : les administrateurs reçoivent toujours « À valider » et les demandes d'accès. Une case **« Chef déco »** (Projet › Personnes, colonne CHEF DECO d'UTILISATEURS) donne les mêmes mails sans le droit de décider, et sans les demandes d'accès. Alertes au choix : toutes les nouveautés, ce qui me concerne (décors suivis), aucune. Au départ : « toutes » pour un administrateur, « ce qui me concerne » pour un contributeur, récap de 7 h pour tout le monde. Un réglage déjà enregistré ne change pas.
+- **Alertes** 10 à 30 min après un changement, groupées par décor. **Récap** seulement s'il y a du nouveau. Plus de mail « proposition validée » ni de mail de remarque ; un mail court pour un refus et pour un accès refusé.
+- **Près de 100 destinataires par jour** : « À valider », accès et récap passent d'abord ; les alertes attendent le récap.
+- Défauts corrigés : alerte limitée aux 6 plus anciennes nouveautés ; décor suivi jamais reconnu dans une fiche « LIEU - DÉCOR » ; proposition corrigée annoncée comme simplement validée ; « à valider » envoyé aux contributeurs ou après décision ; alertes perdues quand la limite est atteinte.
+
+Notifications (Web Push, sans service ni compte à créer) :
+- Clés P-256 fabriquées par le script et gardées dans ses propriétés ; message chiffré (aes128gcm) et signé (VAPID) en JavaScript pur, envoyé avec `UrlFetchApp`. Si l'envoi avec texte est refusé, la notification part sans texte.
+- À valider, changement d'un décor suivi, réponse, refus. Une par décor, 10 min après le dernier changement, rien de 21 h à 7 h. Qui a une notification active ne reçoit pas le mail correspondant ; récap, invitation et accès restent des mails.
+- Projet › « Mes notifications » : visible du propriétaire seul tant que « Ouvrir les notifications à l'équipe » n'est pas coché. Sur iPhone, l'app doit être sur l'écran d'accueil.
+- `NOTIFICATIONS = false` dans `src/web/notifs.js`, puis un build, retire tout ce qui les concerne de l'app : chacun garde les mails.
+
+App :
+- **À valider** : l'information d'abord, avec sa colonne au-dessus et l'ancien texte dessous, puis le décor, puis la personne et la séquence. « Commentaire » et « Motif » retirés partout.
+- **Onglet Questions masqué** au départ ; « Afficher l'onglet Questions » dans Projet (administrateurs, même choix pour tous, PARAMETRES › ONGLET QUESTIONS). Filtre « Questions ouvertes » dans Dépouillement ; `#questions` y mène quand l'onglet est masqué.
+- **Tournage** : un numéro du PDT relié à une séquence qui n'existe plus revient dans « À vérifier » (avant : le bandeau le comptait, l'écran disait « Tout est relié »). Le bandeau nomme les numéros.
+- **« Nouvelle version disponible »** : `docs/version.json`, écrit au build, lu après l'affichage, au retour sur l'app (5 min au moins entre deux lectures) et toutes les 30 min. Rien ne se recharge sans clic ; un texte en cours est gardé.
+
+- **Publier le script d'abord, puis l'app.** L'autre ordre marche aussi : app v24 avec script v25-1, app v25 avec script v24-2. Avec l'ancien script, les nouveautés ne s'affichent pas et Projet › À vérifier le dit. Avec l'ancienne app et le nouveau script, le bouton « Commenter » n'apparaît plus.
+- Code : `src/web/notifs.js` et `version25.css` (nouveaux), `sw.js`. Tests ajoutés : `tests/test_version25.js`, scénarios `notifications`, `notification_affichee`, `chef_et_reglages`, `onglet_questions_masque`, `numeros_perdus`, `nouvelle_version` de `tests/test_banc.py`.
+- Pas testé : vraies boîtes mail, vrai iPhone ou Android, Google en ligne, Safari.
+
 ## Version 24 (24 décembre 2026, script v24-2) : audit d'ergonomie et cinq défauts du code
 
 Audit de la version 23 : points 1 à 11 validés par Corentin le 24/12/2026 (le 12, titre du tableau sur ordinateur, est refusé). Cinq défauts trouvés à la relecture du code, corrigés dans la même version. La version 23 n'avait pas été publiée : une seule PR et un seul script pour les deux. `src/app/` (v4) ne change pas.

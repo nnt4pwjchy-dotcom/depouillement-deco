@@ -111,9 +111,9 @@ const PASSAGE = 'papier peint à refaire, ton beige', COL = 'MEUBLAGE';
   const M = monde(); M.cocher(true); M.mails.length = 0;
   const mails = q => M.mails.filter(m => m.a === q);
   const id = M.noter(CONTRIB).id;
-  test('note envoyée : seuls les administrateurs sont prévenus', M.mails.length > 0 && mails(CONTRIB).length === 0 && /note de repérage sur GARAGE/.test(mails(ADMIN)[0].corps), M.mails.map(m => m.a));
+  test('note envoyée : seuls les administrateurs sont prévenus', M.mails.length > 0 && mails(CONTRIB).length === 0 && /^Note de repérage · GARAGE/.test(mails(ADMIN)[0].sujet), M.mails.map(m => m.a));
   M.mails.length = 0; M.appel(CONTRIB, 'mesEmails', { alertes: 'toutes', recap: 'NON' }); M.ranger(id, PASSAGE, { colonne: COL, cases: M.cas(['1', '2'], COL) });
-  test('passage rangé : un seul e-mail, pas un par case', mails(CONTRIB).length <= 1 && (!mails(CONTRIB).length || /intention déco sur GARAGE, et dans MEUBLAGE \(2 cases\)/.test(mails(CONTRIB)[0].corps)), mails(CONTRIB));
+  test('passage rangé : un seul e-mail, pas un par case', mails(CONTRIB).length <= 1 && (!mails(CONTRIB).length || /INTENTION DÉCO\n« .+ »\nAjoutée aussi dans MEUBLAGE \(2 séquences\)/.test(mails(CONTRIB)[0].corps)), mails(CONTRIB));
 }
 { // numéros changés, tableau remplacé
   const M = monde(), id = M.noter(ADMIN).id, r = M.ranger(id, PASSAGE, { colonne: COL, cases: M.cas(['201', '202'], COL) });

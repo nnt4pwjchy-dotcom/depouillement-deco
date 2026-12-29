@@ -15,6 +15,7 @@ FIX = ROOT / 'tests' / 'fixtures'
 A = json.load(open(FIX / 'attendu.json', encoding='utf-8'))
 V = json.load(open(ROOT / 'version.json', encoding='utf-8'))
 SHEET0 = json.load(open(FIX / 'sheet-test.json', encoding='utf-8'))
+SHEET0['tabs']['PARAMETRES'].insert(6, ['ONGLET QUESTIONS', 'OUI', ''])   # version 25 : onglet masqué par défaut, montré ici (masqué : voir test_banc.py)
 SCRIPT_URL = 'https://script.test/macros/s/X/exec'
 CONF = "window.DEP_CONFIG={CLIENT_ID:'c.apps.googleusercontent.com',SCRIPT_URL:'%s'};" % SCRIPT_URL
 results = []
@@ -316,7 +317,7 @@ class Script:
     def j4_remarque(self, base, c):
         self.tabs.setdefault('REMARQUES', [['DATE', 'EMAIL', 'NOM', 'CONCERNE', 'MESSAGE']]).append(['04/12/2026', base['email'], c.get('nom', ''), c.get('concerne', ''), c['message']])
         return {**base, 'fait': 'envoyee'}
-    RES = ['TITRE', 'EPISODES', "NOMBRE D'EPISODES", 'FILIGRANE', 'DOSSIER SCENARIOS', 'DOSSIER FDS', 'LIMITE ENVOIS PAR JOUR', 'ALERTE A CHAQUE PROPOSITION', 'ADRESSE APP']
+    RES = ['TITRE', 'EPISODES', "NOMBRE D'EPISODES", 'FILIGRANE', 'DOSSIER SCENARIOS', 'DOSSIER FDS', 'LIMITE ENVOIS PAR JOUR', 'ALERTE A CHAQUE PROPOSITION', 'ADRESSE APP', 'ONGLET QUESTIONS']
     def j4_modifierInfos(self, base, c):
         p = self.tabs['PARAMETRES']
         for l in c['lignes']:
@@ -352,8 +353,8 @@ class Script:
 
     # ---------- jalon 4b (mêmes règles que script/Code.gs, en plus simple) ----------
     def b4_mesEmails(self, base, c):
-        d = {'administrateur': (True, 'toutes'), 'contributeur': (False, 'concerne')}[base['role']]
-        p = self.prefs.get(base['email'], {'recap': d[0], 'alertes': d[1], 'heure': 8, 'decors': [], 'defaut': True})
+        d = {'administrateur': (True, 'toutes'), 'contributeur': (True, 'concerne')}[base['role']]
+        p = self.prefs.get(base['email'], {'recap': d[0], 'alertes': d[1], 'heure': 7, 'decors': [], 'defaut': True})
         if any(k in c for k in ('recap', 'alertes', 'heure', 'decors')):
             if c.get('alertes', p['alertes']) not in ('toutes', 'concerne', 'aucune'): return {'ok': False, 'code': 'INVALIDE', 'message': 'Choix d’alertes inconnu.'}
             h = c.get('heure', p['heure'])
@@ -646,7 +647,7 @@ async def main():
         # jalon 4b : la tuile « questions ouvertes » compte l'onglet QUESTIONS (vide ici), plus les colonnes du tableau
         # retours du 07/12 : « Tous les épisodes · Calculés » retiré, plan de tournage replié (testé à part)
         # version 18 : ce plan vient du PDT et des FDS (testé à part) ; « 1 ville » au singulier
-        sansq = lambda t: [l for l in lignes(re.sub(r'\b1 villes', '1 ville', t.replace('Tous les épisodes · Calculés', ''))) if not re.search(r'\d\d/\d\d\d+ séq\.|^Plan de tournage|^Prochain jour de tournage', l)]
+        sansq = lambda t: [l for l in lignes(re.sub(r'\b1 villes', '1 ville', t.replace('Tous les épisodes · Calculés', '').replace('voir les séquences →', 'voir l’onglet Questions →'))) if not re.search(r'\d\d/\d\d\d+ séq\.|^Plan de tournage|^Prochain jour de tournage', l)]
         check('vue chiffres : identique à la v4, sans « Compter en pages (estimé) » ni « Personnages (estimé) » (jalon 4)', sub(sansq(web['chiffres']), sansq(v4['chiffres'])) and 'estimé' not in web['chiffres'] and 'estimé' in v4['chiffres'],
               next((l for l in sansq(web['chiffres']) if l not in sansq(v4['chiffres'])), ''))
         check('v17 · Chiffres : retour « ‹ Projet »', '‹ Projet' in chif)
@@ -677,6 +678,7 @@ async def main():
             t = re.sub(r'LégendeINT · JOUR.*?effets présents dans le décor', '', t)   # version 24 (écart voulu) : légende des numéros
             # version 17 (écarts voulus) : bouton « Écrans et animations », pas de « Affichage : compact », retour « ‹ Projet » dans Chiffres
             t = re.sub(r'(?m)^\s*Affichage : \w+\s*$', '', re.sub(r'Filtres(Affichage : \w+)?', '', t)).replace('Écrans et animations', '')
+            t = re.sub(r'Questions ouvertes · \d+', '', t)   # version 25 (écart voulu) : filtre « Questions ouvertes » du tableau
             # version 19 (écarts voulus) : plus de vue « Décors et sous-décors » ni de « Tout déplier »
             t = re.sub(r'Décors et sous-décors(?=Par épisode)|Tout déplier', '', t)
             # version 22 (écart voulu) : « Par lieu » s'appelle « Par lieu scénario »
@@ -1023,7 +1025,7 @@ async def main():
         check('retours 4 · plus de bandeau en haut de page', await pg.locator('#webAtt').count() == 0)
         await pg.click('#tabProp'); ok = await wait_text(pg, '#main', r'(?i)À valider · 3')
         t = await pg.inner_text('#pAtt')
-        check('admin : file d’attente avec avant / proposé, commentaire et réponse à une question', ok and all(x in t for x in ['Clé à molette, chiffon.', 'bidon d’huile', 'séq. 201 aussi', 'Quel modèle de téléphone', 'vieux modèle à clapet']), t[:400])
+        check('admin : file d’attente avec avant / proposé, réponse à une question, sans commentaire (v25)', ok and 'séq. 201 aussi' not in t and all(x in t for x in ['Clé à molette, chiffon.', 'bidon d’huile', 'Quel modèle de téléphone', 'vieux modèle à clapet']), t[:400])
         await pg.click('[data-act=webPValider][data-id="P1"]')
         ok = await wait_text(pg, '.pcard[data-pid="P1"]', r'Validée : écrite dans le dépouillement')
         check('critère jalon 3 : proposition faite sur téléphone, validée sur ordinateur, écrite dans la bonne cellule', ok and cel('1', 'ACCESSOIRES') == 'Clé à molette, chiffon, bidon d’huile.' and S.soum[0]['statut'] == 'validée', (ok, cel('1', 'ACCESSOIRES'), S.soum[0]))
@@ -1162,7 +1164,7 @@ async def main():
         await pg.fill('[data-il="3"]', 'Production'); await pg.fill('[data-iv="3"]', 'Production fictive'); await notoast(pg); await pg.click('#infoSave')
         ok = await wait_text(pg, '#webToast', r'Informations du projet écrites')
         par = S.tabs['PARAMETRES']
-        check('critère jalon 4 : l’admin modifie la carte Informations, écrite dans PARAMETRES et notée au journal', ok and ['Réalisation', 'Réalisateur Fictif 2'] == par[7][:2] and par[-1][:2] == ['Production', 'Production fictive'] and S.jrnl[-1]['action'] == 'informations du projet', par)
+        check('critère jalon 4 : l’admin modifie la carte Informations, écrite dans PARAMETRES et notée au journal', ok and ['Réalisation', 'Réalisateur Fictif 2'] == par[8][:2] and par[-1][:2] == ['Production', 'Production fictive'] and S.jrnl[-1]['action'] == 'informations du projet', par)
         ok = await wait_text(pg, '#infoCard', r'Production fictive')
         check('la carte affiche les nouvelles informations', ok and 'Réalisateur Fictif 2' in await pg.inner_text('#infoCard'))
         # fiche décor : onglet DECORS
@@ -1288,10 +1290,10 @@ async def main():
         del S.users['nouveau@test.fr']
         # Mes e-mails
         await pg.goto(base + '#projet'); ok = await wait_text(pg, '#emPanel', r'Récap quotidien')
-        check('4b · Projet › Mes e-mails : récap et alertes, défauts admin (récap oui, Toutes), quota Gmail, sans le texte sur le groupement (retours 4)', ok and await pg.input_value('#emHeure') == '8' and await pg.input_value('#emAlertes') == 'toutes' and 'Quota Gmail' in await pg.text_content('#emAutres') and 'groupées' not in await pg.inner_text('#emPanel'))
+        check('4b · Projet › Mes e-mails : récap et alertes, défauts admin (récap oui, Toutes), quota Gmail, sans le texte sur le groupement (retours 4)', ok and await pg.input_value('#emHeure') == '7' and await pg.input_value('#emAlertes') == 'toutes' and 'Quota Gmail' in await pg.text_content('#emAutres') and 'groupées' not in await pg.inner_text('#emPanel'))
         await pg.select_option('#emAlertes', 'concerne'); await pg.select_option('#emHeure', ''); await pg.click('#emSave')
         ok = await wait_text(pg, '#emOk', r'enregistrés')
-        check('4b · Mes e-mails : choix enregistré par le script', ok and S.prefs['admin@test.fr'] == {'recap': False, 'alertes': 'concerne', 'heure': 8, 'decors': [], 'defaut': False}, S.prefs)
+        check('4b · Mes e-mails : choix enregistré par le script', ok and S.prefs['admin@test.fr'] == {'recap': False, 'alertes': 'concerne', 'heure': 7, 'decors': [], 'defaut': False}, S.prefs)
         # crayon du tableau : l'admin écrit directement (espaces nettoyés), sans quitter le tableau
         await pg.goto(base + '#sequences'); await pg.wait_for_timeout(300)
         check('retours 4 · tableau : un seul crayon, à côté d’Excel (v19 : à côté du titre)', await pg.locator('table.dep .tabpen').count() == 0 and await pg.locator('.tabpen').count() == 1 and await pg.locator('.view-title #xlLien + #crOpen').count() == 1)
@@ -1370,7 +1372,7 @@ async def main():
         check('4b · réimport (admin) : 3 propositions, une seule envoi, rien écrit dans le Sheet', ok and S.calls.count('importer') == 1 and len(S.soum) == 3 and cel('202', 'ACCESSOIRES') == 'Thermos.' and S.ligne('311 BIS') > 0, S.soum[:1])
         await pg.goto(base + '#propositions'); ok = await wait_text(pg, '#pAtt', r'(?i)Import de fichier')
         t = await pg.inner_text('#pAtt')
-        check('4b · Propositions : import regroupé, « Tout valider », « Tout refuser », l’avant et l’après à la suite', ok and await pg.locator('.pimport [data-act=webPLot]').count() == 2 and any('Thermos.' in x and 'Thermos rouge.' in x for x in await pg.locator('.pimport .pdiff').all_inner_texts()), t[:500])
+        check('4b · Propositions : import regroupé, « Tout valider », « Tout refuser », l’avant et l’après à la suite', ok and await pg.locator('.pimport [data-act=webPLot]').count() == 2 and any('Thermos.' in x and 'Thermos rouge.' in x for x in await pg.locator('.pimport .pcard').all_inner_texts()), t[:500])
         b1 = '.pimport [data-act=webPLot][data-decision=valider]'
         await pg.click(b1); await pg.wait_for_timeout(100)
         check('4b · Tout valider : demande confirmation', 'confirmer' in (await pg.text_content(b1)).lower() and S.calls.count('deciderLot') == 0)
@@ -1419,7 +1421,7 @@ async def main():
         ok = await wait_text(pg, '#webToast', r'Demande envoyée')
         check('4b · crayon (contributeur) : proposition en attente, rien écrit', ok and S.soum[-1]['colonne'] == 'NOTES' and S.soum[-1]['statut'] == 'en attente' and not S.soum[-1].get('motif') and cel('203', 'NOTES') == '')
         await pg.goto(base + '#projet'); ok = await wait_text(pg, '#emPanel', r'Récap')
-        check('4b · Mes e-mails : défauts contributeur (pas de récap, « Seulement ce qui me concerne »)', ok and await pg.input_value('#emHeure') == '' and await pg.input_value('#emAlertes') == 'concerne' and await pg.locator('#emAutres').count() == 0)
+        check('4b · Mes e-mails : défauts contributeur (v25 : récap à 7 h, « Ce qui me concerne »)', ok and await pg.input_value('#emHeure') == '7' and await pg.input_value('#emAlertes') == 'concerne' and await pg.locator('#emAutres').count() == 0)
         check('4b · contributeur : aucune erreur JavaScript', not errs, errs[:3])
         await ctx.close()
         # ---------- version 14 ----------
@@ -1469,7 +1471,7 @@ async def main():
         check('v14 · Mes e-mails : décors de la colonne DÉCOR à cocher', 'GARAGE' in decs and 'COMMISSARIAT' in decs, decs)
         await pg.check('[data-emdec="GARAGE"]'); await pg.wait_for_timeout(100); await pg.click('#emSave')
         ok = await wait_text(pg, '#emOk', r'enregistrés')
-        check('v14 · Mes e-mails : heure du récap (7 h) et décors suivis enregistrés', ok and S.prefs['admin@test.fr']['heure'] == 7 and S.prefs['admin@test.fr']['decors'] == ['GARAGE'] and 'Vers 7 h' in await pg.inner_text('#emPanel'), S.prefs.get('admin@test.fr'))
+        check('v14 · Mes e-mails : heure du récap (7 h) et décors suivis enregistrés', ok and S.prefs['admin@test.fr']['heure'] == 7 and S.prefs['admin@test.fr']['decors'] == ['GARAGE'] and await pg.input_value('#emHeure') == '7', S.prefs.get('admin@test.fr'))
         # import d'un tableau de l'ordinateur : correspondance manuelle, aperçu, garder / remplacer, ajouter / ignorer
         av202 = cel('202', 'ACCESSOIRES'); dec203 = cel('203', 'DECOR')
         f1 = xlsx([['Tableau de Sam'], ['N° SEQ', 'ACCESSOIRES', 'COMMENTAIRE PERSO', 'DECOR'], ['202', 'Thermos bleu.', 'à voir', ''], ['203', '', '', dec203], ['203 Z', 'Lampe.', '', 'GARAGE'], ['', 'ligne sans numéro', '', '']], 'tableau-sam.xlsx')

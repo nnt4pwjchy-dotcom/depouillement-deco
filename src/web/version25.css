@@ -1,0 +1,42 @@
+/* ---------- version 25 ---------- */
+/* « À valider » : l'information d'abord et en grand, sa colonne juste au-dessus, puis le décor, puis la personne et la séquence */
+.pcard { gap: 4px; padding: 16px; }
+.pcol { color: var(--ink); font-weight: 700; font-size: 14px; text-transform: uppercase; letter-spacing: .03em; }
+.pinfo { margin: 0; font-size: 20px; line-height: 1.35; font-weight: 600; white-space: pre-wrap; overflow-wrap: anywhere; }
+.pinfo .hint { font-size: 18px; font-weight: 400; }
+.pinfo.psup { font-size: 17px; }
+.pavant { margin: 0; font-size: 14px; color: var(--muted); white-space: pre-wrap; overflow-wrap: anywhere; }
+.pdecor { margin: 8px 0 0; font-size: 16px; font-weight: 600; }
+.pqui { margin: 0; }
+.pcard .ecartbox { margin-top: 8px; }
+/* réglage à cocher, avec son explication */
+.regle { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0 2px; }
+.regle input, .prep input { flex: none; width: 20px; height: 20px; margin: 2px 0 0; accent-color: var(--ink); }
+.regle > span, .emtoujours > span { display: grid; gap: 2px; min-width: 0; }
+.prow { display: flex; flex-wrap: wrap; gap: 4px 20px; }
+.emtoujours { border-top: 0; }
+@media (min-width: 761px) { .filters .qfbtn { min-height: 0; padding-block: 0; align-self: stretch; } }   /* même hauteur que les listes à côté : le tableau garde sa place */
+.qfbtn[aria-pressed="true"] { background: var(--ink); border-color: var(--ink); color: #fff; }
+/* notifications */
+#nfCard > p { margin: 0 0 10px; }
+.nfici, .nfliste li { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+.nfliste, .nfessais { list-style: none; margin: 10px 0 0; padding: 0; }
+.nfliste li { padding: 8px 0; border-top: 1px solid var(--line); }
+.nfpas { margin: 0; padding-left: 22px; display: grid; gap: 6px; }
+.nfessais li { padding: 8px 12px; border-radius: 8px; background: #E8F3EA; color: #133A1B; overflow-wrap: anywhere; }
+.nfessais li + li { margin-top: 6px; }
+.nfessais li.ko { background: #FDEBEC; color: #5C1118; }
+.nfessais .hint { display: block; color: inherit; }
+#nfCard .btn { min-height: 44px; }
+/* nouvelle version : en bas, sans rien déplacer ; jamais sur une fenêtre ouverte */
+.majbar { position: fixed; z-index: 70; left: 50%; transform: translateX(-50%); bottom: max(20px, env(safe-area-inset-bottom, 0px)); width: max-content; max-width: min(620px, calc(100% - 24px)); box-sizing: border-box;
+  display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px 20px; padding: 12px 12px 12px 18px; border-radius: 12px; background: var(--surface); border: 1px solid var(--ink); box-shadow: 0 6px 20px rgb(0 0 0 / .18); font-size: 15px; line-height: 1.4; }
+.majbar > span:first-child { min-width: 0; }
+.majb { display: flex; gap: 8px; margin-left: auto; }
+.majb .btn { min-height: 44px; }
+body.wmodal-open .majbar, body.drive-open .majbar { display: none; }
+@media (max-width: 760px) {
+  .majbar { width: calc(100% - 24px); bottom: calc(92px + env(safe-area-inset-bottom, 0px)); padding-left: 14px; }
+  body.has-seqbar .majbar { bottom: calc(148px + env(safe-area-inset-bottom, 0px)); }
+  .qfbtn { justify-content: center; width: 100%; min-height: 44px; }
+}
