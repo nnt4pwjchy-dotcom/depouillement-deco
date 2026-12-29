@@ -171,7 +171,7 @@ let ok = 0, ko = 0;
 function test(nom, cond) { if (cond) ok++; else { ko++; console.log('ÉCHEC : ' + nom); } }
 
 let r = JSON.parse(ctx.doGet().texte);
-test('doGet répond avec la version v24', r.ok === true && /^v24/.test(r.version));
+test('doGet répond avec la version v25', r.ok === true && /^v25/.test(r.version));
 
 // ---------- connexion et rôles (repris du jalon 0) ----------
 r = post({ action: 'moi', idToken: 'admin' });
@@ -260,7 +260,7 @@ SCEN.name = 'SCENARIOS';
 
 // ---------- jalon 2 : droits par rôle ----------
 r = post({ action: 'moi', idToken: 'lect' });
-test('version 14 · droits envoyés à l’app : contributeur = consulter, fiches, remarques, questions, propositions', r.ok && JSON.stringify(r.droits) === JSON.stringify(['consulter', 'ficheDecor', 'remarque', 'poserQuestion', 'proposerCellule', 'proposerContexte', 'proposerSequence', 'repondreQuestion', 'noteFiche', 'commenter']));
+test('version 14 · droits envoyés à l’app : contributeur = consulter, fiches, remarques, questions, propositions', r.ok && JSON.stringify(r.droits) === JSON.stringify(['consulter', 'ficheDecor', 'remarque', 'poserQuestion', 'proposerCellule', 'proposerContexte', 'proposerSequence', 'repondreQuestion', 'noteFiche']));
 r = post({ action: 'moi', idToken: 'ancien' });
 test('version 14 · rôle « lecteur » resté dans UTILISATEURS : plus d’accès (rôle illisible)', !r.ok && r.code === 'NON_AUTORISE');
 r = post({ action: 'moi', idToken: 'contrib' });
@@ -350,7 +350,7 @@ const P1 = r.id;
 test('proposer : contributeur, proposition en attente', r.ok && r.fait === 'propose' && /^P/.test(P1) && r.attente.length === 1 && r.attente[0].colonne === 'ACCESSOIRES');
 test('proposer : colonnes TYPE, LIGNE, COMMENTAIRES, DONNEES ajoutées à SOUMISSIONS', ['TYPE', 'LIGNE', 'COMMENTAIRES', 'DONNEES'].every(c => SHEETS.SOUMISSIONS[0].includes(c)) && SHEETS.SOUMISSIONS[0][0] === 'ID');
 test('proposer : ligne SOUMISSIONS complète', (s => s.ID === P1 && s.EMAIL === 'contrib@test.fr' && s.SEQUENCE === '1' && s.COLONNE === 'ACCESSOIRES' && s['TEXTE ACTUEL'] === 'Clé à molette, chiffon.'
-  && s['NOUVEAU TEXTE'] === 'Clé à molette, chiffon, bidon d’huile.' && s.MOTIF === 'Vu en lecture' && s.STATUT === 'en attente')(soum()[0]));
+  && s['NOUVEAU TEXTE'] === 'Clé à molette, chiffon, bidon d’huile.' && s.MOTIF === '' && s.STATUT === 'en attente')(soum()[0]));
 test('proposer : le dépouillement n’est pas touché avant validation', JSON.stringify(SHEETS.DEPOUILLEMENT) === DEP0);
 r = prop('contrib', { seq: '1', ligne: lig('1'), colonne: 'ACCESSOIRES', avant: 'Ancien texte vu sur le téléphone', texte: 'X' });
 test('proposer : cellule changée depuis la lecture → conflit, texte actuel renvoyé', !r.ok && r.code === 'CONFLIT' && r.actuel === 'Clé à molette, chiffon.');
@@ -438,8 +438,8 @@ r = prop('contrib', { seq: '202', ligne: lig('202'), colonne: 'ACCESSOIRES', ava
 const P5 = r.id;
 r = post({ action: 'commenterProposition', idToken: 'ancien', id: P5, texte: 'Je vote pour' });
 test('commenter : refusé à un ancien lecteur', !r.ok && r.code === 'NON_AUTORISE');
-r = post({ action: 'commenterProposition', idToken: 'contrib', id: P5, texte: 'Rouge comme dans l’ép. 1.' });
-test('commenter : contributeur, commentaire daté et signé', r.ok && /contrib@test\.fr : Rouge comme dans l’ép\. 1\./.test(soum().find(s => s.ID === P5).COMMENTAIRES));
+r = post({ action: 'commenterProposition', idToken: 'contrib', id: P5, texte: 'Rouge.' });
+test('version 25 · plus de commentaire sur une proposition', !r.ok && r.code === 'ACTION_INCONNUE' && !soum().find(s => s.ID === P5).COMMENTAIRES);
 r = post({ action: 'decider', idToken: 'admin', id: P5, decision: 'refuser', raison: 'Raccord : il est bleu.' });
 test('refuser : statut refusée, cellule intacte ; jalon 4b : plus de champ « Raison »', r.ok && (s => s.STATUT === 'refusée' && !/Refus :/.test(s.COMMENTAIRES))(soum().find(s => s.ID === P5)) && cel('202', 'ACCESSOIRES') === 'Thermos.');
 r = prop('contrib', { seq: '203', ligne: lig('203'), colonne: 'ACCESSOIRES', avant: 'Dossier.', texte: 'Dossier rouge.' });
@@ -517,48 +517,48 @@ SHEETS.PARAMETRES = FIX.tabs.PARAMETRES;   // limite d'envois remise par défaut
 // jalon 4b : alertes selon « Mes e-mails » (défauts : admin Toutes, contributeur Me concerne), groupées
 MAILS.length = 0;
 r = prop('contrib', { seq: '301', ligne: lig('301'), colonne: 'ACCESSOIRES', avant: 'Valise.', texte: 'Valise cabine.' });
-test('alerte : e-mail tout de suite à l’admin (Toutes par défaut), sans automatismes', r.ok && MAILS.length === 1 && MAILS[0].to === 'admin@test.fr' && /Proposition à valider · Séq\. 301/.test(MAILS[0].sujet) && /Valise cabine/.test(MAILS[0].corps));
-test('alerte : expéditeur « Dépouillement {PROJET} », « Bonjour {NOM} », pas de rôle cité', /^Dépouillement /.test(MAILS[0].nom) && /^Bonjour Admin,/.test(MAILS[0].corps) && !/administrat|contribut|lecteur/i.test(MAILS[0].corps) && /<br>/.test(MAILS[0].html));
+test('alerte : e-mail tout de suite à l’admin (Toutes par défaut), sans automatismes', r.ok && MAILS.length === 1 && MAILS[0].to === 'admin@test.fr' && /^À valider · ACCESSOIRES : .*séq\. 301$/.test(MAILS[0].sujet) && /Valise cabine/.test(MAILS[0].corps));
+test('alerte : expéditeur « Dépouillement {PROJET} », texte et mise en page', /^Dépouillement /.test(MAILS[0].nom) && /^À valider\n/.test(MAILS[0].corps) && /<h1 /.test(MAILS[0].html));
 prop('admin', { seq: '301', ligne: lig('301'), colonne: 'NOTES', avant: '', texte: 'x' });
 test('alerte : jamais pour ses propres actions ; contributeur « Me concerne » pas prévenu d’une modification', MAILS.length === 1);
 SHEETS.DEPOUILLEMENT[lig('301') - 1][ci('NOTES')] = '';
 r = post({ action: 'mesEmails', idToken: 'admin' });
 test('Mes e-mails : lecture (défaut admin : récap oui, toutes) + quota pour l’admin', r.ok && r.emails.recap === true && r.emails.alertes === 'toutes' && r.emails.defaut === true && typeof r.quota === 'number');
 r = post({ action: 'mesEmails', idToken: 'lect' });
-test('Mes e-mails : défaut contributeur = pas de récap, « me concerne », récap à 8 h, aucun décor suivi, pas de quota', r.ok && r.emails.recap === false && r.emails.alertes === 'concerne' && r.emails.heure === 8 && r.emails.decors.length === 0 && r.quota === undefined);
+test('Mes e-mails : défaut contributeur = récap à 7 h, « me concerne », aucun décor suivi, pas de quota', r.ok && r.emails.recap === true && r.emails.alertes === 'concerne' && r.emails.heure === 7 && r.emails.decors.length === 0 && r.quota === undefined);
 r = post({ action: 'mesEmails', idToken: 'admin', alertes: 'aucune' });
 test('Mes e-mails : choix écrit dans UTILISATEURS (colonnes RECAP, ALERTES)', r.ok && r.emails.alertes === 'aucune' && SHEETS.UTILISATEURS[0][4] === 'RECAP' && SHEETS.UTILISATEURS[1][4] === 'OUI' && SHEETS.UTILISATEURS[1][5] === 'AUCUNE');
 r = post({ action: 'mesEmails', idToken: 'admin', alertes: 'nimporte' });
 test('Mes e-mails : choix inconnu refusé', !r.ok && r.code === 'INVALIDE');
 prop('contrib', { seq: '307', ligne: lig('307'), colonne: 'ACCESSOIRES', avant: '', texte: 'Poubelle.' });
-test('alerte : « Aucune » = aucun e-mail', MAILS.length === 1);
+test('version 25 · « Aucune » : à valider arrive quand même à un administrateur', MAILS.length === 2 && /307/.test(MAILS[1].sujet));
 post({ action: 'mesEmails', idToken: 'admin', alertes: 'toutes' });
 // alertes groupées (automatismes installés) : envoi après 10 min sans événement, au plus tard 30 min après le premier
 const alProps = () => Object.keys(PROPS).filter(k => /^AL_/.test(k));
-const vieillir = min => alProps().forEach(k => { const v = PROPS[k]; delete PROPS[k]; const t = Number(k.split('_')[1]) - min * 60000; PROPS['AL_' + t + '_' + k.split('_')[2]] = v; });
-PROPS.ALERTES_DIFFEREES = '1'; PROPS.ALERTES = '[]'; MAILS.length = 0;
+const vieillir = min => alProps().forEach(k => { const e = JSON.parse(PROPS[k]); e.t -= min * 60000; PROPS[k] = JSON.stringify(e); });
+PROPS.ALERTES_DIFFEREES = '1'; MAILS.length = 0;
 prop('contrib', { seq: '302', ligne: lig('302'), colonne: 'ACCESSOIRES', avant: cel('302', 'ACCESSOIRES'), texte: 'Sac de sport.' });
 prop('contrib', { seq: '311 BIS', ligne: lig('311 BIS'), colonne: 'ACCESSOIRES', avant: cel('311 BIS', 'ACCESSOIRES'), texte: 'Parapluie.' });
 test('alerte groupée : rien envoyé pendant l’appel, 2 événements gardés', MAILS.length === 0 && alProps().length === 2);
 ctx.envoyerAlertes();
-test('alerte groupée : moins de 10 min sans événement → on attend', MAILS.length === 0 && alProps().length === 2 && !PROPS.ALERTES);
+test('alerte groupée : moins de 10 min sans événement → on attend', MAILS.length === 0 && alProps().length === 2);
 vieillir(11);
 ctx.envoyerAlertes();
-test('alerte groupée : 10 min de calme → un seul e-mail avec les 2 nouveautés, file vidée', MAILS.length === 1 && /2 nouveautés/.test(MAILS[0].sujet) && /Séq|séquence 302/.test(MAILS[0].corps) && /311 BIS/.test(MAILS[0].corps) && alProps().length === 0);
+test('alerte groupée : 10 min de calme → un seul e-mail avec les 2 nouveautés, file vidée', MAILS.length === 1 && /2 propositions à valider/.test(MAILS[0].sujet) && /séq\. 302/.test(MAILS[0].corps) && /311 BIS/.test(MAILS[0].corps) && alProps().length === 0);
 ctx.envoyerAlertes();
 test('alerte groupée : déclencheur sans événement, rien envoyé', MAILS.length === 1);
 MAILS.length = 0;
-for (let i = 0; i < 8; i++) ctx.evenement_({ type: 'remarque', auteur: 'lect@test.fr', texte: 'Remarque ' + i });
+for (let i = 0; i < 8; i++) ctx.evenement_({ type: 'modification', auteur: 'lect@test.fr', seq: '1', colonne: 'COL ' + i, avant: '', apres: 'Texte ' + i });
 vieillir(31);
-ctx.evenement_({ type: 'remarque', auteur: 'lect@test.fr', texte: 'Remarque récente' });
+ctx.evenement_({ type: 'modification', auteur: 'lect@test.fr', seq: '1', colonne: 'COL 9', avant: '', apres: 'Récent' });
 ctx.envoyerAlertes();
-test('alerte groupée : envoyée au plus tard 30 min après le premier événement, même si ça continue', MAILS.length === 1 && /9 nouveautés/.test(MAILS[0].sujet));
-test('alerte groupée : liste limitée à 6 lignes + « et 3 autres »', (MAILS[0].corps.match(/^- /gm) || []).length === 6 && /et 3 autres/.test(MAILS[0].corps));
+test('alerte groupée : envoyée au plus tard 30 min après le premier événement, même si ça continue', MAILS.length === 1 && /GARAGE : 9 changements/.test(MAILS[0].sujet), MAILS);
+test('version 25 · alerte groupée : rien n’est caché', (MAILS[0].corps.match(/^Texte \d$/gm) || []).length === 8 && /^Récent$/m.test(MAILS[0].corps));
 delete PROPS.ALERTES_DIFFEREES; MAILS.length = 0;
 // « Me concerne » : le contributeur est prévenu quand on décide de SA proposition
 const PVR = soum().find(s => s.SEQUENCE === '302' && s.STATUT === 'en attente').ID;
 post({ action: 'decider', idToken: 'admin', id: PVR, decision: 'refuser' });
-test('alerte « Me concerne » : proposition refusée → e-mail à son auteur seulement', MAILS.length === 1 && MAILS[0].to === 'contrib@test.fr' && /Proposition refusée/.test(MAILS[0].sujet) && /ta proposition/.test(MAILS[0].corps));
+test('alerte « Me concerne » : proposition refusée → e-mail à son auteur seulement', MAILS.length === 1 && MAILS[0].to === 'contrib@test.fr' && /Proposition non retenue/.test(MAILS[0].sujet) && /Ta proposition/.test(MAILS[0].corps));
 for (const sq of ['311 BIS']) { const x = soum().find(s => s.SEQUENCE === sq && s.STATUT === 'en attente'); if (x) post({ action: 'retirerProposition', idToken: 'contrib', id: x.ID }); }
 // quota Gmail épuisé : rien n'est envoyé, c'est compté
 QUOTA.n = 0; MAILS.length = 0;
@@ -568,17 +568,10 @@ QUOTA.n = 1000;
 { const x = soum().find(s => s.SEQUENCE === '203' && s['NOUVEAU TEXTE'] === 'Quota.' && s.STATUT === 'en attente'); if (x) post({ action: 'retirerProposition', idToken: 'contrib', id: x.ID }); }
 // récap journalier : à chacun selon son choix, « À valider » seulement pour les administrateurs
 MAILS.length = 0;
+ctx.recapQuotidien(6);
+test('récap : rien à 6 h (7 h au départ)', MAILS.length === 0);
 ctx.recapQuotidien(7);
-test('version 14 · récap : rien à 7 h (heure par défaut : 8 h)', MAILS.length === 0);
-ctx.recapQuotidien(8);
-test('récap : seulement à ceux qui l’ont choisi (admin par défaut)', MAILS.length === 1 && MAILS[0].to === 'admin@test.fr' && /Récap dépouillement du \d\d\/\d\d\/\d{4}/.test(MAILS[0].sujet));
-test('récap : À valider, Modifications validées, listes de 6 lignes au plus', /À valider \(\d+\)/.test(MAILS[0].corps) && /Séq\. 301/.test(MAILS[0].corps) && /Modifications validées \(\d+\)/.test(MAILS[0].corps)
-  && MAILS[0].corps.split('\n\n').every(b => (b.match(/^- /gm) || []).length <= 6));
-post({ action: 'mesEmails', idToken: 'contrib', recap: true });
-MAILS.length = 0;
-ctx.recapQuotidien(8);
-const RC = MAILS.find(m => m.to === 'contrib@test.fr');
-test('récap : un contributeur qui l’a choisi le reçoit, sans « À valider »', MAILS.length === 2 && RC && !/À valider/.test(RC.corps) && /Modifications validées/.test(RC.corps));
+test('récap : tout le monde y est inscrit au départ, à 7 h', ['admin@test.fr', 'contrib@test.fr', 'lect@test.fr'].every(q => MAILS.filter(m => m.to === q).length === 1) && MAILS.every(m => /^Récap du \S+ [a-zéû]+ : /.test(m.sujet)), MAILS.map(m => [m.to, m.sujet]));
 post({ action: 'mesEmails', idToken: 'contrib', recap: false });
 
 // photos du dépouillement et comparaison
@@ -743,7 +736,7 @@ delete PROPS.ALERTES_DIFFEREES;   // e-mails envoyés tout de suite pour ces tes
 // dates avec l'année partout
 test('4b · dates avec l’année (question posée le jj/mm/aaaa)', /^\d\d\/\d\d\/\d{4} \d\d:\d\d$/.test(affiche(SHEETS.QUESTIONS[1][5])));
 // journal : remarques, commentaires, propositions retirées
-test('4b · JOURNAL : remarques, commentaires et propositions retirées notés', ['remarque', 'commentaire', 'proposition retirée'].every(a => jrn().some(j => j.ACTION === a)));
+test('4b · JOURNAL : remarques et propositions retirées notés', ['remarque', 'proposition retirée'].every(a => jrn().some(j => j.ACTION === a)));
 // « on a répondu à ta question » (lecteur qui a choisi « Me concerne »)
 r = post({ action: 'mesEmails', idToken: 'lect', alertes: 'concerne', recap: true });
 test('4b · Mes e-mails : un contributeur peut activer récap et alertes', r.ok && r.emails.alertes === 'concerne' && r.emails.recap === true);
@@ -753,7 +746,7 @@ test('4b · question : adresse de la personne gardée (colonne EMAIL)', r.ok && 
 MAILS.length = 0;
 r = post({ action: 'repondreQuestion', idToken: 'admin', id: Q4, reponse: 'Aucune marque visible.', avant: '' });
 const mQ = MAILS.find(m => m.to === 'lect@test.fr');
-test('4b · réponse : la personne qui a posé la question est prévenue (« Réponse à ta question »)', r.ok && mQ && /Réponse à ta question/.test(mQ.sujet) && /Aucune marque visible/.test(mQ.corps) && !MAILS.some(m => m.to === 'contrib@test.fr'));
+test('4b · réponse : la personne qui a posé la question est prévenue (« Réponse à ta question »)', r.ok && mQ && /^Réponse · GARAGE, séq\. 201$/.test(mQ.sujet) && /^Réponse à ta question/.test(mQ.corps) && /Aucune marque visible/.test(mQ.corps) && !MAILS.some(m => m.to === 'contrib@test.fr'));
 // annuler une réponse depuis le journal (admin)
 let eR = post({ action: 'journal', idToken: 'admin' }).journal.find(e => e.action === 'réponse à une question' && e.donnees.question === Q4);
 test('4b · journal : la réponse est annulable', eR && eR.annulable);
@@ -802,8 +795,7 @@ MAILS.length = 0;
 r = post({ action: 'accepterAcces', idToken: 'admin', email: 'inconnu@test.fr', role: 'contributeur', nom: 'Camille' });
 const INV = MAILS.find(m => m.to === 'inconnu@test.fr');
 test('4b · accepter : ajouté avec le rôle choisi, demande « acceptée », plus en attente', r.ok && r.personnes.some(p => p.email === 'inconnu@test.fr' && p.role === 'contributeur') && affiche(SHEETS.DEMANDES[1][3]) === 'acceptée' && r.demandes.length === 0);
-test('4b · invitation : envoyée, « Bonjour Camille », nomme l’admin, sans le rôle', r.invitation === 'envoyée' && INV && /^Bonjour Camille,/.test(INV.corps) && /Admin t’a ajouté/.test(INV.corps) && !/lecteur|contribut|administrat/i.test(INV.corps));
-test('version 18 · invitation : les 5 onglets de l’app, dans l’ordre du menu', INV && (INV.corps.match(/^- ([^ ]+) :/gm) || []).join() === '- Dépouillement :,- Décors :,- Questions :,- Tournage :,- Projet :', INV && INV.corps);
+test('4b · invitation : envoyée, « Bienvenue Camille », nomme l’admin, sans le rôle', r.invitation === 'envoyée' && INV && /^Bienvenue Camille\n/.test(INV.corps) && /Admin t’a donné accès/.test(INV.corps) && !/lecteur|contribut|administrat/i.test(INV.corps));
 post({ action: 'retirerPersonne', idToken: 'admin', email: 'inconnu@test.fr' });
 post({ action: 'demanderAcces', idToken: 'nouvelle' });
 r = post({ action: 'refuserAcces', idToken: 'admin', email: 'nouvelle@test.fr' });
@@ -827,7 +819,7 @@ test('4b · réimport : refusé à un ancien lecteur', !r.ok && r.code === 'NON_
 r = imp('contrib');
 const IMP = soum().filter(s => s.DONNEES && JSON.parse(s.DONNEES).import === r.import);
 test('4b · réimport : chaque changement devient une proposition (cellule, ajout, suppression), rien écrit', r.ok && r.fait === 'propose' && r.n === 3 && IMP.length === 3 && JSON.stringify(SHEETS.DEPOUILLEMENT) === DEPI
-  && IMP.map(s => s.TYPE).join() === 'cellule,ajout de séquence,suppression de séquence' && IMP.every(s => s.MOTIF === 'Relu en réunion' && s.STATUT === 'en attente'));
+  && IMP.map(s => s.TYPE).join() === 'cellule,ajout de séquence,suppression de séquence' && IMP.every(s => !s.MOTIF && s.STATUT === 'en attente'));
 test('4b · réimport : DATE TOURNAGE et colonne inconnue ignorées avec un message', r.ignores.length === 2 && /FDS/.test(r.ignores[0]) && /introuvable/.test(r.ignores[1]));
 test('4b · réimport : la date de tournage n’entre pas dans la séquence ajoutée', !/DATE TOURNAGE/.test(IMP[1]['NOUVEAU TEXTE']) && /BUREAU/.test(IMP[1]['NOUVEAU TEXTE']));
 test('4b · réimport : compte pour un seul envoi dans la limite du jour', Number(cacheStore[Object.keys(cacheStore).find(k => /^envois_.*contrib@test\.fr$/.test(k))]) >= 1 && Object.keys(cacheStore).filter(k => /^envois_.*contrib/.test(k)).length === 1);
@@ -968,7 +960,7 @@ MAILS.length = 0; ctx.recapQuotidien(6);
 test('v14 · récap : envoyé à 6 h à qui l’a choisi', MAILS.some(m => m.to === 'contrib@test.fr') && !MAILS.some(m => m.to === 'admin@test.fr'));
 MAILS.length = 0;
 ctx.distribuer_([{ type: 'modification', auteur: 'admin@test.fr', seq: '1', colonne: 'NOTES', avant: '', apres: 'x', t: Date.now(), nom: 'Admin' }]);
-test('v14 · alerte « me concerne » : une modification sur un décor suivi (décor lu dans la séquence) est envoyée', MAILS.some(m => m.to === 'contrib@test.fr' && /Séq\. 1/.test(m.sujet)));
+test('v14 · alerte « me concerne » : une modification sur un décor suivi (décor lu dans la séquence) est envoyée', MAILS.some(m => m.to === 'contrib@test.fr' && m.sujet === 'GARAGE : 1 changement'));
 MAILS.length = 0;
 ctx.distribuer_([{ type: 'modification', auteur: 'admin@test.fr', seq: '3', colonne: 'NOTES', avant: '', apres: 'x', t: Date.now(), nom: 'Admin' }]);
 test('v14 · alerte « me concerne » : rien pour un décor non suivi (RUE)', !MAILS.some(m => m.to === 'contrib@test.fr'));
@@ -1194,12 +1186,10 @@ test('v14 · import direct : refusé à un contributeur', !r.ok && r.code === 'R
   b = adm({ action: 'propositions' });
   test('v18 · toutes les propositions en attente sont listées (350)', b.propositions.filter(p => /^PX/.test(p.id)).length === 350);
   test('v18 · limite : un fichier compte pour un envoi, compteur recalculé de la même façon', ctx.compterEnvoisDansOnglets_('bizarre@test.fr') === 1);
-  b = con({ action: 'commenterProposition', id: 'PX3', texte: 'coucou' });
-  test('v18 · un contributeur ne commente que ses propres propositions', !b.ok && b.code === 'INTROUVABLE');
   Object.assign(APPELS, { flush: 0 }); MAILS.length = 0;
-  b = adm({ action: 'deciderLot', ids: b.ok ? [] : Array.from({ length: 200 }, (_, k) => 'PX' + k), decision: 'refuser', sansListe: true });
+  b = adm({ action: 'deciderLot', ids: Array.from({ length: 200 }, (_, k) => 'PX' + k), decision: 'refuser', sansListe: true });
   test('v18 · « Tout refuser » : 200 décisions en un appel, sans renvoyer la liste', b.ok && b.resultats.length === 200 && b.resultats.every(x => x.ok) && !b.propositions && APPELS.flush <= 3);
-  test('v18 · un clic qui décide 200 lignes : un seul e-mail groupé à son auteur', MAILS.length === 1 && MAILS[0].to === 'bizarre@test.fr' && /refuser 200 cases/.test(MAILS[0].corps), MAILS.map(m => m.sujet));
+  test('v18 · un clic qui décide 200 lignes : un seul e-mail groupé à son auteur', MAILS.length === 1 && MAILS[0].to === 'bizarre@test.fr' && /^200 propositions non retenues/.test(MAILS[0].sujet), MAILS.map(m => m.sujet));
   S.SOUMISSIONS.length = nP;
 
   // plusieurs champs d'un clic = un envoi, même quand le compteur en cache a expiré

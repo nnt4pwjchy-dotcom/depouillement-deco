@@ -70,7 +70,7 @@ rep("      ${emptyNames.length ? `<span class=\"hint nosm\">Colonnes vides masqu
 rep("(onglet PARAMETRES du Sheet, ou colonne ÉPISODE)", "(onglet PARAMETRES du dépouillement, ou colonne ÉPISODE)")   # 4b : « Sheet » → « dépouillement »
 rep("${hasScen ? '' : ' Les pages seront disponibles après l’import des PDF.'}", "")   # jalon 4b : plus de pages (estimations retirées)
 rep("  const qs = L.reduce((a, s) => a + s.questions.length, 0);", "  const qs = window.__web.qOuvertes(L);")
-rep("${tile(qs, 'questions ouvertes', qs ? 'voir l’onglet Questions →' : 'colonnes Questions vides', '#questions')}", "${tile(qs, 'questions ouvertes', qs ? 'voir l’onglet Questions →' : 'aucune question ouverte', '#questions')}")
+rep("${tile(qs, 'questions ouvertes', qs ? 'voir l’onglet Questions →' : 'colonnes Questions vides', '#questions')}", "${tile(qs, 'questions ouvertes', qs ? 'voir les séquences →' : 'aucune question ouverte', '#questions')}")
 
 # ---------- retours du 07/12/2026 ----------
 # Recherche : plus de texte d'aide sous le titre (exemples gardés)
@@ -104,12 +104,12 @@ def svg(d): return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" s
 rep_bloc('    <nav class="tabs" id="tabs" aria-label="Vues">', '  </div>\n</header>', '    <nav class="tabs" id="tabs" aria-label="Vues">\n'
     + '      <a href="#sequences" data-v="sequences">' + svg('<rect x="3" y="4" width="18" height="16" rx="2"/><path d="M3 9h18M3 14h18M8 4v16"/>') + '<span class="lg">Dépouillement</span><span class="sm">Tableau</span></a>\n'
     + '      <a href="#decors" data-v="decors" aria-label="Décors">' + svg('<path d="M3 21V9l9-6 9 6v12z"/><path d="M9 21v-7h6v7"/>') + 'Décors</a>\n'
-    + '      <a href="#questions" data-v="questions" aria-label="Questions">' + svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/>') + 'Questions</a>\n'
+    + '      <a href="#questions" data-v="questions" aria-label="Questions" hidden>' + svg('<circle cx="12" cy="12" r="9"/><path d="M9.5 9.5a2.5 2.5 0 1 1 3.5 2.3c-.6.3-1 .9-1 1.6v.6M12 17.5v.01"/>') + 'Questions</a>\n'
     + '      <a href="#fds" data-v="fds" id="tabFds" aria-label="Feuilles de service" hidden>' + svg('<rect x="3" y="5" width="18" height="16" rx="2"/><path d="M3 10h18M8 3v4M16 3v4M7 14h4M7 17h7"/>') + 'FDS</a>\n'
     + '      <a href="#projet" data-v="projet" aria-label="Projet">' + svg('<rect x="4" y="3" width="16" height="18" rx="2"/><path d="M8 8h8M8 12h8M8 16h5"/>') + 'Projet</a>\n'
     + '      <a href="#propositions" data-v="propositions" id="tabProp" class="nosm tabprop" hidden><span class="plab">Propositions</span></a>\n    </nav>\n')
 # accueil = Dépouillement ; anciennes adresses : #ecrans = tableau filtré, #plus = Projet ; Recherche n'a plus d'onglet (barre du haut)
-rep("  const h = (location.hash || '#recherche').slice(1);", "  let h = (location.hash || '#sequences').slice(1);\n  if (h === 'ecrans') { S.ecrOn = true; h = 'sequences'; }\n  if (h === 'plus') h = 'projet';")
+rep("  const h = (location.hash || '#recherche').slice(1);", "  let h = (location.hash || '#sequences').slice(1);\n  if (h === 'ecrans') { S.ecrOn = true; h = 'sequences'; }\n  if (h === 'plus') h = 'projet';\n  if (h === 'questions' && !window.__web.ongletQuestions()) { S.qOn = true; h = 'sequences'; }")   # version 25 : onglet masqué, le tableau filtré le remplace
 rep("  const active = S.view === 'seq' ? (S.q ? 'recherche' : 'sequences') : S.view === 'fdsday' ? 'fds' : S.view === 'decor' ? 'decors' : S.view;",
     "  const active = S.view === 'seq' || S.view === 'excel' ? 'sequences' : S.view === 'fdsday' ? 'fds' : S.view === 'decor' ? 'decors' : ['personnes', 'chiffres', 'journal', 'numeros'].includes(S.view) ? 'projet' : S.view;")
 rep_bloc("  // sur téléphone, Questions, Projet et FDS sont rangés sous « Plus »", "  document.querySelectorAll('#tabs a')", "")
@@ -314,6 +314,16 @@ rep("  // répartition par personnage (suivi d'objet)\n", "  out += decorsTrouve
 rep("  const tabs = `<div class=\"mtabs smonly\">", "  const tabs = `<div class=\"mtabs smonly\"><span class=\"mnum\" aria-hidden=\"true\">${esc([s.label, s.decor].filter(Boolean).join(' · '))}</span>")
 rep("cellBtn(s, c)}</dt><dd class=\"${/question/i.test(c.name) ? 'q' : ''}\">", "cellBtn(s, c)}</dt><dd class=\"${/question/i.test(c.name) ? 'q' : ''}\"${window.__web.champMod(s, c)}>")
 
+# ---------- version 25 ----------
+# filtre « Questions ouvertes » du tableau (web.js : seqsAQuestion) ; sur téléphone, le texte de la question sous la séquence
+rep("  const tgs = tourGroups();\n  if (S.tourFilter === '_none')", "  const quest = window.__web.seqsAQuestion(rows); if (S.qOn) rows = rows.filter(s => quest.has(s));\n  const tgs = tourGroups();\n  if (S.tourFilter === '_none')")
+rep("  if (ecrOn) af.push('Écrans et animations');\n", "  if (ecrOn) af.push('Écrans et animations');\n  if (S.qOn) af.push('Questions ouvertes');\n")
+rep("      ${aEcr ? window.__web.ecransBtn(ecrOn, true)", "      ${window.__web.questionsBtn(quest.size, !!S.qOn)}\n      ${aEcr ? window.__web.ecransBtn(ecrOn, true)")
+rep("${stripHTML(s)}${ecrOn ?", "${stripHTML(s)}${S.qOn ? `<div class=\"hits\">${quest.get(s).map(t => `<div class=\"hit\"><span class=\"k\">Question</span><span class=\"v\">${esc(t)}</span></div>`).join('')}</div>` : ecrOn ?")
+rep("    else if (act === 'ecrF') {", "    else if (act === 'qF') { S.qOn = !S.qOn; render(); }\n    else if (act === 'ecrF') {")
+rep("else if (act === 'clearFilters') { S.ecrOn = false;", "else if (act === 'clearFilters') { S.ecrOn = S.qOn = false;")
+for a in ["else if (act === 'mcell') { S.ecrOn = false;", "else if (act === 'tourNone') { e.preventDefault(); S.ecrOn = false;", "else if (act === 'decor') { S.ecrOn = false;"]: rep(a, a.replace('S.ecrOn = false', 'S.ecrOn = S.qOn = false'))
+
 # tailles de texte : la règle « 12 px » du téléphone laisse la place à celles de web.css (12,5 px au moins, aides à 13,5)
 rep('''  /* texte : 12 px minimum */
   .hint, .strip .meta, .dm, .label, dl.fields dt, .panel h2, .bmeta, .dsrow .e, .ecr .where, .need h3, .nsub, .epcard .num, .vhead .num, .rhead > .num { font-size: 12px !important; }
@@ -336,13 +346,14 @@ pdtjs = open(root / 'src' / 'pdt.js', encoding='utf-8').read()
 numeros = open(root / 'src' / 'numeros.js', encoding='utf-8').read()
 remplacer = open(root / 'src' / 'remplacer.js', encoding='utf-8').read()
 couleurs = open(root / 'src' / 'couleurs.js', encoding='utf-8').read()
+notifs = open(root / 'src' / 'web' / 'notifs.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
 web = open(root / 'src' / 'web' / 'web.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
-css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css', 'decales.css', 'reperage.css'])
-for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('numeros', numeros), ('remplacer', remplacer), ('couleurs', couleurs), ('web', web), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
+css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css', 'decales.css', 'reperage.css', 'version25.css'])
+for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('numeros', numeros), ('remplacer', remplacer), ('couleurs', couleurs), ('web', web), ('notifs', notifs), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
     assert '</script' not in js.lower(), n
     check_js(js)
 rep('<script src="parser.js"></script>\n<script src="numbers-colors.js"></script>\n<script src="fds.js"></script>',
-    '<script src="config.js?v=%s"></script>\n' % V['n'] + '\n'.join('<script>\n' + js + '\n</script>' for js in [parser, fdsjs, pdtjs, numeros, remplacer, couleurs, web]))
+    '<script src="config.js?v=%s"></script>\n' % V['n'] + '\n'.join('<script>\n' + js + '\n</script>' for js in [parser, fdsjs, pdtjs, numeros, remplacer, couleurs, web, notifs]))
 rep('</style>\n', '</style>\n<style>\n' + css + '</style>\n')
 
 head = '<!doctype html>\n<html lang="fr">\n<head>\n<meta charset="utf-8">\n<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">\n'
@@ -360,6 +371,8 @@ for f in sorted((root / 'src' / 'web' / 'icons').glob('*.png')):
     shutil.copyfile(f, out_dir / 'icons' / f.name)
 shutil.copyfile(root / 'src' / 'web' / 'manifest.webmanifest', out_dir / 'manifest.webmanifest')
 open(out_dir / 'sw.js', 'w', encoding='utf-8').write(open(root / 'src' / 'web' / 'sw.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n'])))
+# version 25 : numéro de la version en ligne, relu par l'app après l'affichage (notifs.js : bandeau « Nouvelle version disponible »)
+open(out_dir / 'version.json', 'w', encoding='utf-8').write('{"n":%d}\n' % V['n'])
 if not (out_dir / 'config.js').exists():
     open(out_dir / 'config.js', 'w', encoding='utf-8').write("window.DEP_CONFIG = { CLIENT_ID: '', SCRIPT_URL: '' };\n")
 print('ok', len(html))

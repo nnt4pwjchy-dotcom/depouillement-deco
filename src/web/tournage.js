@@ -320,8 +320,9 @@ function annoncePdt() {
       out.push(`<div class="tavis"><p><b>Nouveau PDT${PLAN.version ? ' ' + WEB.nomV(PLAN.version) : ''} reçu.</b> ${pdtEnPlace() ? (n ? pluriel(n, 'séquence') + (n > 1 ? ' ont' : ' a') + ' bougé.' : 'Aucune date ne change.') : 'Il n’est pas encore appliqué.'}</p><a class="btn" href="#pdt">${pdtEnPlace() ? 'Voir les changements' : 'Le relire'}</a></div>`);
     } else if (PLAN.recu && PLAN.etat) out.push(`<div class="tavis"><p><b>Un PDF du dossier PDT ne peut pas être lu.</b> ${esc(PLAN.nom)}</p><a class="btn" href="#pdt">Voir pourquoi</a></div>`);
     else {
-      const n = sansDoublon(nonReliees().map(l => l.numero)).length;
-      if (n) out.push(`<div class="tavis"><p><b>${pluriel(n, 'numéro')} du PDT ${n > 1 ? 'ne sont' : 'n’est'} pas dans le dépouillement.</b></p><a class="btn" href="#pdt">Relier</a></div>`);
+      const L = [...new Map(nonReliees().map(l => [cleNum(l.numero), l.numero])).values()], n = L.length, noms = L.slice(0, n > 8 ? 6 : 8).map(esc);
+      const dits = n > 8 ? `${noms.join(', ')} et ${n - 6} autres` : n > 1 ? noms.slice(0, -1).join(', ') + ' et ' + noms[n - 1] : noms[0];
+      if (n) out.push(`<div class="tavis"><p><b>${dits} ${n > 1 ? 'ne sont' : 'n’est'} pas dans le dépouillement.</b> ${n > 1 ? 'Ces numéros viennent' : 'Ce numéro vient'} du PDT.</p><a class="btn" href="#pdt">Relier</a></div>`);
     }
   }
   return out.join('');
@@ -487,12 +488,15 @@ async function envoyerPdt(plan) {
   } catch (e) { plan.etat = 'erreur'; plan.err = (e && e.message) || String(e); }
   if (PLAN === plan) render();
 }
+WEB.pdtSaisie = () => Object.keys(PLAN.choix).length + Object.keys(PLAN.autre).length > 0;
+// séquence choisie pour un numéro du PDT, qui n'est plus dans le dépouillement (supprimée, renumérotée) : le numéro est de nouveau à relier
+const lienPerdu = l => !!l.seq && l.seq !== '-' && !String(l.seq).split(',').some(seqNumero);
 // lien d'une ligne avec le dépouillement : choix fait sur cet écran, même numéro, choix fait pour ce numéro au PDT d'avant, sinon numéro de
 // l'épisode 1 (U : epUnDuPdt) ; '' = à relier
 function lienPdt(l, U) {
   const k = cleNum(l.numero), p = pdtEnPlace();
   if (PLAN.choix[k] != null) return PLAN.choix[k];
-  if (!PLAN.lu && l.seq) return l.seq;
+  if (!PLAN.lu && l.seq && !lienPerdu(l)) return l.seq;
   const s = seqNumero(l.numero); if (s) return s.id;
   const a = PLAN.lu && p ? p.lignes.find(x => x.seq && cleNum(x.numero) === k) : null;
   if (a && (a.seq === '-' || seqsPdt(a, {}).length)) return a.seq;
@@ -503,7 +507,7 @@ function lignesPdt() {
   const p = pdtEnPlace();
   const l = PLAN.lu ? PLAN.lu.lignes.map(x => ({ date: jmaDe(x.date), jour: x.jour, ville: x.ville, numero: x.numero, decor: x.decor, pages: x.pages, note: x.note })) : p ? p.lignes : [];
   const U = epUnDuPdt(l);
-  return l.map(x => Object.assign({}, x, { seq: lienPdt(x, U) }));
+  return l.map(x => { const seq = lienPdt(x, U); return Object.assign({}, x, { seq }, !seq && x.seq ? { perdu: x.seq } : {}); });
 }
 // dates d'une séquence en une phrase courte, pour comparer deux PDT : « ven. 15 janv. · GRENOBLE » ; le numéro du PDT devant s'il n'est pas le sien
 function datesTexte(i, s) {
@@ -551,13 +555,14 @@ function relierHTML() {
   lignes.forEach(l => {
     if (seqNumero(l.numero)) return;
     const k = cleNum(l.numero), u = U[P.normId(l.numero)];
-    if (!vus[k]) L.push(vus[k] = { num: l.numero, seq: l.seq, l: [], u, un: !!u && !u.doute && l.seq === u.s.id, fait: !!l.seq && PLAN.choix[k] == null });
+    if (!vus[k]) L.push(vus[k] = { num: l.numero, seq: l.seq, l: [], u, perdu: l.perdu || '', un: !!u && !u.doute && l.seq === u.s.id, fait: !!l.seq && PLAN.choix[k] == null });   // lien perdu : seq est vide, donc « à relier »
     vus[k].l.push(l);
   });
   const titre = x => (x.un ? `« ${esc(x.num)} » est la séquence ${esc(x.u.s.label)}` : x.u && x.u.doute ? `« ${esc(x.num)} » n’a pas le même décor que la séquence ${esc(x.u.s.label)}` : `« ${esc(x.num)} » n’existe pas dans le dépouillement`);
   const ecrit = x => sansDoublon(x.l.map(l => [l.date ? jourCourt(isoDe(l.date)) : 'sans date', l.ville, l.decor].filter(Boolean).map(esc).join(' · '))).join('<br>');
   const autre = x => (x.u && x.u.doute ? `<br>Séquence ${esc(x.u.s.label)} dans le dépouillement : ${esc([x.u.s.decor, x.u.s.sous].filter(Boolean).join(', '))}` : '');
-  const bloc = (x, i) => `<li class="pver"><div><b>${titre(x)}</b><span>${ecrit(x)}${autre(x)}</span></div>${choixLien(x.num, x.seq, i, x.un)}</li>`;
+  const ancien = x => (cleNum(x.perdu) === cleNum(x.num) ? 'Cette séquence était dans le dépouillement quand le PDT a été appliqué. Elle n’y est plus : supprimée, ou renumérotée.' : `Ancien lien : séquence ${esc(x.perdu)}, qui n’est plus dans le dépouillement.`);
+  const bloc = (x, i) => `<li class="pver"><div><b>${titre(x)}</b><span>${ecrit(x)}${autre(x)}${x.perdu ? `<br>${ancien(x)}` : ''}</span></div>${choixLien(x.num, x.seq, i, x.un)}</li>`;
   const un = L.filter(x => x.un), autres = L.filter(x => !x.un);
   return { ouverts: autres.filter(x => !x.fait).map(bloc), faits: autres.filter(x => x.fait).map((x, i) => bloc(x, 'f' + i)), un: un.map((x, i) => bloc(x, 'u' + i)), unTitre: un.length ? titreEpUn(un) : '', reste: L.filter(x => !x.seq).length };
 }
@@ -615,7 +620,8 @@ async function appliquerPdt() {
   if (plan.busy) return;
   plan.busy = 'appliquer'; plan.err = ''; render();
   try {
-    await S.srv.appliquerPdt(f, version, lignesPdt());
+    // un lien perdu, pas encore refait, est gardé tel quel : si la séquence revient dans le dépouillement, il remarche
+    await S.srv.appliquerPdt(f, version, lignesPdt().map(({ perdu, ...l }) => (perdu ? Object.assign(l, { seq: perdu }) : l)));
     PLAN = planNeuf(); WEB.toast(neuf ? '✓ <b>PDT ' + WEB.nomV(version) + ' appliqué</b>. Toute l’équipe voit les nouvelles dates.' : '✓ <b>Liens enregistrés</b>');
     if (S.view === 'pdt') go('tournage'); else render();
   } catch (e) { plan.busy = ''; plan.err = (e && e.message) || String(e); render(); }

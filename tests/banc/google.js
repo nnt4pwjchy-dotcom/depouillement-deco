@@ -9,6 +9,13 @@ const CLIENT = 'test-client.apps.googleusercontent.com';
 const SOURCE = process.env.BANC_SCRIPT || path.join(__dirname, '..', '..', 'script', 'Code.gs');
 const code = fs.readFileSync(SOURCE, 'utf8').replace(/var CLIENT_ID = '[^']*';/, "var CLIENT_ID = '" + CLIENT + "';");
 const script = new vm.Script(code, { filename: 'Code.gs' });
+// Google manie des octets signés : un octet de 128 à 255 dans un tableau est une erreur
+const signes = b => Array.from(b, x => x > 127 ? x - 256 : x);
+function tampon(x) {
+  if (typeof x === 'string' || Buffer.isBuffer(x)) return Buffer.from(x);
+  Array.from(x).forEach(n => { if (!(Number.isInteger(n) && n >= -128 && n <= 127)) throw new Error('Impossible de convertir ' + n + ' en octet.'); });
+  return Buffer.from(Array.from(x, n => n & 255));
+}
 const p2 = n => String(n).padStart(2, '0');
 
 const MOIS = ['janvier', 'février', 'mars', 'avril', 'mai', 'juin', 'juillet', 'août', 'septembre', 'octobre', 'novembre', 'décembre'];
@@ -346,6 +353,35 @@ function creerMonde(options) {
     } catch (e) { info = null; }
     return { getResponseCode: () => info ? 200 : 400, getContentText: () => JSON.stringify(info || { error: 'invalid_token' }) };
   }
+  /** Un appareil abonné, avec ses vraies clés : M.appareil('nom') ; ses notifications, déchiffrées comme le ferait le téléphone, arrivent dans recus. */
+  M.pushs = {};
+  M.appareil = (nom, hote) => {
+    const cles = crypto.createECDH('prime256v1'); cles.generateKeys();
+    const auth = crypto.randomBytes(16), a = { nom, cles, auth, recus: [], statut: 201, refuseTexte: false };
+    a.abonnement = { endpoint: 'https://' + (hote || 'web.push.apple.com') + '/' + nom, keys: { p256dh: cles.getPublicKey('base64url'), auth: auth.toString('base64url') } };
+    return (M.pushs[a.abonnement.endpoint] = a);
+  };
+  function recevoirPush(url, opt) {
+    cout('urlfetch');
+    const a = M.pushs[url], h = opt.headers, rep = (c, t) => ({ getResponseCode: () => c, getContentText: () => t || '' });
+    if (!a) throw new Error('Adresse inconnue du faux Google : ' + url);
+    const [, jeton, cle] = /^vapid t=(.+), k=(.+)$/.exec(h.Authorization), [tete, charge, sceau] = jeton.split('.'), pub = Buffer.from(cle, 'base64url');
+    const jwk = { kty: 'EC', crv: 'P-256', x: pub.subarray(1, 33).toString('base64url'), y: pub.subarray(33).toString('base64url') };
+    a.vapid = JSON.parse(Buffer.from(charge, 'base64url')); a.jeton = jeton;
+    if (!crypto.verify('sha256', Buffer.from(tete + '.' + charge), { key: crypto.createPublicKey({ key: jwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }, Buffer.from(sceau, 'base64url'))) return rep(403, 'BadJwtToken');
+    if (a.vapid.aud !== new URL(url).origin || !(Number(h.TTL) >= 0)) return rep(400, 'BadRequest');
+    if (a.statut !== 201) return rep(a.statut, '{"reason":"essai"}');
+    if (!opt.payload) { a.recus.push(null); return rep(201); }
+    if (a.refuseTexte) throw new Error('Attribut fourni avec une valeur incorrecte : Header:Content-Encoding');
+    if (h['Content-Encoding'] !== 'aes128gcm') return rep(400, 'BadEncoding');
+    const m = tampon(opt.payload), sel = m.subarray(0, 16), as = m.subarray(21, 86), hm = (k, d) => crypto.createHmac('sha256', k).update(d).digest(), un = Buffer.from([1]);
+    const prk = hm(sel, hm(hm(a.auth, a.cles.computeSecret(as)), Buffer.concat([Buffer.from('WebPush: info\0'), a.cles.getPublicKey(), as, un])));
+    const d = crypto.createDecipheriv('aes-128-gcm', hm(prk, Buffer.concat([Buffer.from('Content-Encoding: aes128gcm\0'), un])).subarray(0, 16), hm(prk, Buffer.concat([Buffer.from('Content-Encoding: nonce\0'), un])).subarray(0, 12));
+    d.setAuthTag(m.subarray(-16));
+    const clair = Buffer.concat([d.update(m.subarray(86, -16)), d.final()]);
+    a.recus.push(JSON.parse(clair.subarray(0, clair.lastIndexOf(2))));
+    return rep(201);
+  }
   function envoyerMail(a, sujet, corps) {
     cout('mail');
     const x = typeof a === 'object' ? { a: a.to, sujet: a.subject, corps: a.body, html: a.htmlBody, nom: a.name } : { a, sujet, corps }, n = String(x.a).split(',').length;
@@ -361,7 +397,8 @@ function creerMonde(options) {
   }
   function formatDate(d, zone, f) {
     const x = new Date(new Date(d.getTime()).toLocaleString('en-US', { timeZone: zone || 'Europe/Paris' }));
-    if (f === 'H') return String(x.getHours());
+    const seul = { H: x.getHours(), m: x.getMinutes(), d: x.getDate(), M: x.getMonth() + 1 }[f];
+    if (seul !== undefined) return String(seul);
     return f.replace('yyyy', x.getFullYear()).replace('yy', String(x.getFullYear()).slice(2)).replace('MM', p2(x.getMonth() + 1)).replace('dd', p2(x.getDate()))
       .replace('HH', p2(x.getHours())).replace('mm', p2(x.getMinutes())).replace('ss', p2(x.getSeconds()));
   }
@@ -378,13 +415,13 @@ function creerMonde(options) {
       DriveApp: { getFileById: ouvrir(M.fichiers, apiFichier), getFolderById: ouvrir(M.dossiers, apiDossier), getRootFolder: () => apiDossier(M.monDrive) },
       MimeType: { PDF: 'application/pdf', GOOGLE_SHEETS: 'application/vnd.google-apps.spreadsheet', PLAIN_TEXT: 'text/plain' },
       LockService: { getScriptLock: () => ({ waitLock: attendreVerrou, tryLock: () => !M.verrouOccupe, releaseLock: () => {} }) },
-      UrlFetchApp: { fetch: lireJeton },
+      UrlFetchApp: { fetch: (url, opt) => /oauth2\.googleapis\.com/.test(url) ? lireJeton(url) : recevoirPush(url, opt) },
       CacheService: { getScriptCache: () => cache }, PropertiesService: { getScriptProperties: () => props },
       Utilities: {
         DigestAlgorithm: { SHA_256: 'sha256', MD5: 'md5' }, Charset: { UTF_8: 'utf8' },
-        computeDigest: (a, s) => Array.from(crypto.createHash(a).update(s, 'utf8').digest()), computeHmacSha256Signature: (v, k) => Array.from(crypto.createHmac('sha256', k).update(v, 'utf8').digest()),
+        computeDigest: (a, s) => signes(crypto.createHash(a).update(tampon(s)).digest()), computeHmacSha256Signature: (v, k) => signes(crypto.createHmac('sha256', tampon(k)).update(tampon(v)).digest()),
         base64Encode: b => Buffer.from(b).toString('base64'), base64EncodeWebSafe: b => Buffer.from(b).toString('base64').replace(/\+/g, '-').replace(/\//g, '_'),
-        base64Decode: t => Array.from(Buffer.from(t, 'base64')), base64DecodeWebSafe: t => Array.from(Buffer.from(t.replace(/-/g, '+').replace(/_/g, '/'), 'base64')),
+        base64Decode: t => signes(Buffer.from(t, 'base64')), base64DecodeWebSafe: t => signes(Buffer.from(t.replace(/-/g, '+').replace(/_/g, '/'), 'base64')),
         getUuid: () => crypto.randomUUID(), newBlob: (b, mime, nom) => blob(Buffer.from(b), mime, nom), sleep: ms => { M.decalage += ms; }, formatDate,
       },
       ContentService: { MimeType: { JSON: 'json' }, createTextOutput: t => ({ setMimeType: () => ({ texte: t }) }) },

@@ -3,7 +3,7 @@
 # Construit les deux pages, importe le jeu de test inventé (tests/fixtures, recréé par make_fixtures.py),
 # ouvre chaque onglet sur ordinateur et sur téléphone, contrôle les chiffres clés, exporte la page équipe,
 # la passe au nettoyage de Google (google_strip.py) et la rouvre. Lance ensuite les suites de l'app web : test_script.js, test_numeros.js,
-# test_couleurs.js, test_reperage.js, test_version24.js, test_lecteurs.js, test_web.py et test_banc.py. Sortie : liste OK / ÉCHEC, code 1 si un test échoue.
+# test_couleurs.js, test_reperage.js, test_version24.js, test_version25.js, test_lecteurs.js, test_web.py et test_banc.py. Sortie : liste OK / ÉCHEC, code 1 si un test échoue.
 import asyncio, json, os, subprocess, sys, tempfile, re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -277,6 +277,9 @@ async def main():
     # version 24 : réponses aux questions du tableau, import pendant un travail dans le Sheet, consultation en échec
     r = subprocess.run(['node', str(ROOT / 'tests' / 'test_version24.js')], capture_output=True, text=True)
     check('questions, import et consultation (tests/test_version24.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
+    # version 25 : mails, chef déco, notifications
+    r = subprocess.run(['node', str(ROOT / 'tests' / 'test_version25.js')], capture_output=True, text=True)
+    check('mails et notifications (tests/test_version25.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
     # version 18 : lecteurs de PDF et de tableaux
     r = subprocess.run(['node', str(ROOT / 'tests' / 'test_lecteurs.js')], capture_output=True, text=True)
     check('lecteurs (tests/test_lecteurs.js) : ' + (r.stdout.strip().splitlines() or ['?'])[-1], r.returncode == 0, r.stdout[-500:] + r.stderr[-300:])
