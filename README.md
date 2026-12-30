@@ -4,6 +4,23 @@ Outil de consultation croisée scénario (PDF) + dépouillement déco. Depuis le
 
 Archive mise à jour le 4 décembre 2026 (v5, dite « v4.1 de transition » dans la roadmap : INT/EXT et JOUR/NUIT tels qu'écrits avec alerte d'écart, durées et personnages marqués « estimé », Sauvegarder / Restaurer, stockage persistant ; voir « v4.1 » plus bas). 26 novembre 2026 (v1 : code découpé en fichiers, numéro de version, tests automatiques, page séquence, fiche décor, liste Décors et onglet Écrans d'après les maquettes). 25 novembre 2026 : série (épisodes, un PDF par épisode). 24 novembre 2026 : nouveau tableau avec DATE TOURNAGE, habillage B.R.I. Mise à jour précédente : 3 novembre 2026 (feuilles de service et fiches décors). Cette archive suffit pour reconstruire et faire évoluer l'outil : pour une évolution future (avec Claude ou un développeur), donner cette archive en entier.
 
+## Version 26 (30 décembre 2026, script v26-1) : notifications confirmées par les appareils
+
+Demandé par Corentin le 30/12/2026, après une notification jamais arrivée et restée sans explication : avant, un « accepté » d'Apple ou de Google comptait comme reçu. `src/app/` (v4) ne change pas.
+
+- **Journal des envois** : onglet **ENVOIS** du dépouillement (créé au premier envoi). Une ligne par alerte et par appareil, ou par e-mail : date, personne, texte, réponse du serveur, heure de réception. Les 1500 dernières lignes.
+- **Accusé de réception** : la notification porte un jeton au hasard ; `sw.js` l'affiche, puis renvoie ce jeton au script (`accuse`, seule action sans connexion : elle ne fait que noter une heure). « Reçue » veut dire affichée par l'appareil, pas lue.
+- **E-mail de secours**, pour toutes les alertes : si **aucun** appareil de la personne n'a confirmé après 15 min (vérifié toutes les 5 min), le même contenu part par e-mail. Un seul appareil qui confirme suffit (décision de Corentin). Rien la nuit, ni si tout a été décidé entre-temps. Un appareil dont l'app n'a pas encore été ouverte en version 26 ne sait pas confirmer : il n'est pas attendu.
+- **Notes de repérage** : une notification par note, au premier passage (5 min au plus). Les autres alertes restent groupées. `Urgency: high` pour « À valider » et les notes.
+- **Pastille** : nombre d'alertes depuis la dernière ouverture, sur l'icône (iPhone : app sur l'écran d'accueil ; Android : un point). Effacée à l'ouverture de l'app.
+- **« Dernières alertes »** (Projet, `#alertes`) : les 30 dernières de chacun, avec ce que chaque appareil a répondu.
+- **« Mes notifications »** : dernière réception de chaque appareil, avertissement si un envoi n'est pas confirmé ou est refusé ; l'essai dit « envoyée et reçue ».
+- **Changement de compte** : au retour sur un compte qui avait activé les notifications sur cet appareil, elles se réactivent, et l'ancienne inscription du même appareil est effacée. L'appareil garde pour cela une empreinte du compte, pas l'adresse. « Désactiver » reste définitif.
+- Propriétés du script : `RX_` (jetons, 13 h), `SU_` (envois à surveiller), `EE_`/`ER_` (dernier envoi, dernière réception d'un appareil), `NB_` (nombre de la pastille).
+- **Publier le script d'abord, puis l'app**, puis ouvrir l'app une fois sur chaque appareil. L'autre ordre marche aussi.
+- Code : `src/web/version26.css` (nouveau), `notifs.js`, `sw.js`. Tests : `tests/test_version26.js`, scénarios `notifications_suivies` et `service_worker_reel` (le vrai service worker, dans Chromium).
+- Pas testé : accusé de réception et pastille sur un vrai iPhone, Safari, Android, Google en ligne.
+
 ## Version 25 (26 décembre 2026, script v25-1) : e-mails refaits, chef déco, notifications, onglet Questions masqué
 
 Demandé par Corentin le 26/12/2026 (analyse des mails, textes ajustés par lui dans un canevas, puis sa liste). `src/app/` (v4) ne change pas. Essayé dans un faux Google et dans Chromium seulement.

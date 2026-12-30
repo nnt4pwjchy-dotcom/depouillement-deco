@@ -367,7 +367,7 @@ function creerMonde(options) {
     if (!a) throw new Error('Adresse inconnue du faux Google : ' + url);
     const [, jeton, cle] = /^vapid t=(.+), k=(.+)$/.exec(h.Authorization), [tete, charge, sceau] = jeton.split('.'), pub = Buffer.from(cle, 'base64url');
     const jwk = { kty: 'EC', crv: 'P-256', x: pub.subarray(1, 33).toString('base64url'), y: pub.subarray(33).toString('base64url') };
-    a.vapid = JSON.parse(Buffer.from(charge, 'base64url')); a.jeton = jeton;
+    a.vapid = JSON.parse(Buffer.from(charge, 'base64url')); a.jeton = jeton; (a.urgences = a.urgences || []).push(h.Urgency);
     if (!crypto.verify('sha256', Buffer.from(tete + '.' + charge), { key: crypto.createPublicKey({ key: jwk, format: 'jwk' }), dsaEncoding: 'ieee-p1363' }, Buffer.from(sceau, 'base64url'))) return rep(403, 'BadJwtToken');
     if (a.vapid.aud !== new URL(url).origin || !(Number(h.TTL) >= 0)) return rep(400, 'BadRequest');
     if (a.statut !== 201) return rep(a.statut, '{"reason":"essai"}');

@@ -1,5 +1,6 @@
 /**
- * Dépouillement déco · Version 25 : e-mails refaits (à valider, changements par décor, récap de 7 h), chef déco, notifications.
+ * Dépouillement déco · Version 26 : chaque notification est notée (onglet ENVOIS) et confirmée par l'appareil ; sans confirmation, un e-mail part.
+ * Version 25 : e-mails refaits (à valider, changements par décor, récap de 7 h), chef déco, notifications.
  * Version 23 : notes et photos de repérage, rangées sur les pages décors et dans les cases ; dossiers réglés depuis l'app ;
  * tableau de consultation pour l'équipe, tenu à jour.
  * Version 19 : un tableau peut remplacer tout le dépouillement et revenir en un clic ; des séquences changent de
@@ -33,6 +34,7 @@
  *   - UTILISATEURS : écran « Personnes » (administrateurs) ;
  *   - QUESTIONS : une ligne par question (posée sans validation ; réponse d'un contributeur validée par un admin) ;
  *   - DECORS : fiches décors (tout le monde, notes : contributeurs ; la dernière écriture l'emporte, annulable depuis le journal) ;
+ *   - ENVOIS : chaque alerte partie, à qui, sur quel appareil, la réponse reçue et l'heure de réception (les 1500 dernières lignes) ;
  *   - REMARQUES : remarques de l'équipe ; DEMANDES : demandes d'accès (comptes absents de UTILISATEURS) ;
  *   - PARAMETRES : informations du projet (administrateurs ; jamais les réglages techniques) ;
  *   - REPERAGES : notes de repérage, telles qu'envoyées ; INTENTIONS : passages rangés par un administrateur ;
@@ -59,9 +61,9 @@
 
 var CLIENT_ID = 'COLLER_ICI_L_IDENTIFIANT_CLIENT.apps.googleusercontent.com';
 
-var VERSION = 'v25-1';
+var VERSION = 'v26-1';
 var ONGLETS = { dep: 'DEPOUILLEMENT', users: 'UTILISATEURS', params: 'PARAMETRES', decors: 'DECORS', journal: 'JOURNAL', soum: 'SOUMISSIONS',
-  questions: 'QUESTIONS', remarques: 'REMARQUES', demandes: 'DEMANDES', pdt: 'PDT', reperages: 'REPERAGES', intentions: 'INTENTIONS' };
+  questions: 'QUESTIONS', remarques: 'REMARQUES', demandes: 'DEMANDES', pdt: 'PDT', reperages: 'REPERAGES', intentions: 'INTENTIONS', envois: 'ENVOIS' };
 // version 14 (décision du 20/12/2026) : plus que deux rôles. Une ligne « lecteur » restée dans UTILISATEURS = rôle illisible, sans accès.
 var ROLES = ['administrateur', 'contributeur'];
 
@@ -208,6 +210,7 @@ function uneFois_(base, corps, faire) {
 
 function traiter_(corps) {
   MEMO_ = {};
+  if (corps.action === 'accuse') return accuser_(corps);   // un appareil confirme une notification : pas de connexion, un jeton à usage unique
   var id = verifierJeton_(corps.idToken);
   if (!id.ok) return id;
   var rep = traiterConnecte_(corps, id);
@@ -2560,7 +2563,7 @@ function evenement_(e) {
     e.nom = e.nom || nomDe_(e.auteur);
     ['avant', 'apres', 'texte', 'question'].forEach(function (k) { if (e[k] != null) e[k] = String(e[k]).slice(0, 1000); });
     if (e.champs) e.champs = e.champs.slice(0, 6).map(function (c) { return { champ: c.champ, avant: String(c.avant || '').slice(0, 400), apres: String(c.apres || '').slice(0, 400) }; });
-    if (!alertesDifferees_()) { distribuer_([e]); return; }
+    if (!alertesDifferees_()) { distribuer_([e]); ecrireEnvois_(); return; }
     garderEvenement_(e);
   } catch (err) { Logger.log('Alerte non notée : ' + (err && err.message)); }
 }
@@ -2583,12 +2586,17 @@ function signaler_(evts) {
   });
   ordre.forEach(evenement_);
 }
-/** Déclencheur toutes les 5 minutes : remet le tableau de consultation à jour (version 23), puis envoie les alertes quand 10 min se sont passées sans événement, ou 30 min après le premier. */
+/**
+ * Déclencheur toutes les 5 minutes : remet le tableau de consultation à jour (version 23), suit les notifications déjà parties (version 26), puis envoie
+ * les alertes quand 10 min se sont passées sans événement, ou 30 min après le premier. Une note de repérage part au premier passage.
+ */
 function envoyerAlertes() {
   MEMO_ = {};
   try { recopierConsultation_(false); } catch (e) { Logger.log('Tableau de consultation : ' + (e && e.message || e)); }
   var props = PropertiesService.getScriptProperties();
-  if (!Object.keys(props.getProperties()).some(function (k) { return k.indexOf('AL_') === 0; })) return;
+  var cles = Object.keys(props.getProperties()), a = function (debut) { return cles.some(function (k) { return k.indexOf(debut) === 0; }); };
+  if (a('RX_') || a('SU_')) { try { suivreEnvois_(); } catch (e) { Logger.log('Suivi des notifications : ' + (e && e.message || e)); } }
+  if (!a('AL_')) return;
   var evts = [], verrou;
   try { verrou = verrou_(20000); } catch (e) { return; }   // un import est en cours : les événements restent, prochain passage dans 5 minutes
   try {
@@ -2596,14 +2604,15 @@ function envoyerAlertes() {
     Object.keys(tout).filter(function (k) { return k.indexOf('AL_') === 0; }).forEach(function (k) {
       var e = donnees_(tout[k]);
       if (!e.type) { props.deleteProperty(k); return; }
-      if (e.tard) { if (e.tard <= maintenant) prets.push({ k: k, e: e }); } else frais.push({ k: k, e: e });
+      if (e.tard) { if (e.tard <= maintenant) prets.push({ k: k, e: e }); } else (e.type === 'note' ? prets : frais).push({ k: k, e: e });
     });
     var ts = frais.map(function (x) { return x.e.t; });
     if (frais.length && (maintenant - Math.max.apply(null, ts) >= GROUPE_CALME || maintenant - Math.min.apply(null, ts) >= GROUPE_MAX)) prets = prets.concat(frais);
     prets.forEach(function (x) { evts.push(x.e); props.deleteProperty(x.k); });
   } finally { verrou.releaseLock(); }
   evts.sort(function (a, b) { return a.t - b.t; });
-  if (evts.length) distribuer_(evts);
+  if (!evts.length) return;
+  try { distribuer_(evts); } finally { ecrireEnvois_(true); }
 }
 function decorEvt_(e) {
   if (e.decor) return e.decor;
@@ -2669,7 +2678,11 @@ function distribuer_(evts) {
   lirePersonnes_().filter(function (p) { return p.role; }).forEach(function (p) {
     var pr = prefs_(p), par = {};
     utiles.forEach(function (e) { var s = sortePour_(e, p, pr); if (s) (par[s] = par[s] || []).push(e); });
-    for (var s in par) envois.push({ p: p, pr: pr, sorte: s, evts: par[s] });
+    for (var s in par) {
+      // une note de repérage par notification ; par e-mail, celles du même passage restent ensemble
+      if (s === 'note' && par[s].length > 1 && appareilsDe_(p.email).length) par[s].forEach(function (e) { envois.push({ p: p, pr: pr, sorte: 'note', evts: [e] }); });
+      else envois.push({ p: p, pr: pr, sorte: s, evts: par[s] });
+    }
   });
   envois.sort(function (a, b) { return ORDRE_SORTES.indexOf(a.sorte) - ORDRE_SORTES.indexOf(b.sorte); });
   envois.forEach(function (x) { try { if (envoyer_(x)) n++; } catch (e) { Logger.log('Envoi impossible (' + x.sorte + ') : ' + (e && e.message || e)); } });
@@ -2688,7 +2701,7 @@ function envoyer_(x) {
         if (!((changement || x.sorte === 'remplacement') && x.pr.recap && x.pr.heure >= 5 && x.pr.heure <= 10)) remettre_(x, matin);
         return false;
       }
-      if (notifier_(app, m.push)) return true;   // aucun appareil n'a répondu : e-mail
+      if (notifier_(app, m, x)) return true;   // refusée partout : e-mail tout de suite
     }
   }
   var q = quota_(), prioritaire = x.sorte === 'valider' || x.sorte === 'acces';
@@ -2697,6 +2710,7 @@ function envoyer_(x) {
     return false;
   }
   var r = envoyerMail_(x.p.email, m);
+  if (r !== 'quota' || !x.evts[0].tard) noterEnvoi_(x.p.email, m.push && m.push[0].id || nouvelEnvoi_('A'), alerteDe_(m), 'e-mail', REPONSE_MAIL[r]);
   if (r === 'quota') remettre_(x, Date.now() + 3600 * 1000);
   return r === 'ok';
 }
@@ -2841,7 +2855,7 @@ function message_(sorte, evts, p, pr) {
       if (seul) extend_(m, { sujet: (e.texte ? 'Note' : 'Photos') + ' de repérage · ' + (e.decor || 'plusieurs décors') + (e.texte ? ' : ' + court_(e.texte, 40) : ''), titre: e.texte ? 'Note de repérage à ranger' : 'Photos de repérage' });
       else extend_(m, { sujet: pluriel_(evts.length, 'envoi') + ' de repérage' + (decors.length ? ' : ' + nomsDecors_(decors) : ''), titre: pluriel_(evts.length, 'envoi') + ' de repérage' });
       m.bouton = ranger ? { texte: ranger > 1 ? 'Ranger les notes' : 'Ranger la note', hash: 'aranger' } : { texte: 'Ouvrir le dépouillement', hash: '' };
-      m.push = [{ titre: m.titre + (seul && e.decor ? ' · ' + e.decor : ''), texte: seul ? e.nom + ' : ' + (e.texte || ph(e)) : nomsDecors_(decors) }];
+      m.push = [{ titre: m.titre + (seul && e.decor ? ' · ' + e.decor : ''), texte: seul ? e.nom + ' : ' + (e.texte || ph(e)) : nomsDecors_(decors), tag: seul && e.id ? 'note-' + e.id : '' }];
       break;
     }
     case 'tableau':
@@ -3013,19 +3027,22 @@ function peutNotifier_(email) { return notifsOuvertes_() || email === proprietai
 function tousAppareils_() {
   if (MEMO_.appareils) return MEMO_.appareils;
   var t = PropertiesService.getScriptProperties().getProperties(), out = [];
-  for (var k in t) if (k.indexOf('PUSH_') === 0 && k !== 'PUSH_CLES') { var a = donnees_(t[k]); if (a.endpoint) out.push(extend_(a, { cle: k })); }
+  for (var k in t) if (k.indexOf('PUSH_') === 0 && k !== 'PUSH_CLES') { var a = donnees_(t[k]); if (a.endpoint) out.push(extend_(a, { cle: k, envoi: donnees_(t['EE_' + k]), recu: Number(t['ER_' + k]) || 0 })); }
   return (MEMO_.appareils = out);
 }
 function appareilsDe_(email) { return peutNotifier_(email) ? tousAppareils_().filter(function (a) { return a.email === email; }) : []; }
-function oublierAppareil_(a) { PropertiesService.getScriptProperties().deleteProperty(a.cle); delete MEMO_.appareils; }
+function oublierAppareil_(a) { var pr = PropertiesService.getScriptProperties(); [a.cle, 'EE_' + a.cle, 'ER_' + a.cle].forEach(function (k) { pr.deleteProperty(k); }); delete MEMO_.appareils; }
 function idAppareil_(endpoint) { return 'PUSH_' + md5_(endpoint).slice(0, 20); }
 /** Ce que l'app montre : null si la personne n'a pas encore accès aux notifications. */
 function notifsPour_(email) {
   if (!peutNotifier_(email)) return null;
-  return { ouvertes: notifsOuvertes_(), proprietaire: email === proprietaire_(), appareils: appareilsDe_(email).map(function (a) { return { id: a.cle, nom: a.nom, le: a.le }; }) };
+  var nb = nonLues_(email);
+  return { ouvertes: notifsOuvertes_(), proprietaire: email === proprietaire_(), nonLues: nb.n, vu: nb.vu, appareils: appareilsDe_(email).map(function (a) {
+    return { id: a.cle, nom: a.nom, le: a.le, v: a.v || 0, envoye: a.envoi.t || 0, refus: a.envoi.code || 0, recu: a.recu }; }) };
 }
 /**
  * corps.quoi : 'lire' (rend la clé publique), 'abonner' {abonnement: {endpoint, keys: {p256dh, auth}}, nom}, 'desabonner' {endpoint ou id},
+ * 'vu' (l'app a été ouverte : la pastille repart de zéro), 'alertes' (ses dernières alertes, lues dans ENVOIS),
  * 'essai' (envoie une notification à ses propres appareils et dit ce que chaque serveur a répondu), 'ouvrir' {ouvertes} (propriétaire seulement).
  */
 function notifications_(base, corps) {
@@ -3035,6 +3052,11 @@ function notifications_(base, corps) {
     a.forEach(oublierAppareil_);
     return extend_(base, { fait: 'desabonne', notifs: notifsPour_(moi) });
   }
+  if (corps.quoi === 'vu') {
+    props.setProperty('NB_' + moi, JSON.stringify({ n: 0, vu: Date.now() }));
+    return extend_(base, { fait: 'vu', notifs: notifsPour_(moi) });
+  }
+  if (corps.quoi === 'alertes') return extend_(base, { alertes: dernieresAlertes_(moi), notifs: notifsPour_(moi) });
   if (!peutNotifier_(moi)) return refus_('REFUSE', 'Les notifications ne sont pas encore ouvertes à l’équipe.');
   if (corps.quoi === 'ouvrir') {
     if (moi !== proprietaire_()) return refus_('REFUSE', 'Seul le propriétaire du dépouillement ouvre les notifications à l’équipe.');
@@ -3045,43 +3067,194 @@ function notifications_(base, corps) {
     if (!PUSH_HOTES.test(String(s.endpoint || '')) || String(s.endpoint).length > 1500) return refus_('INVALIDE', 'Ce navigateur utilise un service de notifications que l’app ne connaît pas.');
     try { if (b64u_(k.p256dh).length !== 65 || b64u_(k.auth).length !== 16) throw 0; pointDe_(b64u_(k.p256dh)); } catch (e) { return refus_('INVALIDE', 'Abonnement illisible. Réessaie.'); }
     var cle = idAppareil_(s.endpoint), avant = donnees_(props.getProperty(cle));
+    // l'ancienne adresse de ce même appareil, restée dans la liste après une déconnexion mal terminée
+    tousAppareils_().filter(function (x) { return x.email === moi && x.cle !== cle && x.cle === corps.remplace; }).forEach(oublierAppareil_);
     var deja = tousAppareils_().filter(function (x) { return x.email === moi && x.cle !== cle; }).sort(function (x, y) { return String(x.le) < String(y.le) ? -1 : 1; });
     while (deja.length >= MAX_APPAREILS) oublierAppareil_(deja.shift());
-    props.setProperty(cle, JSON.stringify({ email: moi, endpoint: s.endpoint, p256dh: k.p256dh, auth: k.auth, nom: norm_(corps.nom).slice(0, 60) || 'Appareil', le: avant.email === moi && avant.le ? avant.le : new Date().toISOString() }));
+    props.setProperty(cle, JSON.stringify({ email: moi, endpoint: s.endpoint, p256dh: k.p256dh, auth: k.auth, nom: norm_(corps.nom).slice(0, 60) || 'Appareil', v: Number(corps.v) || 0, le: avant.email === moi && avant.le ? avant.le : new Date().toISOString() }));
     delete MEMO_.appareils;
     out.fait = 'abonne'; out.appareil = cle;
   } else if (corps.quoi === 'essai') {
     a = appareilsDe_(moi);
     if (!a.length) return refus_('INVALIDE', 'Active d’abord les notifications sur un appareil.');
-    var r = envoyerPush_(a, [{ titre: 'Essai réussi', texte: 'Les notifications du dépouillement marchent sur cet appareil.', hash: 'projet', tag: 'essai' }]);
-    out.fait = 'essai';
-    out.essais = r.map(function (x) { return { nom: x.a.nom, ok: x.ok, sansTexte: x.sansTexte, code: x.code, raison: x.raison }; });
+    purgerJetons_();
+    var debut = Date.now(), r = envoyerPush_(a, [{ id: nouvelEnvoi_('E'), titre: 'Essai réussi', texte: 'Les notifications du dépouillement marchent sur cet appareil.', hash: 'projet', tag: 'essai' }]);
+    r.forEach(function (x) { noterEnvoi_(moi, x.m.id, x.m, x.a.nom, reponse_(x), x.a.cle); });
+    ecrireEnvois_(true);
+    out.fait = 'essai'; out.debut = debut;
+    out.essais = r.map(function (x) { return { id: x.a.cle, nom: x.a.nom, ok: x.ok, sansTexte: x.sansTexte, code: x.code, raison: x.raison }; });
   } else if (corps.quoi !== 'lire') return refus_('INVALIDE', 'Demande inconnue.');
   out.clePublique = clesPush_().pub;
   return extend_(base, extend_(out, { notifs: notifsPour_(moi) }));
 }
-/** Envoie à tous ces appareils ; vrai si l'un d'eux au moins a été servi. */
-function notifier_(appareils, messages) { return !!messages && envoyerPush_(appareils, messages).some(function (r) { return r.ok; }); }
+/* ---------- version 26 : chaque envoi est noté, confirmé par l'appareil, et remplacé par un e-mail si personne ne confirme ---------- */
+
+/**
+ * ENVOIS : une ligne par alerte et par appareil (ou e-mail). RECU LE : quand l'appareil a affiché la notification et l'a dit au script.
+ * Propriétés : RX_<jeton> (un envoi à un appareil, {a: ligne d'ENVOIS, d: appareil, t: parti, r: reçu}), SU_<envoi> (ce qu'il reste à surveiller, et l'e-mail
+ * à envoyer sans confirmation), EE_ et ER_<appareil> (dernier envoi, dernière réception), NB_<personne> (alertes depuis la dernière ouverture de l'app).
+ */
+var ENVOIS_COLS = ['DATE', 'POUR', 'ALERTE', 'TEXTE', 'PAR', 'REPONSE', 'RECU LE', 'PAGE', 'ID'];
+var ATTENTE_ACCUSE = 15 * 60000, DUREE_JETON = 13 * 3600 * 1000;   // une notification que le serveur n'a pas pu remettre est abandonnée au bout de 12 h
+var MAX_ENVOIS = 1500, APP_ACCUSE = 26;   // APP_ACCUSE : première version de l'app qui sait confirmer
+var REPONSE_MAIL = { ok: 'envoyé', quota: 'limite du jour atteinte, réessayé plus tard', erreur: 'pas envoyé' };
+function nouvelEnvoi_(sorte) { return sorte + Utilities.formatDate(new Date(), fuseau_(), 'yyMMddHHmmss') + hasard_(5); }
+function alerteDe_(m) { return m.push && m.push.length === 1 ? m.push[0] : { titre: m.sujet, texte: '', hash: m.bouton ? m.bouton.hash : '' }; }
+function reponse_(r) { return r.ok ? 'acceptée' + (r.sansTexte ? ', sans son texte' : '') : r.code === 404 || r.code === 410 ? 'refusée : appareil désabonné' : 'refusée : ' + norm_((r.code || '') + ' ' + r.raison); }
+function noterEnvoi_(email, id, a, par, reponse, cle) {
+  (MEMO_.envois = MEMO_.envois || []).push({ DATE: new Date(), POUR: email, ALERTE: court_(a.titre, 200), TEXTE: court_(a.texte, 400), PAR: par, REPONSE: reponse, PAGE: a.hash || '', ID: ligneEnvoi_(id, cle || par) });
+}
+function ligneEnvoi_(id, par) { return id + '|' + String(par).replace(/^PUSH_/, ''); }
+/** Écrit en une fois les lignes notées. Une panne ici ne doit jamais empêcher un envoi. */
+function ecrireEnvois_(avecVerrou) {
+  var l = MEMO_.envois; if (!l || !l.length) return;
+  MEMO_.envois = [];
+  var verrou = null;
+  try {
+    if (avecVerrou) try { verrou = verrou_(20000); } catch (e) {}   // un import est en cours : noté quand même
+    var t = table_(ONGLETS.envois, ENVOIS_COLS), n = t.f.getLastRow();
+    var manque = n + l.length - t.f.getMaxRows(); if (manque > 0) t.f.insertRowsAfter(t.f.getMaxRows(), manque + 200);
+    t.f.getRange(n + 1, 1, l.length, t.largeur).setValues(l.map(function (o) { return rangee_(t, o); }));
+    if (n + l.length > MAX_ENVOIS + 300) t.f.deleteRows(2, n + l.length - MAX_ENVOIS);   // les plus anciennes
+    delete MEMO_['t:' + t.nom];
+  } catch (e) { Logger.log('Envois non notés : ' + (e && e.message || e)); } finally { if (verrou) verrou.releaseLock(); }
+}
+function nonLues_(email) { var o = donnees_(PropertiesService.getScriptProperties().getProperty('NB_' + email)); return { n: o.n || 0, vu: o.vu || 0 }; }
+
+/** Envoie à tous ces appareils ; vrai si l'un d'eux au moins a accepté. L'envoi est alors suivi : voir suivreEnvois_. */
+function notifier_(appareils, m, x) {
+  if (!m.push || !m.push.length) return false;
+  var props = PropertiesService.getScriptProperties(), email = x.p.email, nb = nonLues_(email);
+  m.push.forEach(function (y) { y.id = nouvelEnvoi_('A'); y.n = ++nb.n; y.urgent = x.sorte === 'valider' || x.sorte === 'note'; });
+  var r = envoyerPush_(appareils, m.push);
+  r.forEach(function (y) { noterEnvoi_(email, y.m.id, y.m, y.a.nom, reponse_(y), y.a.cle); });
+  if (!r.some(function (y) { return y.ok; })) return false;
+  try {
+    props.setProperty('NB_' + email, JSON.stringify(nb));
+    var su = { t: Date.now(), email: email, msgs: m.push.map(function (y) { return r.filter(function (z) { return z.m === y && z.jeton; }).map(function (z) { return z.jeton; }); }) };
+    // une app pas encore rouverte en version 26 ne sait pas confirmer : elle n'est pas attendue
+    if (alertesDifferees_() && appareils.some(function (a) { return a.v >= APP_ACCUSE; })) {
+      su.alerte = { titre: m.push[0].titre, texte: m.push[0].texte, hash: m.push[0].hash };
+      su.sorte = x.sorte;
+      su.evts = x.evts.map(function (e) { return { type: e.type, quoi: e.quoi, id: e.id, ids: e.ids, n: e.n, auteur: e.auteur, texte: e.texte ? '1' : '' }; });
+      su.mail = mailCourt_(m, 8300 - octetsUtf8_(JSON.stringify(su)).length);
+    }
+    props.setProperty('SU_' + m.push[0].id, JSON.stringify(su));
+  } catch (e) { Logger.log('Notification non suivie : ' + (e && e.message || e)); }
+  return true;
+}
+/** L'e-mail à garder pour plus tard : une propriété du script ne tient que 9 Ko. Trop long : les dernières lignes sont laissées à l'app. */
+function mailCourt_(m, max) {
+  var c = donnees_(JSON.stringify({ sujet: m.sujet, titre: m.titre, intro: m.intro, blocs: m.blocs || [], bouton: m.bouton, apres: m.apres || [], pied: m.pied })), coupe = false;
+  var trop = function () { return octetsUtf8_(JSON.stringify(c)).length > max - 120; };
+  while (trop() && c.blocs.length) {
+    var b = c.blocs[c.blocs.length - 1], l = b.lignes || b.carte;
+    if (l && l.length > 1) l.pop(); else c.blocs.pop();
+    coupe = true;
+  }
+  if (coupe) c.blocs.push({ texte: 'La suite est dans l’app.' });
+  return c;
+}
+/** Un appareil a affiché une notification. Appelé sans connexion par le service worker : le jeton, tiré au hasard, ne sert qu'à ça. */
+function accuser_(corps) {
+  var j = String(corps.jeton || ''), props = PropertiesService.getScriptProperties(), v = /^[A-Za-z0-9-]{30,80}$/.test(j) ? props.getProperty('RX_' + j) : null;
+  if (!v) return refus_('INCONNU', 'Notification inconnue.');
+  var d = donnees_(v);
+  if (!d.r) { d.r = Date.now(); props.setProperty('RX_' + j, JSON.stringify(d)); if (props.getProperty(d.d)) props.setProperty('ER_' + d.d, String(d.r)); }
+  return { ok: true, fait: 'accuse' };
+}
+function purgerJetons_() {
+  var props = PropertiesService.getScriptProperties(), t = props.getProperties();
+  Object.keys(t).forEach(function (k) { if (k.indexOf('RX_') === 0 && !(Date.now() - donnees_(t[k]).t < DUREE_JETON)) props.deleteProperty(k); });
+}
+/**
+ * À chaque passage : note les confirmations dans ENVOIS. Au bout de 15 minutes, si une alerte n'a été confirmée par AUCUN appareil de la personne
+ * (décision du 30/12/2026 : un seul suffit), elle part par e-mail. Pas la nuit : l'e-mail attend 7 h.
+ */
+function suivreEnvois_() {
+  var verrou; try { verrou = verrou_(20000); } catch (e) { return; }   // un import est en cours : au prochain passage
+  try {
+    var props = PropertiesService.getScriptProperties(), tout = props.getProperties(), recus = {}, combien = 0;
+    Object.keys(tout).filter(function (k) { return k.indexOf('RX_') === 0; }).forEach(function (k) {
+      var d = donnees_(tout[k]);
+      if (d.r && !d.ecrit) { recus[d.a] = d.r; combien++; d.ecrit = 1; props.setProperty(k, JSON.stringify(d)); }
+      if (!(Date.now() - d.t < DUREE_JETON)) props.deleteProperty(k);
+    });
+    if (combien) noterRecus_(recus);
+    Object.keys(tout).filter(function (k) { return k.indexOf('SU_') === 0; }).forEach(function (k) {
+      var su = donnees_(tout[k]), recu = function (j) { return !!donnees_(tout['RX_' + j]).r; }, age = Date.now() - su.t;
+      if (!su.msgs) { props.deleteProperty(k); return; }
+      var vu = su.msgs.every(function (l) { return l.some(recu); });
+      if (!vu && su.mail && age >= ATTENTE_ACCUSE && age < DUREE_JETON) {
+        if (finDeNuit_()) return;
+        var r = secours_(su, k.slice(3));
+        if (r === 'quota') return;   // réessayé au prochain passage
+      } else if (!vu && su.mail && age < DUREE_JETON) return;
+      else if (!vu && su.mail) noterMailPerdu_();
+      props.deleteProperty(k);
+    });
+  } finally { verrou.releaseLock(); }
+  ecrireEnvois_(true);
+}
+function secours_(su, id) {
+  var p = lirePersonnes_().filter(function (x) { return x.email === su.email && x.role; })[0];
+  if (!p || !su.evts.some(encoreUtile_)) return 'inutile';   // accès retiré, ou tout est déjà décidé ou rangé
+  var q = quota_();
+  if (q !== null && su.sorte !== 'valider' && q <= reserveQuota_()) return 'quota';
+  su.mail.apres = (su.mail.apres || []).concat('Tu reçois cette alerte par e-mail parce qu’aucun de tes appareils n’a confirmé la notification.');
+  var r = envoyerMail_(su.email, su.mail);
+  if (r !== 'quota') noterEnvoi_(su.email, id, su.alerte, 'e-mail de secours', REPONSE_MAIL[r]);
+  return r;
+}
+function noterRecus_(recus) {
+  try {
+    var t = table_(ONGLETS.envois, ENVOIS_COLS), cs = [];
+    for (var i = 1; i < t.aff.length; i++) { var r = recus[t.aff[i][t.idx.ID]]; if (r) cs.push({ n: i + 1, c: t.idx['RECU LE'], v: new Date(r) }); }
+    if (cs.length) { ecrireCases_(t.f, cs); delete MEMO_['t:' + t.nom]; }
+  } catch (e) { Logger.log('Confirmations non notées : ' + (e && e.message || e)); }
+}
+/** « Dernières alertes » : les 30 dernières de cette personne, avec ce que chaque appareil a répondu. Les essais n'y sont pas. */
+function dernieresAlertes_(email) {
+  if (!SpreadsheetApp.getActiveSpreadsheet().getSheetByName(ONGLETS.envois)) return [];
+  var t = table_(ONGLETS.envois, ENVOIS_COLS), x = t.idx, par = {}, out = [], iso = function (v) { return v instanceof Date ? v.toISOString() : ''; };
+  for (var i = t.aff.length - 1; i >= 1; i--) {
+    var l = t.aff[i], id = String(l[x.ID]).split('|')[0];
+    if (norm_(l[x.POUR]).toLowerCase() !== email || id.charAt(0) !== 'A') continue;
+    var g = par[id];
+    if (!g) { if (out.length >= 30) continue; g = par[id] = { id: id, envois: [] }; out.push(g); }
+    g.titre = l[x.ALERTE]; g.texte = l[x.TEXTE]; g.hash = l[x.PAGE]; g.le = iso(t.val[i][x.DATE]);
+    g.envois.unshift({ par: l[x.PAR], reponse: l[x.REPONSE], recu: iso(t.val[i][x['RECU LE']]) });
+  }
+  return out;
+}
 function envoyerPush_(appareils, messages) {
   var out = [];
   appareils.forEach(function (a) {
     for (var i = 0; i < messages.length; i++) {
-      var r = pousser_(a, messages[i]);
-      out.push(extend_(r, { a: a }));
+      // le jeton est gardé avant l'envoi : l'appareil peut répondre dans la seconde
+      var props = PropertiesService.getScriptProperties(), m = messages[i], j = a.v >= APP_ACCUSE ? Utilities.getUuid() : '', t = Date.now();
+      if (j) try { props.setProperty('RX_' + j, JSON.stringify({ a: ligneEnvoi_(m.id, a.cle), d: a.cle, t: t })); } catch (e) { j = ''; }
+      var r = pousser_(a, m, j);
+      if (r.code !== 404 && r.code !== 410) props.setProperty('EE_' + a.cle, JSON.stringify(r.ok ? { t: t } : { t: t, code: r.code || 1 }));
+      if (j && !r.ok) { props.deleteProperty('RX_' + j); j = ''; }
+      out.push(extend_(r, { a: a, m: m, jeton: j }));
       if (!r.ok) break;
     }
   });
   return out;
 }
 /** Un message à un appareil : {ok, code, raison, sansTexte}. 404 et 410 : l'appareil a retiré son autorisation, il est oublié. */
-function pousser_(a, m) {
-  var texte = JSON.stringify({ titre: court_(m.titre, 90), texte: court_(m.texte, 220), hash: m.hash || '', tag: m.tag || '' }), r;
-  try { r = requetePush_(a, chiffrer_(octetsUtf8_(texte), a)); } catch (e) { r = { code: 0, raison: String(e && e.message || e).slice(0, 200) }; }
+function pousser_(a, m, jeton) {
+  var d = { titre: court_(m.titre, 90), texte: court_(m.texte, 220), hash: m.hash || '', tag: m.tag || '' }, r;
+  if (m.n) d.n = m.n;
+  if (jeton) d.j = jeton;
+  var texte = JSON.stringify(d);
+  try { r = requetePush_(a, chiffrer_(octetsUtf8_(texte), a), m.urgent); } catch (e) { r = { code: 0, raison: String(e && e.message || e).slice(0, 200) }; }
   if (r.code < 200 || r.code >= 300) {
     // repli : la même notification sans texte (l'app écrit alors « Du nouveau dans le dépouillement »)
     if (r.code !== 404 && r.code !== 410 && r.code !== 403 && r.code !== 429) {
       var pourquoi = r.code + ' ' + r.raison;
-      try { r = requetePush_(a, null); r.sansTexte = true; r.raison = r.raison || pourquoi; } catch (e2) { r = { code: 0, raison: String(e2 && e2.message || e2).slice(0, 200) }; }
+      try { r = requetePush_(a, null, m.urgent); r.sansTexte = true; r.raison = r.raison || pourquoi; } catch (e2) { r = { code: 0, raison: String(e2 && e2.message || e2).slice(0, 200) }; }
     }
     if (r.code === 404 || r.code === 410) oublierAppareil_(a);
   }
@@ -3089,8 +3262,9 @@ function pousser_(a, m) {
   if (!r.ok) Logger.log('Notification refusée (' + a.nom + ') : ' + r.code + ' ' + r.raison);
   return r;
 }
-function requetePush_(a, corps) {
-  var h = { TTL: '43200', Urgency: 'normal', Authorization: vapid_(a.endpoint) }, o = { method: 'post', headers: h, muteHttpExceptions: true, followRedirects: false };
+/** urgent (à valider, note de repérage) : un téléphone en veille la montre tout de suite. */
+function requetePush_(a, corps, urgent) {
+  var h = { TTL: '43200', Urgency: urgent ? 'high' : 'normal', Authorization: vapid_(a.endpoint) }, o = { method: 'post', headers: h, muteHttpExceptions: true, followRedirects: false };
   if (corps) { h['Content-Encoding'] = 'aes128gcm'; o.contentType = 'application/octet-stream'; o.payload = signes_(corps); }
   var rep = UrlFetchApp.fetch(a.endpoint, o), code = rep.getResponseCode();
   return { code: code, raison: code >= 200 && code < 300 ? '' : norm_(rep.getContentText()).slice(0, 200) };

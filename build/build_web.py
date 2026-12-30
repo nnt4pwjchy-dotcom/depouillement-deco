@@ -187,6 +187,10 @@ rep("S.view === 'fdsday' ? 'fds' : S.view === 'decor'", "['tournage-decor', 'fds
 rep("  else if (S.view === 'fds') m.innerHTML = viewFDS();", "  else if (S.view === 'tournage') m.innerHTML = viewTournage();\n  else if (S.view === 'tournage-decor') m.innerHTML = viewTournageDecor();\n  else if (S.view === 'pdt') m.innerHTML = viewPdt();\n  else if (S.view === 'numeros') m.innerHTML = viewNumeros();\n  else if (S.view === 'aranger') m.innerHTML = viewARanger();\n  else if (S.view === 'note') m.innerHTML = viewNote();\n  else if (S.view === 'fds') m.innerHTML = viewFDS();")
 
 # version 23 : notes de repérage (reperage.js) : #aranger et #note-…, sous l'onglet Décors
+# version 26 : « Dernières alertes » (notifs.js), sous l'onglet Projet
+rep("'propositions', 'journal', 'excel'].includes(h)", "'propositions', 'journal', 'excel', 'alertes'].includes(h)")
+rep("  if (S.view === 'journal') {", "  if (S.view === 'alertes') { m.innerHTML = window.__web.alertesHTML(); return; }\n  if (S.view === 'journal') {")
+rep("['personnes', 'chiffres', 'journal', 'numeros'].includes(S.view)", "['personnes', 'chiffres', 'journal', 'numeros', 'alertes'].includes(S.view)")
 rep("h.startsWith('decor-') ? 'decor' :", "h.startsWith('decor-') ? 'decor' : h.startsWith('note-') ? 'note' :")
 rep("  S.dayKey = S.view === 'fdsday' ? h.slice(4) : null;", "  S.dayKey = S.view === 'fdsday' ? h.slice(4) : null;\n  S.noteId = S.view === 'note' ? h.slice(5) : null;")
 rep("S.view === 'decor' ? 'decors' : [", "['decor', 'aranger', 'note'].includes(S.view) ? 'decors' : [")
@@ -348,7 +352,7 @@ remplacer = open(root / 'src' / 'remplacer.js', encoding='utf-8').read()
 couleurs = open(root / 'src' / 'couleurs.js', encoding='utf-8').read()
 notifs = open(root / 'src' / 'web' / 'notifs.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
 web = open(root / 'src' / 'web' / 'web.js', encoding='utf-8').read().replace('__APP_VERSION_N__', str(V['n']))
-css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css', 'decales.css', 'reperage.css', 'version25.css'])
+css = ''.join(open(root / 'src' / 'web' / n, encoding='utf-8').read() for n in ['web.css', 'tournage.css', 'fiche.css', 'decales.css', 'reperage.css', 'version25.css', 'version26.css'])
 for n, js in [('parser', parser), ('fds', fdsjs), ('pdt', pdtjs), ('numeros', numeros), ('remplacer', remplacer), ('couleurs', couleurs), ('web', web), ('notifs', notifs), ('app', src[src.rindex('<script>') + 8:src.rindex('</script>')])]:
     assert '</script' not in js.lower(), n
     check_js(js)

@@ -29,6 +29,7 @@
   const APPV = '__APP_VERSION_N__';
   const SCRIPT_MIN = 20;   // version du script Google dont cette app a besoin (un script plus ancien est signalé aux administrateurs)
   const SCRIPT_REPONSES = 24;   // à partir de ce script : répondre aux questions écrites dans le dépouillement
+  const SCRIPT_SUIVI = 26;   // à partir de ce script : notifications confirmées, dernières alertes
   const SCRIPT_MAILS = 25;   // à partir de ce script : chef déco, mail de refus d'accès, onglet Questions réglable, notifications
   const SCRIPT_REPERAGE = 23;   // à partir de ce script : notes de repérage, dossiers réglables, tableau de consultation (avant, l'app ne les montre pas)
   // à changer quand la lecture des PDF change (parser.js) : les scénarios sont alors relus
@@ -309,6 +310,7 @@
       await scenarios();
       W.etape.pret = true; renderMsg();
       chargerFds();
+      if (W.notifsLues) W.notifsLues();
     } catch (e) {
       log('échec : ' + (e.code || '') + ' ' + e.message);
       if (!refusal(e)) {
@@ -545,7 +547,7 @@
     if (t && kind !== 'busy' && t !== W.msg) annoncer(t);
     W.msg = t; W.msgKind = kind; W.sticky = !!sticky; W.reessayer = !!reessayer; renderMsg();
   }
-  const HORS_DONNEES = ['projet', 'personnes', 'propositions', 'journal', 'excel'];   // écrans qui s'affichent sans dépouillement lu
+  const HORS_DONNEES = ['projet', 'personnes', 'propositions', 'journal', 'excel', 'alertes'];   // écrans qui s'affichent sans dépouillement lu
   W.videHTML = function (erreur) {
     const vide = (h, p, b) => `<div class="empty"><h2>${h}</h2><p>${p}</p>${b ? `<div class="tips">${b}</div>` : ''}</div>`;
     const encore = '<button class="btn primary" type="button" data-act="webReload">Réessayer</button> <a class="btn" href="#projet">Voir l’onglet Projet</a>';
@@ -599,7 +601,7 @@
     const n = W.nAttente();
     const lien = (h, t, d, cls) => `<a class="pjlien${cls ? ' ' + cls : ''}" href="#${h}"><span><b>${t}</b><span class="hint">${d}</span></span><span aria-hidden="true">›</span></a>`;
     return `<div class="view-title"><h1>Projet</h1><span class="vtbtns">${rafraichir('webReload', W.fetching, 'webReloadBtn')}</span></div>
-      ${W.versionsLigne()}<nav class="pjliens" aria-label="Autres écrans">${n ? lien('propositions', n + ' proposition' + (n > 1 ? 's' : '') + ' à valider', 'Valider, corriger ou refuser', 'smonly pjprop') : ''}${lien('chiffres', 'Chiffres', 'Séquences, décors, plan de tournage')}${W.peut('personnes') ? lien('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle, demandes d’accès') : ''}${W.peut('journal') ? lien('journal', 'Historique', 'Ce qui a été écrit, et annuler') : ''}</nav>
+      ${W.versionsLigne()}<nav class="pjliens" aria-label="Autres écrans">${n ? lien('propositions', n + ' proposition' + (n > 1 ? 's' : '') + ' à valider', 'Valider, corriger ou refuser', 'smonly pjprop') : ''}${lien('chiffres', 'Chiffres', 'Séquences, décors, plan de tournage')}${W.peut('personnes') ? lien('personnes', 'Personnes', 'Ajouter quelqu’un, changer un rôle, demandes d’accès') : ''}${W.peut('journal') ? lien('journal', 'Historique', 'Ce qui a été écrit, et annuler') : ''}${W.alertesDispo && W.alertesDispo() ? lien('alertes', 'Dernières alertes', 'Retrouver une notification effacée') : ''}</nav>
       ${aVerifierHTML()}<div class="pjcartes">${W.infoHTML()}${compteHTML()}${W.notifsHTML ? W.notifsHTML() : ''}${menuHTML()}${W.dossiersHTML ? W.dossiersHTML() : ''}</div>${techHTML(versions, versionLab)}`;
   };
 
@@ -634,6 +636,7 @@
     if (W.scriptVieux) out.push({ t: 'Le script Google est plus ancien que l’app', d: 'Colle le nouveau script dans l’éditeur, puis publie-le : Déployer › Gérer les déploiements › Nouvelle version.' });
     else if (W.scriptN && W.scriptN < SCRIPT_REPONSES) out.push({ t: (W.scriptN < SCRIPT_REPERAGE ? 'Notes de repérage, dossiers de l’équipe, tableau de consultation, r' : 'R') + 'éponses aux questions du dépouillement : en attente du nouveau script', d: 'Disponible dès que le nouveau script Google sera publié : Déployer › Gérer les déploiements › Nouvelle version. Le reste de l’app marche normalement.' });
     else if (W.scriptN && W.scriptN < SCRIPT_MAILS) out.push({ t: 'Nouveaux e-mails, chef déco, onglet Questions au choix : en attente du nouveau script', d: 'Disponible dès que le nouveau script Google sera publié : Déployer › Gérer les déploiements › Nouvelle version. Le reste de l’app marche normalement.' });
+    else if (W.scriptN && W.scriptN < SCRIPT_SUIVI) out.push({ t: 'Suivi des notifications et dernières alertes : en attente du nouveau script', d: 'Disponible dès que le nouveau script Google sera publié : Déployer › Gérer les déploiements › Nouvelle version. Le reste de l’app marche normalement.' });
     if (!d || !W.payload) return out;
     // numéros décalés (decales.js) : en premier, ce qui suit en vient souvent
     const dec = W.decales ? W.decales() : [], eps = [...new Set(dec.map(s => s.ep))];
@@ -2584,7 +2587,7 @@
   // pour les écrans placés dans l'app (ecrans.js, tournage.js)
   Object.assign(W, { ecrireCase, peutCol, caseEnAttente: (s, c) => (caseEnAttente(s, c) ? EN_ATTENTE : ''), estAdmin,
     // reperage.js : appels, copie de l'appareil, cases du dépouillement
-    outils: { esc, ls, log, enchainer, garderSaisies, garderCopie: () => garderCopie(), attendre: () => chaine, rerender: () => rerender(), call: (a, x) => call(a, x), refresh, refusal, relire, seqText, seqColName, params, hasard, quand, lireCase: (s, c) => propre(lireCellule(s.row, colIdx(c.key))).trim(), garder: put, relireCopie: get,
+    outils: { rafraichir, esc, ls, log, enchainer, garderSaisies, garderCopie: () => garderCopie(), attendre: () => chaine, rerender: () => rerender(), call: (a, x) => call(a, x), refresh, refusal, relire, seqText, seqColName, params, hasard, quand, lireCase: (s, c) => propre(lireCellule(s.row, colIdx(c.key))).trim(), garder: put, relireCopie: get,
       oublier: async k => { await dbReady; try { await kv('delete', k); } catch (e) {} }, rerenderXl: () => rerenderXl(), journalChange: () => { PROP.journal = null; } },
     fenetre: { ouvrir: modal, tete: fenTete, fermer: fermerModal } });
 
