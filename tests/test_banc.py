@@ -1294,19 +1294,20 @@ FAUX_PUSH = '''(() => {
   Object.defineProperty(navigator, 'serviceWorker', { value: { register: async () => reg, ready: Promise.resolve(reg), addEventListener: (t, f) => { F.message = f; } } });
 })()'''
 
+async def appareil(g, email, nom, taille=ORDI, installe=True):
+    """un appareil inventé : le navigateur l'abonne, tests/banc/google.js reçoit et déchiffre ce que le script lui envoie"""
+    ctx = await g.navigateur.new_context(**taille, locale='fr-FR', timezone_id='Europe/Paris', service_workers='block'); await ctx.add_init_script(FAUX_PUSH)
+    if taille is TEL: await ctx.add_init_script("Object.defineProperty(navigator, 'standalone', { value: %s })" % ('true' if installe else 'false'))
+    await ctx.route(lambda u: not u.startswith(g.url), lambda r: r.fulfill(status=200, content_type='text/html', body=''))
+    abo = await g.google("(globalThis.TEL = globalThis.TEL || {}, TEL.%s = M.appareil('%s', 'web.push.apple.com'), JSON.stringify(TEL.%s.abonnement))" % (nom, nom, nom))
+    await ctx.add_init_script('window.__push.appareil = ' + abo)
+    p = await ctx.new_page(); p.set_default_timeout(8000); p.on('pageerror', lambda e: g.erreurs.append(str(e)))
+    await p.goto(g.url); await p.wait_for_selector('#wlRedir'); await g.connecter(p, email); await g.entrer(p); await aller(p, 'projet'); return p
+
 async def notifications(g):
-    async def appareil(email, nom, taille=ORDI, installe=True):
-        """un appareil inventé : le navigateur l'abonne, tests/banc/google.js reçoit et déchiffre ce que le script lui envoie"""
-        ctx = await g.navigateur.new_context(**taille, locale='fr-FR', timezone_id='Europe/Paris', service_workers='block'); await ctx.add_init_script(FAUX_PUSH)
-        if taille is TEL: await ctx.add_init_script("Object.defineProperty(navigator, 'standalone', { value: %s })" % ('true' if installe else 'false'))
-        await ctx.route(lambda u: not u.startswith(g.url), lambda r: r.fulfill(status=200, content_type='text/html', body=''))
-        abo = await g.google("(globalThis.TEL = globalThis.TEL || {}, TEL.%s = M.appareil('%s', 'web.push.apple.com'), JSON.stringify(TEL.%s.abonnement))" % (nom, nom, nom))
-        await ctx.add_init_script('window.__push.appareil = ' + abo)
-        p = await ctx.new_page(); p.set_default_timeout(8000); p.on('pageerror', lambda e: g.erreurs.append(str(e)))
-        await p.goto(g.url); await p.wait_for_selector('#wlRedir'); await g.connecter(p, email); await g.entrer(p); await aller(p, 'projet'); return p
-    c = await appareil(CONTRIB, 'cleo', TEL)
+    c = await appareil(g, CONTRIB, 'cleo', TEL)
     check('notifications pas encore ouvertes : un contributeur ne voit rien', not await c.locator('#nfCard').count())
-    a = await appareil(ADMIN, 'ada')
+    a = await appareil(g, ADMIN, 'ada')
     check('propriétaire : la carte, le bouton, le réglage pour l’équipe décoché, aucune question posée', await a.locator('#nfActiver').is_visible() and not await a.is_checked('#nfOuvrir') and await a.evaluate('__push.demandes') == 0, await lire(a, '#nfCard'))
     await a.click('#nfActiver'); check('activer : l’appareil est enregistré', await attendre(a, '#nfCard', 'Activées sur cet appareil'), await lire(a, '#nfCard'))
     await a.click('#nfEssai'); ok = await attendre(a, '.nfessais', 'envoyée')
@@ -1322,27 +1323,73 @@ async def notifications(g):
     await c.evaluate("__push.message({ data: { quoi: 'ouvrir', hash: '\"><img src=x>' } })"); check('adresse douteuse : ignorée', await c.evaluate('location.hash') == '#seq-202')
     await aller(c, 'projet'); await c.click('[data-act=webLogout]'); await c.wait_for_selector('#wlRedir')
     reste = await g.google("M.appel('contrib@test.fr', 'notifications', { quoi: 'lire' }).notifs.appareils.length"); check('déconnexion : l’appareil ne reçoit plus rien', reste == 0, reste)
-    d = await appareil(CONTRIB, 'cleo2', TEL, False); check('iPhone sans l’icône sur l’écran d’accueil : la marche à suivre', await attendre(d, '#nfCard', 'écran d’accueil[^]*Partager') and not await d.locator('#nfActiver').count(), await lire(d, '#nfCard'))
+    d = await appareil(g, CONTRIB, 'cleo2', TEL, False); check('iPhone sans l’icône sur l’écran d’accueil : la marche à suivre', await attendre(d, '#nfCard', 'écran d’accueil[^]*Partager') and not await d.locator('#nfActiver').count(), await lire(d, '#nfCard'))
 
 async def notification_affichee(g):
     """le vrai service worker : ce qu'il montre, et ce qu'ouvre un toucher"""
     r = json.loads(subprocess.run(['node', '-e', '''
-      const L = {}, vu = [], ouvert = [], F = { fenetres: [] };
+      const L = {}, vu = [], ouvert = [], ordre = [], posts = [], F = { fenetres: [] };
       const self = { addEventListener: (t, f) => { L[t] = f; }, skipWaiting() {}, clients: { claim() {}, matchAll: async () => F.fenetres, openWindow: async u => ouvert.push(u) },
-        registration: { scope: 'https://x.test/app/', showNotification: async (t, o) => vu.push([t, o.body, o.tag || '', o.data.hash]) } };
+        registration: { scope: 'https://x.test/app/', showNotification: async (t, o) => { vu.push([t, o.body, o.tag || '', o.data.hash]); ordre.push('vue'); } },
+        importScripts: () => { self.window.DEP_CONFIG = { SCRIPT_URL: 'https://script.test/exec' }; }, navigator: { setAppBadge: async n => ordre.push('pastille ' + n) },
+        fetch: async (u, o) => { ordre.push('accuse'); posts.push([u, o.mode, o.body]); } };
       new Function('self', process.argv[1])(self);
       const dire = (t, e) => new Promise(f => L[t](Object.assign({ waitUntil: p => Promise.resolve(p).then(f) }, e))), touche = h => ({ notification: { close() {}, data: { hash: h } } });
       (async () => {
         await dire('push', { data: { json: () => ({ titre: 'GARAGE : 1 changement', texte: 'ACCESSOIRES : Mis à jour', hash: 'decor-garage', tag: 'd1' }) } });
+        await dire('push', { data: { json: () => ({ titre: 'Note', hash: 'aranger', n: 3, j: 'jeton-1' }) } });
         await dire('push', { data: null }); await dire('push', { data: { json: () => { throw 1; } } });
         await dire('notificationclick', touche('seq-1'));
         const m = []; F.fenetres = [{ url: 'https://x.test/app/#projet', postMessage: x => m.push(x), focus: async () => m.push('avant') }];
         await dire('notificationclick', touche('seq-2'));
-        console.log(JSON.stringify({ vu, ouvert, m }));
+        console.log(JSON.stringify({ vu, ouvert, m, ordre, posts }));
       })();''', (Path(g.app) / 'sw.js').read_text(encoding='utf-8')], capture_output=True, text=True, check=True).stdout)
     check('notification : titre, texte, une par décor', r['vu'][0] == ['GARAGE : 1 changement', 'ACCESSOIRES : Mis à jour', 'd1', 'decor-garage'], r)
-    check('sans texte ou illisible : une notification s’affiche quand même', [x[0] for x in r['vu'][1:]] == ['Du nouveau dans le dépouillement'] * 2, r)
+    check('affichée d’abord, puis le nombre sur l’icône et la confirmation au script', r['ordre'][:4] == ['vue', 'vue', 'pastille 3', 'accuse'] and r['posts'] == [['https://script.test/exec', 'no-cors', '{"action":"accuse","jeton":"jeton-1"}']], r)
+    check('sans texte ou illisible : une notification s’affiche quand même', [x[0] for x in r['vu'][2:]] == ['Du nouveau dans le dépouillement'] * 2, r)
     check('toucher : ouvre l’app à la bonne page, ou y mène l’app déjà ouverte', r['ouvert'] == ['https://x.test/app/#seq-1'] and r['m'] == [{'quoi': 'ouvrir', 'hash': 'seq-2'}, 'avant'], r)
+
+async def notifications_suivies(g):
+    """version 26 : état des appareils, essai confirmé, dernières alertes, pastille, réactivation au retour sur son compte"""
+    accuser = lambda nom: g.google("(() => { const r = TEL.%s.recus, x = r[r.length - 1]; return JSON.parse(M.recevoir(JSON.stringify({ action: 'accuse', jeton: x.j }))).ok; })()" % nom)
+    notes = lambda *t: g.google("%s.map((t, i) => M.appel('contrib@test.fr', 'envoyerNote', { cleNote: 'note-' + i + '-' + Math.random().toString(36).slice(2, 12), jour: '2026-12-30', decor: 'GARAGE', lieu: '', texte: t }).ok)" % json.dumps(t))
+    await g.google("(M.lancer('installerAutomatismes'), M.appel('admin@test.fr', 'modifierPersonne', { email: 'contrib@test.fr', role: 'contributeur', nom: 'Cleo', reperage: true }).ok)")
+    a = await appareil(g, ADMIN, 'ada', TEL)
+    check('sans appareil : la carte cite les notes de repérage et l’e-mail de secours', 'note de repérage' in await lire(a, '#nfCard') and '15 minutes' in await lire(a, '#nfCard'), await lire(a, '#nfCard'))
+    await a.click('#nfActiver'); check('activé : rien reçu pour l’instant', await attendre(a, '#nfCard', 'Rien reçu pour l’instant'), await lire(a, '#nfCard'))
+    await a.click('#nfEssai'); check('essai : en attente de confirmation', await attendre(a, '.nfessais', 'en attente de confirmation'), await lire(a, '#nfCard'))
+    ok = await accuser('ada'); check('essai : reçu, l’écran le dit tout seul', ok and await attendre(a, '.nfessais', 'et reçue ✓') and await attendre(a, '.nfici', 'Dernière notification reçue'), await lire(a, '#nfCard'))
+    r = await notes('Moquette à changer.', 'Prises à cacher.'); await g.google("(M.avancer(5 * 60000), M.lancer('envoyerAlertes'), 1)")
+    await accuser('ada'); await g.google("(M.avancer(5 * 60000), M.lancer('envoyerAlertes'), 1)")
+    check('deux notes : deux notifications numérotées', all(r) and await g.google("TEL.ada.recus.slice(1).map(x => x.n).join()") == '1,2', await g.google('JSON.stringify(TEL.ada.recus)'))
+    await a.evaluate("window.__badge = 0; navigator.clearAppBadge = async () => { window.__badge++; }")
+    await revenir(a); check('app rouverte : la pastille s’efface, le compte repart de zéro', await g.google_devient("M.appel('admin@test.fr', 'projet').notifs.nonLues === 0") and await a.evaluate('__badge') > 0)
+    await a.click('.pjliens a[href="#alertes"]'); ok = await attendre(a, '.alliste', 'Moquette'); t = await lire(a, '#main')
+    check('dernières alertes : les deux notes, la dernière d’abord, avec ce que l’appareil a répondu', ok and t.index('prises') < t.index('moquette') and t.count('nouveau') == 2 and 'reçue ·' in t and ('pas encore confirmée' in t or 'pas de confirmation' in t) and 'essai' not in t, t)
+    check('dernières alertes : rien ne dépasse sur téléphone', await a.evaluate('document.documentElement.scrollWidth <= innerWidth'))
+    await a.click('.alliste a'); check('une alerte mène à sa page', await a.evaluate('location.hash') == '#aranger')
+    # déconnexion puis retour : réactivées sans rien demander
+    await aller(a, 'projet'); await a.click('[data-act=webLogout]'); await a.wait_for_selector('#wlRedir'); await a.evaluate("__push.permission = 'granted'")
+    check('déconnexion : l’adresse e-mail n’est gardée nulle part sur l’appareil', not await a.evaluate("JSON.stringify(localStorage).includes('admin@test.fr')"))
+    nb = "M.appel('%s', 'notifications', { quoi: 'lire' }).notifs"
+    await g.google("M.appel('admin@test.fr', 'notifications', { quoi: 'ouvrir', ouvertes: true }).ok")
+    await g.connecter(a, CONTRIB); await g.entrer(a); await a.wait_for_timeout(600)
+    check('un autre compte sur le même appareil : rien ne s’active tout seul', await g.google((nb % CONTRIB) + '.appareils.length') == 0)
+    await aller(a, 'projet'); await a.click('[data-act=webLogout]'); await a.wait_for_selector('#wlRedir')
+    await g.connecter(a, ADMIN); await g.entrer(a); check('retour sur son compte : notifications réactivées, un seul appareil listé', await g.google_devient((nb % ADMIN) + '.appareils.length === 1'), await g.google('JSON.stringify(' + (nb % ADMIN) + ')'))
+    await aller(a, 'projet'); await a.click('.nfici [data-act=nfArreter]'); await attendre(a, '#nfCard', 'Activer les notifications')
+    await a.click('[data-act=webLogout]'); await a.wait_for_selector('#wlRedir'); await g.connecter(a, ADMIN); await g.entrer(a); await a.wait_for_timeout(600)
+    check('désactivées exprès : elles le restent au retour', await g.google((nb % ADMIN) + '.appareils.length') == 0)
+
+async def service_worker_reel(g):
+    """le vrai service worker, dans Chromium : une notification reçue est affichée, puis confirmée au script"""
+    ctx = await g.navigateur.new_context(**ORDI, permissions=['notifications']); p = await ctx.new_page(); cdp = await ctx.new_cdp_session(p); regs = []
+    cdp.on('ServiceWorker.workerRegistrationUpdated', lambda e: regs.extend(e['registrations'])); await cdp.send('ServiceWorker.enable')
+    await p.goto(g.url); await p.evaluate('navigator.serviceWorker.ready.then(() => 1)'); await p.wait_for_timeout(300)
+    await g.google("(globalThis.TEL = {}, TEL.ada = M.appareil('ada'), M.appel('admin@test.fr', 'notifications', { quoi: 'abonner', v: 26, abonnement: TEL.ada.abonnement, nom: 'Mac' }), M.appel('admin@test.fr', 'notifications', { quoi: 'essai' }).ok)")
+    data = await g.google('JSON.stringify(TEL.ada.recus[0])')
+    await cdp.send('ServiceWorker.deliverPushMessage', {'origin': g.url.rstrip('/'), 'registrationId': regs[-1]['registrationId'], 'data': data})
+    check('vrai service worker : le script reçoit la confirmation', await g.google_devient("M.appel('admin@test.fr', 'projet').notifs.appareils[0].recu > 0"), [data, regs[-1:]])
 
 async def chef_et_reglages(g):
     p = await g.ouvrir(ADMIN); await aller(p, 'projet'); await attendre(p, '#emPanel', 'Récap quotidien')
@@ -1426,7 +1473,7 @@ async def nouvelle_version(g):
 
 
 ESSAIS = (plan_de_travail, episode_un, ecarts, versions, fiche_decor, villes_tournage, tableau, propositions, import_tableau, import_coupe, remplacer_tout, remplacer_incidents, remplacer_par_episode, excel_telecharge, couleurs, couleurs_import, couleurs_ailleurs, numeros_decales, dates_a_verifier, import_decale, a_verifier, saisie_gardee, reseau, historique, lisibilite, demande_acces, dossiers_equipe, notes_reperage, reperage_telephone, envoi_repris, fenetre_occupee, saisie_rechargee, audit_telephone, reponse_colonne, deconnexion,
-          notifications, notification_affichee, chef_et_reglages, onglet_questions_masque, numeros_perdus, nouvelle_version)
+          notifications, notifications_suivies, notification_affichee, service_worker_reel, chef_et_reglages, onglet_questions_masque, numeros_perdus, nouvelle_version)
 
 async def main():
     # sans argument : tout ; « 1/2 » : une moitié (run_tests.py lance les deux ensemble) ; sinon des noms d'essais
